@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { makeRawRecord } from '../../src/core/normalize.js'
-import { type LlmResponse, createLlmRefiner } from '../../src/refiner/llm.js'
+import {
+  type LlmResponse,
+  createLlmRefiner,
+  parseModelSpec,
+  resolveLlmProvider,
+} from '../../src/refiner/llm.js'
 
 const raw = makeRawRecord({
   source: 'claude',
@@ -90,5 +95,39 @@ describe('createLlmRefiner', () => {
     })
     const act = await createLlmRefiner({ complete, model: 'claude-sonnet-5' }).refine(raw)
     expect(act.refinedBy).toBe('llm:anthropic/claude-sonnet-5')
+  })
+
+  it('deepseek provider 使用其默认模型', async () => {
+    const { complete } = fakeComplete({
+      content: [
+        { type: 'toolCall', name: 'report_activity', arguments: { title: 't', summary: 's' } },
+      ],
+    })
+    const act = await createLlmRefiner({ complete, provider: 'deepseek' }).refine(raw)
+    expect(act.refinedBy).toBe('llm:deepseek/deepseek-v4-flash')
+  })
+})
+
+describe('resolveLlmProvider', () => {
+  it('Anthropic 优先,其次 DeepSeek,都没有返回 undefined', () => {
+    expect(resolveLlmProvider({ ANTHROPIC_API_KEY: 'a', DEEPSEEK_API_KEY: 'd' })).toBe('anthropic')
+    expect(resolveLlmProvider({ DEEPSEEK_API_KEY: 'd' })).toBe('deepseek')
+    expect(resolveLlmProvider({ ANTHROPIC_API_KEY: '' })).toBeUndefined()
+    expect(resolveLlmProvider({})).toBeUndefined()
+  })
+})
+
+describe('parseModelSpec', () => {
+  it('provider/model、裸 provider、裸 model 三种形式', () => {
+    expect(parseModelSpec('deepseek/deepseek-v4-pro')).toEqual({
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+    })
+    expect(parseModelSpec('deepseek')).toEqual({ provider: 'deepseek' })
+    expect(parseModelSpec('claude-haiku-4-5')).toEqual({ model: 'claude-haiku-4-5' })
+  })
+
+  it('未知 provider 报错', () => {
+    expect(() => parseModelSpec('openai/gpt-5')).toThrow('未知 provider')
   })
 })

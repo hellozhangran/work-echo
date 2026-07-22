@@ -6,7 +6,7 @@ import { runCollect, runList, runRefine, runSearch } from './cli/commands.js'
 import { createClaudeCollector } from './collectors/claude.js'
 import { createCodexCollector } from './collectors/codex.js'
 import { loadConfig, loadDotEnv } from './config/index.js'
-import { createLlmRefiner } from './refiner/llm.js'
+import { createLlmRefiner, parseModelSpec, resolveLlmProvider } from './refiner/llm.js'
 import { createRuleRefiner } from './refiner/rule.js'
 import { createSqliteStore } from './store/sqlite.js'
 
@@ -18,9 +18,10 @@ const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
 命令:
   collect             采集本机 Claude / Codex session 到 raw 层
     --since <值>        增量起点:YYYY-MM-DD 或天数(如 7 = 最近 7 天)
-  refine              提炼 raw 层 → 活动摘要(默认 LLM,需 ANTHROPIC_API_KEY)
+  refine              提炼 raw 层 → 活动摘要(自动选可用 LLM,无 key 退回规则)
     --rule              强制规则提炼(不调 LLM)
-    --model <id>        覆盖模型(默认 claude-haiku-4-5)
+    --model <值>        指定模型:provider/model、provider 或模型 id
+                        (如 deepseek、deepseek/deepseek-v4-pro、claude-haiku-4-5)
     --limit <n>         本次最多提炼条数
   list                按时间倒序列出活动
     --date YYYY-MM-DD   只看某天
@@ -59,15 +60,21 @@ async function main(argv: readonly string[]): Promise<void> {
         break
       }
       case 'refine': {
-        const hasKey =
-          process.env.ANTHROPIC_API_KEY !== undefined && process.env.ANTHROPIC_API_KEY !== ''
-        if (!args.rule && !hasKey) {
-          io.log('未配置 ANTHROPIC_API_KEY,本次退回规则提炼(配置后重跑 refine 可用 LLM 覆盖)')
+        // provider 决定顺序:--model 显式指定 > 环境变量里有哪家 key 用哪家 > 规则兜底
+        const spec = args.model !== undefined ? parseModelSpec(args.model) : {}
+        const provider = spec.provider ?? resolveLlmProvider()
+        if (!args.rule && provider === undefined) {
+          io.log(
+            '未配置 ANTHROPIC_API_KEY / DEEPSEEK_API_KEY,本次退回规则提炼(配好 key 重跑即可用 LLM 覆盖)',
+          )
         }
         const refiner =
-          args.rule || !hasKey
+          args.rule || provider === undefined
             ? createRuleRefiner()
-            : createLlmRefiner(args.model !== undefined ? { model: args.model } : {})
+            : createLlmRefiner({
+                provider,
+                ...(spec.model !== undefined ? { model: spec.model } : {}),
+              })
         const refineOpts = args.limit !== undefined ? { limit: args.limit } : {}
         await runRefine(store, refiner, refineOpts, io)
         break

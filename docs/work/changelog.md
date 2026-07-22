@@ -10,8 +10,8 @@
   按 user 轮次切段、流式读取、损坏行容错、斜杠命令归一化、`--since` 增量。
 - 存储:SQLite(better-sqlite3,ADR 0002)raw_records + activities 两表,
   (source, sourceId) 去重,contentHash 提炼缓存。
-- 提炼器:RuleRefiner(离线兜底)+ LlmRefiner(pi-ai + claude-haiku-4-5,
-  工具调用拿结构化结果);无 ANTHROPIC_API_KEY 自动退回规则。
+- 提炼器:RuleRefiner(离线兜底)+ LlmRefiner(pi-ai,支持 Anthropic 与 DeepSeek,
+  工具调用拿结构化结果);按环境变量自动选 provider,无 key 退回规则。
 - 测试 50 例,覆盖率 96%(门槛 80%),fixtures 驱动采集器测试。
 
 ### Changed

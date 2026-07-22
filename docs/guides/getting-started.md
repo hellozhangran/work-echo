@@ -6,8 +6,15 @@ echo 把你本机的 AI 开发痕迹(Claude Code / Codex 的 session)提炼成�
 
 ```bash
 pnpm install
-cp .env.example .env   # 填 ANTHROPIC_API_KEY;不配也能用,提炼退回规则兜底
+cp .env.example .env   # 填一个 LLM key;不配也能用,提炼退回规则兜底
 ```
+
+LLM key 二选一(refine 自动挑,Anthropic 优先):
+
+- `DEEPSEEK_API_KEY` — [platform.deepseek.com](https://platform.deepseek.com) 申请,默认模型 deepseek-v4-flash
+- `ANTHROPIC_API_KEY` — [console.anthropic.com](https://console.anthropic.com) 申请(注意:Claude Code 订阅不含 API key),默认模型 claude-haiku-4-5
+
+也可 `wecho refine --model deepseek/deepseek-v4-pro` 显式指定。
 
 数据存在 `~/.wecho/wecho.db`(可用 `WECHO_DATA_DIR` 改)。
 

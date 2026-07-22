@@ -9,7 +9,7 @@
 
 ```bash
 pnpm install          # 安装依赖（自动装好 git hooks）
-cp .env.example .env  # 填入 ANTHROPIC_API_KEY(不配则提炼退回规则兜底)
+cp .env.example .env  # 填 DEEPSEEK_API_KEY 或 ANTHROPIC_API_KEY(不配则提炼退回规则兜底)
 
 pnpm dev collect --since 7   # 采集最近 7 天的 Claude/Codex session
 pnpm dev refine              # LLM 提炼成活动摘要

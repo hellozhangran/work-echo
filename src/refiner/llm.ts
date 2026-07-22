@@ -1,7 +1,8 @@
-// LLM 提炼器:经 pi-ai 调 Anthropic,用强制工具调用拿结构化结果。
+// LLM 提炼器:经 pi-ai 调 LLM(Anthropic / DeepSeek),用工具调用拿结构化结果。
 // LLM 调用可注入(complete 参数),测试不打真实 API。
 import { Type, createModels } from '@earendil-works/pi-ai'
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
+import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek'
 import { truncate } from '../core/normalize.js'
 import type { Activity, ActivityType, RawRecord } from '../core/types.js'
 import type { Refiner } from './types.js'
@@ -9,7 +10,51 @@ import type { Refiner } from './types.js'
 /** 送 LLM 的 content 上限(字符),控制成本 */
 const MAX_LLM_INPUT_CHARS = 8_000
 
-const DEFAULT_MODEL = 'claude-haiku-4-5'
+export type LlmProvider = 'anthropic' | 'deepseek'
+
+/** 各 provider 的接入信息:工厂、默认模型、API key 环境变量 */
+const PROVIDERS: Record<
+  LlmProvider,
+  {
+    factory: () => Parameters<ReturnType<typeof createModels>['setProvider']>[0]
+    defaultModel: string
+    envKey: string
+  }
+> = {
+  anthropic: {
+    factory: anthropicProvider,
+    defaultModel: 'claude-haiku-4-5',
+    envKey: 'ANTHROPIC_API_KEY',
+  },
+  deepseek: {
+    factory: deepseekProvider,
+    defaultModel: 'deepseek-v4-flash',
+    envKey: 'DEEPSEEK_API_KEY',
+  },
+}
+
+/** 按环境变量自动挑可用的 provider(Anthropic 优先),都没配返回 undefined */
+export function resolveLlmProvider(env: NodeJS.ProcessEnv = process.env): LlmProvider | undefined {
+  for (const provider of Object.keys(PROVIDERS) as LlmProvider[]) {
+    const key = env[PROVIDERS[provider].envKey]
+    if (key !== undefined && key !== '') return provider
+  }
+  return undefined
+}
+
+/** 解析 --model:`provider/model`、裸 provider 名(用其默认模型)或裸 model id */
+export function parseModelSpec(spec: string): { provider?: LlmProvider; model?: string } {
+  const slash = spec.indexOf('/')
+  if (slash > 0) {
+    const provider = spec.slice(0, slash)
+    if (!(provider in PROVIDERS)) {
+      throw new Error(`未知 provider: ${provider},可选: ${Object.keys(PROVIDERS).join(' / ')}`)
+    }
+    return { provider: provider as LlmProvider, model: spec.slice(slash + 1) }
+  }
+  if (spec in PROVIDERS) return { provider: spec as LlmProvider }
+  return { model: spec }
+}
 
 const SYSTEM_PROMPT = `你是开发活动提炼器。输入是一段开发痕迹(用户与 AI 编程助手的对话片段,或提交记录)。
 把它提炼成活动摘要,调用 report_activity 工具提交,不要输出其他内容。要求:
@@ -78,13 +123,13 @@ function parseResult(response: LlmResponse): {
   }
 }
 
-/** 默认 LLM 调用:pi-ai + Anthropic,auth 走 ANTHROPIC_API_KEY 环境变量 */
-function defaultComplete(modelId: string): CompleteFn {
+/** 默认 LLM 调用:pi-ai,auth 走对应 provider 的 API key 环境变量 */
+function defaultComplete(provider: LlmProvider, modelId: string): CompleteFn {
   const models = createModels()
-  models.setProvider(anthropicProvider())
+  models.setProvider(PROVIDERS[provider].factory())
   return async (userContent: string) => {
-    const model = models.getModel('anthropic', modelId)
-    if (model === undefined) throw new Error(`未知模型: anthropic/${modelId}`)
+    const model = models.getModel(provider, modelId)
+    if (model === undefined) throw new Error(`未知模型: ${provider}/${modelId}`)
     const context = {
       systemPrompt: SYSTEM_PROMPT,
       messages: [{ role: 'user' as const, content: userContent, timestamp: Date.now() }],
@@ -96,17 +141,20 @@ function defaultComplete(modelId: string): CompleteFn {
 }
 
 export interface LlmRefinerOptions {
-  /** Anthropic 模型 id,默认 claude-haiku-4-5 */
+  /** LLM 提供方,默认 anthropic */
+  provider?: LlmProvider
+  /** 模型 id,默认取 provider 的默认模型 */
   model?: string
   /** 注入 LLM 调用(测试用),缺省走 pi-ai */
   complete?: CompleteFn
 }
 
 export function createLlmRefiner(options: LlmRefinerOptions = {}): Refiner {
-  const modelId = options.model ?? DEFAULT_MODEL
-  const complete = options.complete ?? defaultComplete(modelId)
+  const provider = options.provider ?? 'anthropic'
+  const modelId = options.model ?? PROVIDERS[provider].defaultModel
+  const complete = options.complete ?? defaultComplete(provider, modelId)
   return {
-    id: `llm:anthropic/${modelId}`,
+    id: `llm:${provider}/${modelId}`,
     async refine(raw: RawRecord): Promise<Activity> {
       const input = truncate(raw.content, MAX_LLM_INPUT_CHARS)
       const result = parseResult(await complete(input))
@@ -120,7 +168,7 @@ export function createLlmRefiner(options: LlmRefinerOptions = {}): Refiner {
         summary: result.summary,
         type: result.type,
         tags: result.tags.slice(0, 3),
-        refinedBy: `llm:anthropic/${modelId}`,
+        refinedBy: `llm:${provider}/${modelId}`,
         refinedAt: new Date(),
       }
     },
