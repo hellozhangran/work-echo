@@ -1,0 +1,16 @@
+# Git hooks 由 lefthook 管理。安装：pnpm install 会自动执行 lefthook install。
+pre-commit:
+  parallel: true
+  commands:
+    lint:
+      glob: '*.{ts,js,json,jsonc}'
+      run: pnpm biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    typecheck:
+      glob: '*.ts'
+      run: pnpm tsc --noEmit
+
+commit-msg:
+  commands:
+    conventional:
+      run: node scripts/verify-commit-msg.mjs {1}

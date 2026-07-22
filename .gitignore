@@ -1,0 +1,28 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物
+dist/
+*.tsbuildinfo
+
+# 测试
+coverage/
+
+# 环境与密钥
+.env
+.env.*
+!.env.example
+
+# 日志与运行时（常驻服务用）
+*.log
+logs/
+*.pid
+*.sock
+run/
+
+# 编辑器与系统
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json

@@ -1,0 +1,66 @@
+# work-echo
+
+**echo** — 抓取你的开发痕迹(Claude/Codex session、git 提交),用 LLM 提炼成活动摘要,按时间存到本地,随时 CLI 查阅。
+解决"用 AI 开发后产出太多、回想不起自己做过什么"的问题。纯 TypeScript,LLM 调用走 [pi](https://github.com/earendil-works/pi)。
+
+> 当前为脚手架阶段:工程标准(harness)+ 类型契约 + 设计文档已就位,业务逻辑尚未编写。
+
+## 快速开始
+
+```bash
+pnpm install          # 安装依赖（自动装好 git hooks）
+cp .env.example .env  # 填入 LLM 凭证
+pnpm dev              # 开发模式（watch 运行）
+```
+
+## 脚本
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm dev` | tsx watch 运行入口 |
+| `pnpm build` | tsup 打包到 `dist/` |
+| `pnpm start` | 运行打包产物 |
+| `pnpm typecheck` | tsc 类型检查 |
+| `pnpm lint` / `pnpm lint:fix` | Biome 检查 / 自动修复 |
+| `pnpm test` / `pnpm test:cov` | Vitest 测试 / 带覆盖率 |
+| `pnpm check` | lint + typecheck + test 一键全检 |
+
+## 工程标准（harness）
+
+- **语言/模块**:TypeScript,ESM(NodeNext),Node ≥ 20
+- **代码规范**:[Biome](https://biomejs.dev)(lint + format 合一)
+- **测试**:[Vitest](https://vitest.dev),覆盖率门槛 80%
+- **构建**:[tsup](https://tsup.egoist.dev)(开发用 tsx)
+- **Git hooks**:[Lefthook](https://lefthook.dev) —— pre-commit 跑 lint+typecheck,commit-msg 校验 Conventional Commits
+- **CI**:GitHub Actions(Node 20/22 矩阵)
+- **Agent 指令 / 文档体系**:[AGENTS.md](./AGENTS.md) · [docs/](./docs/README.md)
+
+## 核心数据流
+
+```
+collectors ─► raw 层 ─► refiner(LLM) ─► refined 层 ─► cli(list/search)
+```
+
+采集与提炼解耦,raw 与 refined 都保留。详见 [docs/design/architecture.md](./docs/design/architecture.md)。
+
+## 目录
+
+```
+src/
+├── index.ts      # CLI 入口
+├── cli/          # 命令行:list / search
+├── core/         # 领域模型 + 归一化
+├── collectors/   # 采集器:claude / codex / git
+├── refiner/      # 提炼器:Rule / LLM(pi-ai)
+├── store/        # SQLite:raw + refined 两层
+├── config/       # 配置 + 数据目录
+├── daemon/       # 常驻服务(阶段二)
+└── ipc/          # CLI <-> daemon(阶段二)
+
+docs/             # 文档体系,见 docs/README.md
+├── product/      # 愿景 / 需求 / 路线图
+├── design/       # 架构 / 数据模型 / ADR
+├── specs/        # 逐功能 requirements→design→tasks
+├── work/         # backlog / changelog / 开发日志
+└── guides/       # 使用教程
+```

@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    // 目标与模块：纯 ESM，Node 原生解析
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+
+    // 严格模式：能开的都开，AI 写代码时类型越严越少出错
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+
+    // 产物：由 tsup 打包，tsc 只做类型检查
+    "noEmit": true,
+    "rootDir": ".",
+    "outDir": "dist",
+
+    // 体验
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src", "tests", "*.config.ts"],
+  "exclude": ["node_modules", "dist"]
+}
