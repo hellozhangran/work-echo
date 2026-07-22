@@ -59,7 +59,7 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 | `refiner/` | RawRecord → Activity(RuleRefiner / LlmRefiner via pi-ai) | core |
 | `store/` | SQLite 两层 raw_records + activities | core |
 | `cli/` | list / search,编排各层 | 全部 |
-| `config/` | 配置 + 数据目录(~/.echo/) | — |
+| `config/` | 配置 + 数据目录(~/.wecho/) | — |
 | `daemon/` `ipc/` | 阶段二:常驻 + IPC | — |
 
 关键决策:采集与提炼解耦,raw 与 refined 都保留——见 [ADR 0001](./docs/design/decisions/0001-keep-raw-and-refined.md)。

@@ -40,7 +40,7 @@
 ## 存储与目录
 
 - 引擎:SQLite(具体驱动见后续 ADR)。
-- 数据目录:`~/.echo/`(或遵循 `XDG_DATA_HOME`),DB 文件 `~/.echo/echo.db`。
+- 数据目录:`~/.wecho/`(或遵循 `XDG_DATA_HOME`),DB 文件 `~/.wecho/wecho.db`。
 - 不进 git 仓库,属用户本地数据。
 
 > 字段为初版设计,实现时以 `src/core/` 的类型定义为准,二者需保持一致。

@@ -25,7 +25,7 @@
 
 ## 验收标准
 
-1. `echo collect` 能把本机 Claude + Codex session 写入 `raw_records`。
+1. `wecho collect` 能把本机 Claude + Codex session 写入 `raw_records`。
 2. 再次运行不产生重复记录(增量)。
 3. 每条 RawRecord 有正确的 source / timestamp / project / content / contentHash。
 4. 大 session(上千行)不会内存爆掉——流式读取。

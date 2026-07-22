@@ -38,7 +38,7 @@ src/
 ├── collectors/     # 采集器:claude / codex / git,共享 Collector 接口
 ├── refiner/        # 提炼器:RuleRefiner(兜底) / LlmRefiner(pi-ai)
 ├── store/          # SQLite:raw_records + activities 两表
-├── config/         # 配置 + 数据目录(~/.echo/)
+├── config/         # 配置 + 数据目录(~/.wecho/)
 ├── daemon/         # 阶段二:常驻 + 定时调度
 └── ipc/            # 阶段二:CLI <-> daemon
 ```
@@ -52,7 +52,7 @@ src/
 
 ## 常驻服务(阶段二方向)
 
-- `echo serve` 启 daemon;`echo`/`echo list` 作为客户端。
-- 本地优先 Unix domain socket(`.env` 的 `ECHO_SOCKET_PATH`)。
+- `wecho serve` 启 daemon;`wecho`/`wecho list` 作为客户端。
+- 本地优先 Unix domain socket(`.env` 的 `WECHO_SOCKET_PATH`)。
 - 协议:JSON-RPC 风格 + 流式(LLM 输出是流式的)。
 - 运行时文件 `run/*.sock`、`*.pid` 已 gitignore。

@@ -2,14 +2,14 @@
   "name": "work-echo",
   "version": "0.0.0",
   "private": true,
-  "description": "命令行 AI agent，基于 pi 框架，未来可作为常驻服务运行",
+  "description": "echo — 抓取开发痕迹(Claude/Codex session、git 提交),LLM 提炼成活动摘要,CLI 查阅",
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "packageManager": "pnpm@9.15.4",
   "bin": {
-    "echo": "./dist/index.js"
+    "wecho": "./dist/index.js"
   },
   "main": "./dist/index.js",
   "files": ["dist"],
@@ -27,9 +27,13 @@
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
     "prepare": "lefthook install"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@earendil-works/pi-ai": "^0.81.1",
+    "better-sqlite3": "^13.0.1"
+  },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.10.0",
     "@vitest/coverage-v8": "^3.0.0",
     "lefthook": "^1.11.0",

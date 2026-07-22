@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 // CLI 入口（脚手架占位）。
 // 现在只解析 --help / --version，证明工具链可运行。
-// 下一阶段在此接入 pi：用 @earendil-works/pi-agent-core 构建 agent，
-// 用 @earendil-works/pi-tui 渲染交互界面。详见 docs/architecture.md。
+// 下一步接入 collect / refine / list / search，见 docs/design/architecture.md。
 import pkg from '../package.json' with { type: 'json' }
 import { parseArgs } from './cli/args.js'
 
-const HELP = `echo — 命令行 AI agent（基于 pi）
+const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
 
 用法:
-  echo [command] [options]
+  wecho [command] [options]
 
 命令:
-  (待实现)        chat / serve 等
+  (待实现)        collect / refine / list / search
 
 选项:
   -h, --help      显示帮助

@@ -46,6 +46,6 @@ cli (list / search) ─► 查 refined,必要时回溯 raw
 
 1. 跑一条命令能把本机 Claude/Codex 的 session 采集进 raw 层,重复跑不产生重复记录。
 2. 提炼后,每条活动有可读的标题 + 摘要 + 时间 + 来源 + 所属项目。
-3. `echo list --date 2026-06-14` 能列出当天活动。
+3. `wecho list --date 2026-06-14` 能列出当天活动。
 4. `echo search "关键词"` 能命中相关活动。
 5. 原始记录可回溯;改提炼逻辑后能基于已存 raw 重新提炼,无需重新采集。
