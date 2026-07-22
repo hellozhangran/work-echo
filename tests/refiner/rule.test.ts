@@ -34,9 +34,9 @@ describe('createRuleRefiner', () => {
     expect((await refiner.refine(makeRaw('用户: 今天天气不错'))).type).toBe('chat')
   })
 
-  it('超长标题与摘要被截断', async () => {
+  it('超长标题纯截断(省略号收尾,不带标注)', async () => {
     const act = await refiner.refine(makeRaw(`用户: ${'长'.repeat(100)}`))
-    expect(act.title.length).toBeLessThan(100)
-    expect(act.title).toContain('截断')
+    expect(act.title).toBe(`${'长'.repeat(60)}…`)
+    expect(act.title).not.toContain('截断')
   })
 })

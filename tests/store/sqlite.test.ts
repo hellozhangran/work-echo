@@ -132,5 +132,7 @@ describe('createSqliteStore', () => {
       r2.id,
     ])
     expect(await store.searchActivities({ keyword: '无结果关键词' })).toEqual([])
+    // project 字段也可被搜到
+    expect(await store.searchActivities({ keyword: 'demo' })).toHaveLength(2)
   })
 })

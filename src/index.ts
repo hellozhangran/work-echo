@@ -26,7 +26,7 @@ const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
     --date YYYY-MM-DD   只看某天
     --project <路径>    只看某项目
     --limit <n>         条数上限(默认 50)
-  search <关键词>      搜索活动标题/摘要/标签
+  search <关键词>      搜索活动标题/摘要/标签/项目
     --limit <n>         条数上限(默认 50)
 
 选项:

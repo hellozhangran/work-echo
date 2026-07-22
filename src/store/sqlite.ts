@@ -134,7 +134,8 @@ export function createSqliteStore(dbFile: string): Store {
   `)
   const selectBySearch = db.prepare(`
     SELECT * FROM activities
-    WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\'
+    WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\'
+      OR tags LIKE ? ESCAPE '\\' OR project LIKE ? ESCAPE '\\'
     ORDER BY timestamp DESC
     LIMIT ?
   `)
@@ -211,7 +212,13 @@ export function createSqliteStore(dbFile: string): Store {
 
     async searchActivities(query: SearchQuery): Promise<Activity[]> {
       const pattern = likePattern(query.keyword)
-      const rows = selectBySearch.all(pattern, pattern, pattern, query.limit ?? 50) as ActivityRow[]
+      const rows = selectBySearch.all(
+        pattern,
+        pattern,
+        pattern,
+        pattern,
+        query.limit ?? 50,
+      ) as ActivityRow[]
       return rows.map(toActivity)
     },
 

@@ -37,3 +37,8 @@ export function truncate(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
   return `${text.slice(0, maxChars)}\n…[截断,原文 ${text.length} 字符]`
 }
+
+/** 纯截断(只补省略号,不标注),用于标题等展示文本 */
+export function clip(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`
+}

@@ -48,14 +48,26 @@ function extractToolNames(content: unknown): string[] {
   return names
 }
 
-/** 是否为真实用户提问(排除元消息、子代理、工具结果、斜杠命令回显) */
+/**
+ * 归一化用户文本:斜杠命令回显(<command-message>/<command-name> 包裹)转成可读的
+ * `/命令 参数`;本地命令输出(<local-command-stdout>)视为噪音返回空。
+ */
+function normalizeUserText(text: string): string {
+  if (text.startsWith('<local-command-stdout>')) return ''
+  if (text.includes('<command-name>') || text.includes('<command-message>')) {
+    const name = /<command-name>\s*\/?([^<]*?)\s*<\/command-name>/.exec(text)?.[1] ?? ''
+    const args = /<command-args>([^<]*)<\/command-args>/.exec(text)?.[1] ?? ''
+    if (name === '') return ''
+    return `/${name} ${args}`.trim()
+  }
+  return text
+}
+
+/** 是否为真实用户提问(排除元消息、子代理、工具结果) */
 function isUserPrompt(event: ClaudeEvent): boolean {
   if (event.type !== 'user' || event.isMeta === true || event.isSidechain === true) return false
   if (event.toolUseResult !== undefined) return false
-  const text = extractText(event.message?.content).trim()
-  if (text === '') return false
-  if (text.startsWith('<command-name>') || text.startsWith('<local-command-stdout>')) return false
-  return true
+  return normalizeUserText(extractText(event.message?.content).trim()) !== ''
 }
 
 /** 事件裁剪:超大事件只留骨架,保住 raw 层体积 */
@@ -74,6 +86,13 @@ interface Turn {
   assistantTexts: string[]
   toolNames: string[]
   events: unknown[]
+}
+
+/** 纯命令轮次(如 /model)没有任何助手动作,是噪音,丢弃 */
+function isNoiseTurn(turn: Turn): boolean {
+  return (
+    turn.userText.startsWith('/') && turn.assistantTexts.length === 0 && turn.toolNames.length === 0
+  )
 }
 
 function turnToRecord(turn: Turn, sessionId: string, file: string): RawRecord {
@@ -100,12 +119,12 @@ async function* collectFile(file: string): AsyncGenerator<RawRecord> {
     if (event.isSidechain === true) continue
 
     if (isUserPrompt(event)) {
-      if (turn !== undefined) yield turnToRecord(turn, sessionId, file)
+      if (turn !== undefined && !isNoiseTurn(turn)) yield turnToRecord(turn, sessionId, file)
       turn = {
         index: turnIndex,
         timestamp: event.timestamp !== undefined ? new Date(event.timestamp) : new Date(),
         cwd: event.cwd,
-        userText: extractText(event.message?.content).trim(),
+        userText: normalizeUserText(extractText(event.message?.content).trim()),
         assistantTexts: [],
         toolNames: [],
         events: [capEvent(event)],
@@ -125,7 +144,7 @@ async function* collectFile(file: string): AsyncGenerator<RawRecord> {
     }
     // user 工具结果 / system / attachment 等不进 raw:体积大、提炼价值低
   }
-  if (turn !== undefined) yield turnToRecord(turn, sessionId, file)
+  if (turn !== undefined && !isNoiseTurn(turn)) yield turnToRecord(turn, sessionId, file)
 }
 
 /**

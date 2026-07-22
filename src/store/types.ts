@@ -24,7 +24,7 @@ export interface Store {
   findActivityByContentHash(contentHash: string): Promise<Activity | undefined>
   /** 按日期/项目列出活动,时间倒序 */
   listActivities(query: ListQuery): Promise<Activity[]>
-  /** 关键词搜索活动 */
+  /** 关键词搜索活动(标题/摘要/标签/项目) */
   searchActivities(query: SearchQuery): Promise<Activity[]>
   close(): Promise<void>
 }

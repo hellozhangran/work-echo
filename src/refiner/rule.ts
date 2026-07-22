@@ -1,6 +1,6 @@
 // 规则提炼器:无 LLM 的兜底实现,也用于测试。
 // 标题取用户首句,摘要取正文头部,类型按关键词粗分。
-import { truncate } from '../core/normalize.js'
+import { clip } from '../core/normalize.js'
 import type { Activity, ActivityType, RawRecord } from '../core/types.js'
 import type { Refiner } from './types.js'
 
@@ -29,7 +29,7 @@ export function createRuleRefiner(): Refiner {
     id: 'rule:v1',
     async refine(raw: RawRecord): Promise<Activity> {
       const userLine = firstUserLine(raw.content)
-      const title = truncate(userLine !== '' ? userLine : raw.content.trim(), 60)
+      const title = clip(userLine !== '' ? userLine : raw.content.trim(), 60)
       return {
         id: `act:${raw.id}`,
         rawId: raw.id,
@@ -37,7 +37,7 @@ export function createRuleRefiner(): Refiner {
         timestamp: raw.timestamp,
         project: raw.project,
         title,
-        summary: truncate(raw.content.trim(), 200),
+        summary: clip(raw.content.trim(), 200),
         type: classify(raw.content),
         tags: [],
         refinedBy: 'rule:v1',

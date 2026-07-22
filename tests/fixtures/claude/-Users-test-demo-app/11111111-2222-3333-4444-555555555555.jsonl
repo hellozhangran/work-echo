@@ -10,4 +10,6 @@
 {"type":"user","message":{"role":"user","content":[{"type":"text","text":"帮我跑下测试"}]},"timestamp":"2026-07-01T10:05:00.000Z","cwd":"/Users/test/demo-app","uuid":"u3"}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"测试全部通过"}]},"timestamp":"2026-07-01T10:05:20.000Z","cwd":"/Users/test/demo-app","uuid":"a4"}
 { 这是一行损坏的 JSON,应被容错跳过
-{"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>"},"timestamp":"2026-07-01T10:06:00.000Z","cwd":"/Users/test/demo-app","uuid":"u4"}
+{"type":"user","message":{"role":"user","content":"<command-message>model</command-message> <command-name>/model</command-name>"},"timestamp":"2026-07-01T10:06:00.000Z","cwd":"/Users/test/demo-app","uuid":"u4"}
+{"type":"user","message":{"role":"user","content":"<command-message>commitonly</command-message> <command-name>/commitonly</command-name> <command-args>先提交暂存区</command-args>"},"timestamp":"2026-07-01T10:07:00.000Z","cwd":"/Users/test/demo-app","uuid":"u5"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"已提交 abc1234"}]},"timestamp":"2026-07-01T10:07:30.000Z","cwd":"/Users/test/demo-app","uuid":"a5"}
