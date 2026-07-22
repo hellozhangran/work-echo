@@ -4,12 +4,21 @@
 
 ## [Unreleased]
 
-### Added
-- 工程脚手架(harness):TS/ESM、Biome、Vitest(覆盖率 80%)、tsup、tsx、Lefthook、GitHub Actions CI。
-- AGENTS.md / CLAUDE.md agent 指令,Conventional Commits 校验钩子。
-- docs 体系:product / design / specs / work / guides 五大区,融合 Diátaxis + Spec-Driven + ADR + Keep a Changelog。
-- 核心架构:采集→提炼→存储→查阅 数据流;raw/refined 两层存储(ADR 0001)。
-- 第一个功能 spec 0001:采集 AI agent session。
+### Added(2026-07-22,MVP 闭环)
+- CLI 四命令闭环:`wecho collect / refine / list / search`,采集 → 提炼 → 存储 → 查阅全通。
+- 采集器:Claude(`~/.claude/projects`)与 Codex(`~/.codex/sessions`)session,
+  按 user 轮次切段、流式读取、损坏行容错、斜杠命令归一化、`--since` 增量。
+- 存储:SQLite(better-sqlite3,ADR 0002)raw_records + activities 两表,
+  (source, sourceId) 去重,contentHash 提炼缓存。
+- 提炼器:RuleRefiner(离线兜底)+ LlmRefiner(pi-ai + claude-haiku-4-5,
+  工具调用拿结构化结果);无 ANTHROPIC_API_KEY 自动退回规则。
+- 测试 50 例,覆盖率 96%(门槛 80%),fixtures 驱动采集器测试。
 
-### 备注
-- 业务逻辑尚未实现,当前仅脚手架 + 类型契约 + 设计文档。
+### Changed
+- CLI 更名 `echo` → `wecho`(echo 是 shell 内建,会被遮住);数据目录 `~/.wecho`。
+- Store 契约补齐 `listUnrefinedRaw` / `findActivityByContentHash`(提炼管线所需)。
+
+### 脚手架期(2026-06-14)
+- 工程 harness:TS/ESM、Biome、Vitest(覆盖率 80%)、tsup、tsx、Lefthook、GitHub Actions CI。
+- AGENTS.md / CLAUDE.md agent 指令,Conventional Commits 校验钩子。
+- docs 体系:product / design / specs / work / guides;核心架构与 ADR 0001。

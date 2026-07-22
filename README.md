@@ -3,15 +3,21 @@
 **echo** — 抓取你的开发痕迹(Claude/Codex session、git 提交),用 LLM 提炼成活动摘要,按时间存到本地,随时 CLI 查阅。
 解决"用 AI 开发后产出太多、回想不起自己做过什么"的问题。纯 TypeScript,LLM 调用走 [pi](https://github.com/earendil-works/pi)。
 
-> 当前为脚手架阶段:工程标准(harness)+ 类型契约 + 设计文档已就位,业务逻辑尚未编写。
+> MVP 已可用:`collect → refine → list/search` 闭环全通(CLI 名 `wecho`)。git 采集与常驻 daemon 在路上。
 
 ## 快速开始
 
 ```bash
 pnpm install          # 安装依赖（自动装好 git hooks）
-cp .env.example .env  # 填入 LLM 凭证
-pnpm dev              # 开发模式（watch 运行）
+cp .env.example .env  # 填入 ANTHROPIC_API_KEY(不配则提炼退回规则兜底)
+
+pnpm dev collect --since 7   # 采集最近 7 天的 Claude/Codex session
+pnpm dev refine              # LLM 提炼成活动摘要
+pnpm dev list --limit 20     # 按时间倒序查阅
+pnpm dev search 关键词       # 搜标题/摘要/标签/项目
 ```
+
+全局安装后即 `wecho collect` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
 
 ## 脚本
 

@@ -4,13 +4,13 @@
 
 ## Now(MVP)
 
-把核心闭环跑通:**采集 → 提炼 → 存储 → 查阅**。
+把核心闭环跑通:**采集 → 提炼 → 存储 → 查阅**。(2026-07-22 除 git 采集外全部完成)
 
-- [ ] 数据模型 + SQLite 两层存储(raw / refined)
-- [ ] 采集器:Claude Code session、Codex session
-- [ ] LLM 提炼器(pi-ai)+ content_hash 缓存
-- [ ] CLI:`list`(按日期)、`search`(关键词)
-- [ ] git 提交采集(捎带)
+- [x] 数据模型 + SQLite 两层存储(raw / refined)
+- [x] 采集器:Claude Code session、Codex session
+- [x] LLM 提炼器(pi-ai)+ content_hash 缓存
+- [x] CLI:`list`(按日期)、`search`(关键词)
+- [ ] git 提交采集(捎带,spec 0004)
 
 ## Next
 

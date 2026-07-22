@@ -9,7 +9,7 @@
 纯 TypeScript / ESM,LLM 调用用 [pi](https://github.com/earendil-works/pi) 框架的 pi-ai。
 愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md)。
 
-当前状态:**脚手架 + 类型契约 + 设计文档,业务逻辑未写。**
+当前状态:**MVP 闭环已完成(collect / refine / list / search),git 采集与阶段二未做。**
 
 ## 开工前先读 docs（重要）
 
