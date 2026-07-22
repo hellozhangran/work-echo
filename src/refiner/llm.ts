@@ -123,6 +123,12 @@ function parseResult(response: LlmResponse): {
   }
 }
 
+/** 强制调用 report_activity 的 toolChoice,两家 API 形状不同 */
+const TOOL_CHOICE: Record<LlmProvider, unknown> = {
+  anthropic: { type: 'tool', name: 'report_activity' },
+  deepseek: { type: 'function', function: { name: 'report_activity' } },
+}
+
 /** 默认 LLM 调用:pi-ai,auth 走对应 provider 的 API key 环境变量 */
 function defaultComplete(provider: LlmProvider, modelId: string): CompleteFn {
   const models = createModels()
@@ -135,8 +141,15 @@ function defaultComplete(provider: LlmProvider, modelId: string): CompleteFn {
       messages: [{ role: 'user' as const, content: userContent, timestamp: Date.now() }],
       tools: [REPORT_TOOL],
     }
-    // pi-ai 的 Context/Message 类型与此结构兼容,这里保持结构化传参
-    return (await models.complete(model, context as never)) as LlmResponse
+    // pi-ai 的 Context/Message 类型与此结构兼容;toolChoice 强制走工具调用,
+    // 否则 DeepSeek 时不时直接吐文本导致解析失败
+    return (await models.complete(
+      model,
+      context as never,
+      {
+        toolChoice: TOOL_CHOICE[provider],
+      } as never,
+    )) as LlmResponse
   }
 }
 
