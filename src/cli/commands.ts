@@ -52,6 +52,7 @@ export async function runRefine(
   opts: { limit?: number },
   io: CommandIo,
 ): Promise<RefineResult> {
+  io.log(`提炼器: ${refiner.id}`)
   const pending = await store.listUnrefinedRaw(opts.limit)
   let refined = 0
   let cached = 0

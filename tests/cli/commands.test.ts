@@ -66,12 +66,14 @@ describe('cli commands', () => {
     await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
     await store.saveRaw(makeRaw('s2:0', '用户: 修复登录 bug'))
     await store.saveRaw(makeRaw('s1:1', '用户: 调研缓存方案'))
-    const { io } = collectIo()
+    const { io, lines } = collectIo()
 
     const result = await runRefine(store, createRuleRefiner(), {}, io)
     expect(result.refined).toBe(2)
     expect(result.cached).toBe(1)
     expect(result.failed).toBe(0)
+    // 第一行显示所用提炼器
+    expect(lines[0]).toBe('提炼器: rule:v1')
 
     const acts = await store.listActivities({})
     expect(acts).toHaveLength(3)
