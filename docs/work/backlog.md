@@ -2,6 +2,10 @@
 
 > 待办池。条目成熟后升级为 `specs/<功能>/`,或排进 `roadmap.md`。
 
+## 已拆 spec,待实现
+
+- [ ] 0005 TUI 交互查阅界面(见 specs/0005-tui-viewer,不依赖 daemon,从阶段二拆出)
+
 ## 待细化为 spec
 
 - [ ] 0004 git 提交采集器(repo 列表可从已采集活动的 project 反推)

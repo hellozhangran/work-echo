@@ -14,9 +14,9 @@
 
 ## Next
 
+- [ ] pi-tui 富交互查阅界面(已拆 spec 0005,不依赖 daemon,优先做)
 - [ ] 常驻 daemon:定时增量采集
 - [ ] CLI ↔ daemon IPC(Unix socket)
-- [ ] pi-tui 富交互查阅界面
 - [ ] 提炼质量打磨(更好的 prompt / 结构化输出)
 
 ## Later
