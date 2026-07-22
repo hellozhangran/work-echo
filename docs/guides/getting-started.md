@@ -27,7 +27,7 @@ wecho list --date 2026-07-22 # 看某天做了什么
 wecho search 登录            # 关键词搜标题/摘要/标签/项目
 ```
 
-开发期用 `pnpm dev <命令>` 等价运行。
+开发期用 `pnpm cli <命令>` 等价运行(注意别用 `pnpm dev`,那是 watch 模式,跑完不退出)。
 
 ## 3. 命令速查
 

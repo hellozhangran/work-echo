@@ -11,10 +11,10 @@
 pnpm install          # 安装依赖（自动装好 git hooks）
 cp .env.example .env  # 填 DEEPSEEK_API_KEY 或 ANTHROPIC_API_KEY(不配则提炼退回规则兜底)
 
-pnpm dev collect --since 7   # 采集最近 7 天的 Claude/Codex session
-pnpm dev refine              # LLM 提炼成活动摘要
-pnpm dev list --limit 20     # 按时间倒序查阅
-pnpm dev search 关键词       # 搜标题/摘要/标签/项目
+pnpm cli collect --since 7   # 采集最近 7 天的 Claude/Codex session
+pnpm cli refine              # LLM 提炼成活动摘要
+pnpm cli list --limit 20     # 按时间倒序查阅
+pnpm cli search 关键词       # 搜标题/摘要/标签/项目
 ```
 
 全局安装后即 `wecho collect` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
@@ -23,7 +23,8 @@ pnpm dev search 关键词       # 搜标题/摘要/标签/项目
 
 | 命令 | 说明 |
 | --- | --- |
-| `pnpm dev` | tsx watch 运行入口 |
+| `pnpm cli` | 运行 CLI(一次性,源码直跑) |
+| `pnpm dev` | tsx watch 运行入口(开发用,不会退出) |
 | `pnpm build` | tsup 打包到 `dist/` |
 | `pnpm start` | 运行打包产物 |
 | `pnpm typecheck` | tsc 类型检查 |

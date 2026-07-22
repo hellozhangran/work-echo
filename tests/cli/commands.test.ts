@@ -57,8 +57,27 @@ describe('cli commands', () => {
 
     const result = await runCollect(store, [collector], {}, io)
     expect(result).toEqual({ scanned: 3, inserted: 2 })
-    expect(lines[0]).toContain('[claude]')
-    expect(lines[0]).toContain('新增 2')
+    expect(lines[0]).toBe('[claude] 采集中…')
+    expect(lines.some((l) => l.includes('[claude] 完成:扫描 3 条,新增 2 条'))).toBe(true)
+  })
+
+  it('runCollect 大量记录时每 200 条报进度', async () => {
+    const records = Array.from({ length: 250 }, (_, i) => makeRaw(`s:${i}`, `用户: 第 ${i} 件事`))
+    const { io, lines } = collectIo()
+
+    await runCollect(store, [fakeCollector(records)], {}, io)
+    expect(lines.some((l) => l.includes('已扫描 200 条'))).toBe(true)
+  })
+
+  it('runRefine 大量记录时每 10 条报进度', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await store.saveRaw(makeRaw(`s:${i}`, `用户: 第 ${i} 件事`))
+    }
+    const { io, lines } = collectIo()
+
+    await runRefine(store, createRuleRefiner(), {}, io)
+    expect(lines.some((l) => l.startsWith('进度 10/12'))).toBe(true)
+    expect(lines.at(-1)).toContain('完成:')
   })
 
   it('runRefine 提炼未提炼记录,同内容走缓存', async () => {

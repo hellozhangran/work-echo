@@ -13,6 +13,9 @@ export interface CollectResult {
   inserted: number
 }
 
+/** 采集过程每扫描多少条报一次进度 */
+const COLLECT_PROGRESS_EVERY = 200
+
 /** collect:跑所有采集器,写 raw 层,store 按 (source, sourceId) 去重 */
 export async function runCollect(
   store: Store,
@@ -23,6 +26,7 @@ export async function runCollect(
   let scanned = 0
   let inserted = 0
   for (const collector of collectors) {
+    io.log(`[${collector.source}] 采集中…`)
     let sourceScanned = 0
     let sourceInserted = 0
     for await (const record of collector.collect(
@@ -31,11 +35,15 @@ export async function runCollect(
       sourceScanned += 1
       const result = await store.saveRaw(record)
       if (result.inserted) sourceInserted += 1
+      if (sourceScanned % COLLECT_PROGRESS_EVERY === 0) {
+        io.log(`[${collector.source}] 已扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条…`)
+      }
     }
-    io.log(`[${collector.source}] 扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条`)
+    io.log(`[${collector.source}] 完成:扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条`)
     scanned += sourceScanned
     inserted += sourceInserted
   }
+  io.log(`采集完成:共扫描 ${scanned} 条,新增 ${inserted} 条`)
   return { scanned, inserted }
 }
 
@@ -44,6 +52,9 @@ export interface RefineResult {
   cached: number
   failed: number
 }
+
+/** 提炼过程每处理多少条报一次进度(LLM 串行,一条约 1~3 秒) */
+const REFINE_PROGRESS_EVERY = 10
 
 /** refine:取未提炼 raw → 提炼 → 写 refined 层;同内容(hash)复用已有结果 */
 export async function runRefine(
@@ -54,9 +65,11 @@ export async function runRefine(
 ): Promise<RefineResult> {
   io.log(`提炼器: ${refiner.id}`)
   const pending = await store.listUnrefinedRaw(opts.limit)
+  io.log(`待提炼 ${pending.length} 条`)
   let refined = 0
   let cached = 0
   let failed = 0
+  let processed = 0
   for (const raw of pending) {
     try {
       const hit = await store.findActivityByContentHash(raw.contentHash)
@@ -81,8 +94,12 @@ export async function runRefine(
       failed += 1
       io.log(`提炼失败 ${raw.id}: ${error instanceof Error ? error.message : String(error)}`)
     }
+    processed += 1
+    if (processed % REFINE_PROGRESS_EVERY === 0 && processed < pending.length) {
+      io.log(`进度 ${processed}/${pending.length}(新提炼 ${refined},缓存 ${cached},失败 ${failed})`)
+    }
   }
-  io.log(`待提炼 ${pending.length} 条:新提炼 ${refined},缓存复用 ${cached},失败 ${failed}`)
+  io.log(`完成:新提炼 ${refined},缓存复用 ${cached},失败 ${failed}`)
   return { refined, cached, failed }
 }
 
