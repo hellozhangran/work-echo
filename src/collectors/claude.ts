@@ -1,0 +1,164 @@
+// Claude Code session 采集器。
+// 数据源:~/.claude/projects/<encoded-cwd>/<session-uuid>.jsonl,每行一个 JSON 事件。
+// 切分规则:按 user 轮次——一条真实用户消息 + 其后所有事件,直到下一条用户消息。
+import { readdir, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { makeRawRecord, truncate } from '../core/normalize.js'
+import type { RawRecord } from '../core/types.js'
+import { readJsonLines } from './jsonl.js'
+import type { CollectOptions, Collector } from './types.js'
+
+/** 单条 content 上限(字符),提炼时还会进一步截断 */
+const MAX_CONTENT_CHARS = 50_000
+/** raw 里单个事件序列化上限,超过则只留骨架——tool 大输出会把 DB 撑爆 */
+const MAX_EVENT_CHARS = 16_000
+
+/** Claude session 事件的宽松形状,字段按需读取 */
+interface ClaudeEvent {
+  type?: string
+  isMeta?: boolean
+  isSidechain?: boolean
+  timestamp?: string
+  cwd?: string
+  message?: { role?: string; content?: unknown }
+  toolUseResult?: unknown
+}
+
+/** 从 message.content(string 或 block 数组)提取纯文本 */
+function extractText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const block of content) {
+    const b = block as { type?: string; text?: string }
+    if (b.type === 'text' && typeof b.text === 'string') parts.push(b.text)
+  }
+  return parts.join('\n')
+}
+
+/** 提取 assistant 消息里调用的工具名 */
+function extractToolNames(content: unknown): string[] {
+  if (!Array.isArray(content)) return []
+  const names: string[] = []
+  for (const block of content) {
+    const b = block as { type?: string; name?: string }
+    if (b.type === 'tool_use' && typeof b.name === 'string') names.push(b.name)
+  }
+  return names
+}
+
+/** 是否为真实用户提问(排除元消息、子代理、工具结果、斜杠命令回显) */
+function isUserPrompt(event: ClaudeEvent): boolean {
+  if (event.type !== 'user' || event.isMeta === true || event.isSidechain === true) return false
+  if (event.toolUseResult !== undefined) return false
+  const text = extractText(event.message?.content).trim()
+  if (text === '') return false
+  if (text.startsWith('<command-name>') || text.startsWith('<local-command-stdout>')) return false
+  return true
+}
+
+/** 事件裁剪:超大事件只留骨架,保住 raw 层体积 */
+function capEvent(event: ClaudeEvent): unknown {
+  const serialized = JSON.stringify(event)
+  if (serialized.length <= MAX_EVENT_CHARS) return event
+  return { type: event.type, timestamp: event.timestamp, truncated: true, size: serialized.length }
+}
+
+/** 采集中的一个轮次 */
+interface Turn {
+  index: number
+  timestamp: Date
+  cwd: string | undefined
+  userText: string
+  assistantTexts: string[]
+  toolNames: string[]
+  events: unknown[]
+}
+
+function turnToRecord(turn: Turn, sessionId: string, file: string): RawRecord {
+  const lines = [`用户: ${turn.userText}`]
+  if (turn.assistantTexts.length > 0) lines.push(`助手: ${turn.assistantTexts.join('\n')}`)
+  if (turn.toolNames.length > 0) lines.push(`[工具] ${[...new Set(turn.toolNames)].join(', ')}`)
+  return makeRawRecord({
+    source: 'claude',
+    sourceId: `${sessionId}:${turn.index}`,
+    timestamp: turn.timestamp,
+    project: turn.cwd,
+    content: truncate(lines.join('\n\n'), MAX_CONTENT_CHARS),
+    raw: { file, events: turn.events },
+  })
+}
+
+async function* collectFile(file: string): AsyncGenerator<RawRecord> {
+  const sessionId = basename(file, '.jsonl')
+  let turn: Turn | undefined
+  let turnIndex = 0
+
+  for await (const parsed of readJsonLines(file)) {
+    const event = parsed as ClaudeEvent
+    if (event.isSidechain === true) continue
+
+    if (isUserPrompt(event)) {
+      if (turn !== undefined) yield turnToRecord(turn, sessionId, file)
+      turn = {
+        index: turnIndex,
+        timestamp: event.timestamp !== undefined ? new Date(event.timestamp) : new Date(),
+        cwd: event.cwd,
+        userText: extractText(event.message?.content).trim(),
+        assistantTexts: [],
+        toolNames: [],
+        events: [capEvent(event)],
+      }
+      turnIndex += 1
+      continue
+    }
+
+    // 轮次开始前的前奏事件(mode / snapshot 等)直接忽略
+    if (turn === undefined) continue
+
+    if (event.type === 'assistant') {
+      const text = extractText(event.message?.content).trim()
+      if (text !== '') turn.assistantTexts.push(text)
+      turn.toolNames.push(...extractToolNames(event.message?.content))
+      turn.events.push(capEvent(event))
+    }
+    // user 工具结果 / system / attachment 等不进 raw:体积大、提炼价值低
+  }
+  if (turn !== undefined) yield turnToRecord(turn, sessionId, file)
+}
+
+/**
+ * 创建 Claude 采集器。root 可注入(测试用 fixtures 目录)。
+ * since 按文件 mtime 过滤(粗粒度增量),精确去重交给 store 的 (source, sourceId)。
+ */
+export function createClaudeCollector(root = join(homedir(), '.claude', 'projects')): Collector {
+  return {
+    source: 'claude',
+    async *collect(opts?: CollectOptions): AsyncIterable<RawRecord> {
+      let projectDirs: string[] = []
+      try {
+        const entries = await readdir(root, { withFileTypes: true })
+        projectDirs = entries.filter((e) => e.isDirectory()).map((e) => join(root, e.name))
+      } catch {
+        return // 本机没有 Claude 数据目录
+      }
+      for (const dir of projectDirs) {
+        let files: string[] = []
+        try {
+          files = (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))
+        } catch {
+          continue
+        }
+        for (const name of files) {
+          const file = join(dir, name)
+          if (opts?.since !== undefined) {
+            const info = await stat(file)
+            if (info.mtime <= opts.since) continue
+          }
+          yield* collectFile(file)
+        }
+      }
+    },
+  }
+}
