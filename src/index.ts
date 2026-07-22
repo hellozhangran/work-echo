@@ -1,25 +1,41 @@
 #!/usr/bin/env node
-// CLI 入口（脚手架占位）。
-// 现在只解析 --help / --version，证明工具链可运行。
-// 下一步接入 collect / refine / list / search，见 docs/design/architecture.md。
+// CLI 入口:组装 config / store / collectors / refiner,分发子命令。
 import pkg from '../package.json' with { type: 'json' }
-import { parseArgs } from './cli/args.js'
+import { parseCliArgs, parseSince } from './cli/args.js'
+import { runCollect, runList, runRefine, runSearch } from './cli/commands.js'
+import { createClaudeCollector } from './collectors/claude.js'
+import { createCodexCollector } from './collectors/codex.js'
+import { loadConfig, loadDotEnv } from './config/index.js'
+import { createLlmRefiner } from './refiner/llm.js'
+import { createRuleRefiner } from './refiner/rule.js'
+import { createSqliteStore } from './store/sqlite.js'
 
 const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
 
 用法:
-  wecho [command] [options]
+  wecho <command> [options]
 
 命令:
-  (待实现)        collect / refine / list / search
+  collect             采集本机 Claude / Codex session 到 raw 层
+    --since <值>        增量起点:YYYY-MM-DD 或天数(如 7 = 最近 7 天)
+  refine              提炼 raw 层 → 活动摘要(默认 LLM,需 ANTHROPIC_API_KEY)
+    --rule              强制规则提炼(不调 LLM)
+    --model <id>        覆盖模型(默认 claude-haiku-4-5)
+    --limit <n>         本次最多提炼条数
+  list                按时间倒序列出活动
+    --date YYYY-MM-DD   只看某天
+    --project <路径>    只看某项目
+    --limit <n>         条数上限(默认 50)
+  search <关键词>      搜索活动标题/摘要/标签
+    --limit <n>         条数上限(默认 50)
 
 选项:
-  -h, --help      显示帮助
-  -v, --version   显示版本
+  -h, --help          显示帮助
+  -v, --version       显示版本
 `
 
-function main(argv: readonly string[]): void {
-  const args = parseArgs(argv)
+async function main(argv: readonly string[]): Promise<void> {
+  const args = parseCliArgs(argv)
 
   if (args.version) {
     console.log(pkg.version)
@@ -30,7 +46,70 @@ function main(argv: readonly string[]): void {
     return
   }
 
-  console.log(`未知命令: ${args.command}（agent 逻辑尚未接入）`)
+  loadDotEnv()
+  const config = loadConfig()
+  const store = createSqliteStore(config.paths.dbFile)
+  const io = { log: (line: string) => console.log(line) }
+
+  try {
+    switch (args.command) {
+      case 'collect': {
+        const opts = args.since !== undefined ? { since: parseSince(args.since) } : {}
+        await runCollect(store, [createClaudeCollector(), createCodexCollector()], opts, io)
+        break
+      }
+      case 'refine': {
+        const hasKey =
+          process.env.ANTHROPIC_API_KEY !== undefined && process.env.ANTHROPIC_API_KEY !== ''
+        if (!args.rule && !hasKey) {
+          io.log('未配置 ANTHROPIC_API_KEY,本次退回规则提炼(配置后重跑 refine 可用 LLM 覆盖)')
+        }
+        const refiner =
+          args.rule || !hasKey
+            ? createRuleRefiner()
+            : createLlmRefiner(args.model !== undefined ? { model: args.model } : {})
+        const refineOpts = args.limit !== undefined ? { limit: args.limit } : {}
+        await runRefine(store, refiner, refineOpts, io)
+        break
+      }
+      case 'list': {
+        await runList(
+          store,
+          {
+            ...(args.date !== undefined ? { date: args.date } : {}),
+            ...(args.project !== undefined ? { project: args.project } : {}),
+            ...(args.limit !== undefined ? { limit: args.limit } : {}),
+          },
+          io,
+        )
+        break
+      }
+      case 'search': {
+        const keyword = args.positionals[0]
+        if (keyword === undefined || keyword === '') {
+          io.log('用法: wecho search <关键词>')
+          process.exitCode = 1
+          break
+        }
+        await runSearch(
+          store,
+          { keyword, ...(args.limit !== undefined ? { limit: args.limit } : {}) },
+          io,
+        )
+        break
+      }
+      default: {
+        io.log(`未知命令: ${args.command}`)
+        io.log(HELP)
+        process.exitCode = 1
+      }
+    }
+  } finally {
+    await store.close()
+  }
 }
 
-main(process.argv.slice(2))
+main(process.argv.slice(2)).catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
+})
