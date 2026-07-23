@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Added(2026-07-23,TUI 查阅界面 spec 0005)
+- `wecho` 无参数(交互终端)进入 TUI:活动列表按天分组,j/k 移动、Enter 详情、
+  `/` 搜索、`r` 界面内采集+提炼(状态栏进度)、q 退出;非 TTY 保持帮助输出。
+- pi-tui 渲染壳 + 纯函数 viewmodel/状态机(16 个单测);光标到底自动加载更多。
+
 ### Added(2026-07-22,MVP 闭环)
 - CLI 四命令闭环:`wecho collect / refine / list / search`,采集 → 提炼 → 存储 → 查阅全通。
 - 采集器:Claude(`~/.claude/projects`)与 Codex(`~/.codex/sessions`)session,

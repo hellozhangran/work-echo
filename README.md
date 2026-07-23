@@ -17,6 +17,8 @@ pnpm cli list --limit 20     # 按时间倒序查阅
 pnpm cli search 关键词       # 搜标题/摘要/标签/项目
 ```
 
+`wecho` 不带参数直接进 **TUI 交互界面**:j/k 移动、Enter 详情、`/` 搜索、`r` 一键采集+提炼、q 退出。
+
 全局安装后即 `wecho collect` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
 
 ## 脚本

@@ -15,6 +15,17 @@ TUI 只是查阅层的另一个 IO 外壳,**不新增业务逻辑**:
 按键处理是纯状态机(模式:list / detail / search),两者可单测;
 pi-tui 组件只做最薄的渲染壳,不进单测。
 
+## pi-tui 调研结论(2026-07-23)
+
+- 组件模型:`Component.render(width): string[]`(每行不得超宽)+ `handleInput(data)`;
+  `TUI` 负责差分渲染与 resize,`terminal.rows/columns` 可取终端尺寸。
+- 键位:`matchesKey(data, 'enter' | 'escape' | 'down' | ...)`;普通字符键直接比较字符串。
+- 文本工具:`truncateToWidth` / `wrapTextWithAnsi` / `visibleWidth` 处理 CJK 双宽,行超宽兜底可行。
+- 搜索框用内置 `Input` 组件(自带 IME 光标支持,中文输入不踩坑),容器实现
+  `Focusable` 并把 focused 转发给 Input。
+- raw mode 下 Ctrl+C 不发 SIGINT,需 `tui.addInputListener` 自行拦截退出。
+- 结论:能力满足,方案不变。
+
 ## 涉及模块
 
 - `src/tui/`(新增):

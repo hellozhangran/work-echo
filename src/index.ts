@@ -9,6 +9,7 @@ import { loadConfig, loadDotEnv } from './config/index.js'
 import { createLlmRefiner, parseModelSpec, resolveLlmProvider } from './refiner/llm.js'
 import { createRuleRefiner } from './refiner/rule.js'
 import { createSqliteStore } from './store/sqlite.js'
+import { runTui } from './tui/app.js'
 
 const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
 
@@ -40,6 +41,25 @@ async function main(argv: readonly string[]): Promise<void> {
 
   if (args.version) {
     console.log(pkg.version)
+    return
+  }
+  // 无子命令:交互终端进 TUI,管道/重定向保持帮助输出
+  if (args.command === undefined && !args.help && process.stdout.isTTY === true) {
+    loadDotEnv()
+    const config = loadConfig()
+    const store = createSqliteStore(config.paths.dbFile)
+    try {
+      await runTui({
+        store,
+        collectors: [createClaudeCollector(), createCodexCollector()],
+        makeRefiner: () => {
+          const provider = resolveLlmProvider()
+          return provider !== undefined ? createLlmRefiner({ provider }) : createRuleRefiner()
+        },
+      })
+    } finally {
+      await store.close()
+    }
     return
   }
   if (args.help || args.command === undefined) {

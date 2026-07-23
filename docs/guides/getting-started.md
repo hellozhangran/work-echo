@@ -20,6 +20,11 @@ LLM key 二选一(refine 自动挑,Anthropic 优先):
 
 ## 2. 日常用法
 
+最省事的方式是直接敲 `wecho`(开发期 `pnpm cli`)进 **TUI 交互界面**:
+j/k 移动、Enter 看详情、`/` 搜索(Enter 提交,Esc 清除)、`r` 一键采集+提炼、q 退出。
+
+单次命令版:
+
 ```bash
 wecho collect --since 7      # 采集最近 7 天 session(重复跑自动去重)
 wecho refine                 # 未提炼的记录送 LLM 出标题/摘要/分类
