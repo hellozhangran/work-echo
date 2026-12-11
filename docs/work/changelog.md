@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### Changed(2026-07-23,详情层修订 spec 0006)
+- Activity 增加 detail(完整经过):详情页此前只是列表信息重复,零增量;
+  现在四层信息结构 title / summary / detail / 原文下钻各司其职。
+- TUI 详情页:主体换 detail + 逐轮提问清单,`o` 键下钻 raw 原文,j/k 滚动。
+- LLM 输入放宽(单轮 1500 字符 / 总 40k),schema v2(activities 重建)。
+
+### Changed(2026-07-23,session 粒度提炼 ADR 0003 / spec 0006)
+- 提炼粒度从"每轮一条"改为"每个 session 归纳 1~5 件事":Refiner 收整组、出多条,
+  Activity 关联多轮(rawIds),LLM 调用次数降到每 session 一次。
+- 组合 hash 统一承担待提炼判定 / 缓存 / session 生长自动重提炼。
+- schema v1 迁移:raw 加 group_id 回填(不重采),旧粒度活动作废重跑恢复。
+
 ### Added(2026-07-23,TUI 查阅界面 spec 0005)
 - `wecho` 无参数(交互终端)进入 TUI:活动列表按天分组,j/k 移动、Enter 详情、
   `/` 搜索、`r` 界面内采集+提炼(状态栏进度)、q 退出;非 TTY 保持帮助输出。

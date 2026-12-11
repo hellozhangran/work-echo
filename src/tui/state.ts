@@ -1,7 +1,7 @@
 // TUI 界面状态机:纯函数,只认逻辑键名,不碰终端与 ANSI。
 // 副作用(查库/采集/退出)以 action 形式返回,由渲染层执行。
 
-export type Mode = 'list' | 'detail' | 'search'
+export type Mode = 'list' | 'detail' | 'raw' | 'search'
 
 export interface TuiState {
   mode: Mode
@@ -9,6 +9,8 @@ export interface TuiState {
   cursor: number
   /** 当前列表长度,用于边界判断 */
   count: number
+  /** detail / raw 视图的滚动行偏移(上限由渲染层按内容 clamp) */
+  scroll: number
   /** 已生效的搜索词,'' 表示未过滤 */
   keyword: string
   /** 采集/提炼进行中(只挡重复触发,不锁浏览) */
@@ -19,6 +21,7 @@ export const initialState: TuiState = {
   mode: 'list',
   cursor: 0,
   count: 0,
+  scroll: 0,
   keyword: '',
   busy: false,
 }
@@ -32,7 +35,7 @@ export interface Transition {
 }
 
 /** 逻辑键名(渲染层负责把原始输入映射过来) */
-export type LogicalKey = 'up' | 'down' | 'enter' | 'esc' | 'search' | 'sync' | 'quit' | ''
+export type LogicalKey = 'up' | 'down' | 'enter' | 'esc' | 'search' | 'sync' | 'quit' | 'raw' | ''
 
 export function handleKey(state: TuiState, key: LogicalKey): Transition {
   // 同步进行中一切照常,只挡再次 sync(避免并发采集)
@@ -40,8 +43,20 @@ export function handleKey(state: TuiState, key: LogicalKey): Transition {
 
   if (state.mode === 'detail') {
     if (key === 'esc' || key === 'enter' || key === 'quit') {
-      return { state: { ...state, mode: 'list' } }
+      return { state: { ...state, mode: 'list', scroll: 0 } }
     }
+    if (key === 'raw') return { state: { ...state, mode: 'raw', scroll: 0 } }
+    if (key === 'down') return { state: { ...state, scroll: state.scroll + 1 } }
+    if (key === 'up') return { state: { ...state, scroll: Math.max(0, state.scroll - 1) } }
+    return { state }
+  }
+
+  if (state.mode === 'raw') {
+    if (key === 'esc' || key === 'enter' || key === 'quit' || key === 'raw') {
+      return { state: { ...state, mode: 'detail', scroll: 0 } }
+    }
+    if (key === 'down') return { state: { ...state, scroll: state.scroll + 1 } }
+    if (key === 'up') return { state: { ...state, scroll: Math.max(0, state.scroll - 1) } }
     return { state }
   }
 
@@ -61,7 +76,7 @@ export function handleKey(state: TuiState, key: LogicalKey): Transition {
     case 'up':
       return { state: { ...state, cursor: Math.max(0, state.cursor - 1) } }
     case 'enter':
-      if (state.count > 0) return { state: { ...state, mode: 'detail' } }
+      if (state.count > 0) return { state: { ...state, mode: 'detail', scroll: 0 } }
       return { state }
     case 'search':
       return { state: { ...state, mode: 'search' }, action: 'focusSearch' }

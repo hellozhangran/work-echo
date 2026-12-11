@@ -21,6 +21,7 @@ describe('createClaudeCollector', () => {
 
     const [first, second] = records
     expect(first?.sourceId).toBe('11111111-2222-3333-4444-555555555555:0')
+    expect(first?.groupId).toBe('11111111-2222-3333-4444-555555555555')
     expect(first?.source).toBe('claude')
     expect(first?.project).toBe('/Users/test/demo-app')
     expect(first?.timestamp).toEqual(new Date('2026-07-01T10:00:00.000Z'))

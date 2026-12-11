@@ -18,6 +18,7 @@ function makeRaw(sourceId: string, content: string): RawRecord {
   return makeRawRecord({
     source: 'claude',
     sourceId,
+    groupId: sourceId.split(':')[0] ?? sourceId,
     timestamp: new Date('2026-07-22T10:00:00'),
     project: '/Users/test/demo-app',
     content,
@@ -69,56 +70,71 @@ describe('cli commands', () => {
     expect(lines.some((l) => l.includes('已扫描 200 条'))).toBe(true)
   })
 
-  it('runRefine 大量记录时每 10 条报进度', async () => {
-    for (let i = 0; i < 12; i += 1) {
-      await store.saveRaw(makeRaw(`s:${i}`, `用户: 第 ${i} 件事`))
-    }
-    const { io, lines } = collectIo()
-
-    await runRefine(store, createRuleRefiner(), {}, io)
-    expect(lines.some((l) => l.startsWith('进度 10/12'))).toBe(true)
-    expect(lines.at(-1)).toContain('完成:')
-  })
-
-  it('runRefine 提炼未提炼记录,同内容走缓存', async () => {
-    // 两条不同 sourceId 但内容相同 → 第二条应复用第一条的提炼结果
+  it('runRefine 按组提炼:多轮 session 归纳为一条,重复跑 0 组', async () => {
+    // s1 两轮 = 1 组;s2 一轮 = 1 组
     await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
-    await store.saveRaw(makeRaw('s2:0', '用户: 修复登录 bug'))
-    await store.saveRaw(makeRaw('s1:1', '用户: 调研缓存方案'))
+    await store.saveRaw(makeRaw('s1:1', '用户: 再跑下测试'))
+    await store.saveRaw(makeRaw('s2:0', '用户: 调研缓存方案'))
     const { io, lines } = collectIo()
 
     const result = await runRefine(store, createRuleRefiner(), {}, io)
-    expect(result.refined).toBe(2)
-    expect(result.cached).toBe(1)
-    expect(result.failed).toBe(0)
-    // 第一行显示所用提炼器
-    expect(lines[0]).toBe('提炼器: rule:v1')
+    expect(result).toEqual({ groups: 2, activities: 2, failed: 0 })
+    expect(lines[0]).toBe('提炼器: rule:v2')
+    expect(lines.some((l) => l.includes('待提炼 2 组'))).toBe(true)
 
     const acts = await store.listActivities({})
-    expect(acts).toHaveLength(3)
-    // 再跑一次:没有待提炼的了
-    const again = await runRefine(store, createRuleRefiner(), {}, io)
-    expect(again).toEqual({ refined: 0, cached: 0, failed: 0 })
+    expect(acts).toHaveLength(2)
+    // s1 的活动覆盖两轮
+    expect(acts.find((a) => a.rawIds.length === 2)?.rawIds).toEqual(['claude:s1:0', 'claude:s1:1'])
+
+    // 组内容没变,再跑 0 组(组合 hash 即缓存)
+    const again = await runRefine(store, createRuleRefiner(), {}, collectIo().io)
+    expect(again).toEqual({ groups: 0, activities: 0, failed: 0 })
   })
 
-  it('runRefine 单条失败不中断,计入 failed', async () => {
+  it('runRefine session 生长后重提炼并替换旧活动', async () => {
+    await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
+    await runRefine(store, createRuleRefiner(), {}, collectIo().io)
+    expect(await store.listActivities({})).toHaveLength(1)
+
+    await store.saveRaw(makeRaw('s1:1', '用户: 继续修'))
+    const result = await runRefine(store, createRuleRefiner(), {}, collectIo().io)
+    expect(result.groups).toBe(1)
+
+    const acts = await store.listActivities({})
+    expect(acts).toHaveLength(1)
+    expect(acts[0]?.rawIds).toHaveLength(2)
+  })
+
+  it('runRefine 单组失败不中断,计入 failed', async () => {
     await store.saveRaw(makeRaw('s1:0', '用户: A'))
-    await store.saveRaw(makeRaw('s1:1', '用户: B'))
+    await store.saveRaw(makeRaw('s2:0', '用户: B'))
     let calls = 0
     const flaky: Refiner = {
       id: 'flaky:v1',
-      async refine(raw) {
+      async refine(raws) {
         calls += 1
         if (calls === 1) throw new Error('LLM 超时')
-        return createRuleRefiner().refine(raw)
+        return createRuleRefiner().refine(raws)
       },
     }
     const { io, lines } = collectIo()
 
     const result = await runRefine(store, flaky, {}, io)
     expect(result.failed).toBe(1)
-    expect(result.refined).toBe(1)
+    expect(result.groups).toBe(1)
     expect(lines.some((l) => l.includes('提炼失败'))).toBe(true)
+  })
+
+  it('runRefine 大量组时每 5 组报进度', async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await store.saveRaw(makeRaw(`s${i}:0`, `用户: 第 ${i} 件事`))
+    }
+    const { io, lines } = collectIo()
+
+    await runRefine(store, createRuleRefiner(), {}, io)
+    expect(lines.some((l) => l.startsWith('进度 5/12'))).toBe(true)
+    expect(lines.at(-1)).toContain('完成:12 组 → 12 条活动')
   })
 
   it('runList 输出格式含时间/类型/标题/项目,空库提示无记录', async () => {
@@ -139,7 +155,7 @@ describe('cli commands', () => {
 
   it('runSearch 按关键词过滤', async () => {
     await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
-    await store.saveRaw(makeRaw('s1:1', '用户: 调研缓存方案'))
+    await store.saveRaw(makeRaw('s2:0', '用户: 调研缓存方案'))
     await runRefine(store, createRuleRefiner(), {}, collectIo().io)
 
     const { io, lines } = collectIo()
@@ -151,15 +167,16 @@ describe('cli commands', () => {
   it('formatActivity 无项目/无标签时省略对应段', () => {
     const line = formatActivity({
       id: 'a',
-      rawId: 'r',
+      rawIds: ['r'],
       source: 'claude',
       timestamp: new Date('2026-07-22T09:30:00'),
       project: undefined,
       title: '标题',
       summary: '摘要',
+      detail: '经过',
       type: 'coding',
       tags: [],
-      refinedBy: 'rule:v1',
+      refinedBy: 'rule:v2',
       refinedAt: new Date(),
     })
     expect(line).toBe('2026-07-22 09:30  [coding]  标题')

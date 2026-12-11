@@ -46,6 +46,7 @@ function turnToRecord(
   return makeRawRecord({
     source: 'codex',
     sourceId: `${sessionId}:${turn.index}`,
+    groupId: sessionId,
     timestamp: turn.timestamp,
     project: cwd,
     content: truncate(lines.join('\n\n'), MAX_CONTENT_CHARS),

@@ -11,6 +11,7 @@ export function hashContent(content: string): string {
 export interface RawRecordInput {
   source: Source
   sourceId: string
+  groupId: string
   timestamp: Date
   project: string | undefined
   content: string
@@ -23,6 +24,7 @@ export function makeRawRecord(input: RawRecordInput, now = new Date()): RawRecor
     id: `${input.source}:${input.sourceId}`,
     source: input.source,
     sourceId: input.sourceId,
+    groupId: input.groupId,
     timestamp: input.timestamp,
     project: input.project,
     content: input.content,
@@ -30,6 +32,18 @@ export function makeRawRecord(input: RawRecordInput, now = new Date()): RawRecor
     contentHash: hashContent(input.content),
     collectedAt: now,
   }
+}
+
+/**
+ * 组合 hash:组内成员按 sourceId 排序后拼接 contentHash 再 hash。
+ * 组内容变化(session 新增/修改轮次)→ 组合 hash 变化 → 触发重提炼。
+ */
+export function hashGroup(raws: RawRecord[]): string {
+  const joined = [...raws]
+    .sort((a, b) => (a.sourceId < b.sourceId ? -1 : 1))
+    .map((r) => r.contentHash)
+    .join('\n')
+  return hashContent(joined)
 }
 
 /** 截断超长文本,保留头部并标注截断。控制 content / raw 的体积。 */

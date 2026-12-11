@@ -1,5 +1,5 @@
-// 存储契约。SQLite 两表:raw_records + activities。
-import type { Activity, RawRecord } from '../core/types.js'
+// 存储契约。SQLite 两表:raw_records + activities。提炼按组进行,见 ADR 0003。
+import type { Activity, RawRecord, Source } from '../core/types.js'
 
 export interface ListQuery {
   /** YYYY-MM-DD */
@@ -13,15 +13,30 @@ export interface SearchQuery {
   limit?: number
 }
 
+/** 待提炼的组:组合 hash 与已提炼记录不符(新组或 session 生长) */
+export interface PendingGroup {
+  source: Source
+  groupId: string
+  /** 组当前的组合 hash,提炼完成后随活动写回 */
+  groupHash: string
+  /** 组内全部 raw,时间正序 */
+  raws: RawRecord[]
+}
+
 export interface Store {
   /** 写 raw,按 (source, sourceId) 去重;inserted=false 表示已存在 */
   saveRaw(record: RawRecord): Promise<{ inserted: boolean }>
-  /** 写活动;同一 rawId 重提炼时覆盖旧记录 */
-  saveActivity(activity: Activity): Promise<void>
-  /** 尚未提炼的 raw 记录,时间正序——提炼管线的输入 */
-  listUnrefinedRaw(limit?: number): Promise<RawRecord[]>
-  /** 按 contentHash 查已有活动——提炼缓存,同内容不重复送 LLM */
-  findActivityByContentHash(contentHash: string): Promise<Activity | undefined>
+  /** 待提炼的组(组合 hash 不匹配),组数上限 limit */
+  listPendingGroups(limit?: number): Promise<PendingGroup[]>
+  /** 事务内替换一组的活动:删同组旧活动,写入新活动与组合 hash */
+  replaceGroupActivities(
+    source: Source,
+    groupId: string,
+    groupHash: string,
+    activities: Activity[],
+  ): Promise<void>
+  /** 按 id 取 raw(详情页轮次清单 / 原文下钻),时间正序 */
+  getRawsByIds(ids: string[]): Promise<RawRecord[]>
   /** 按日期/项目列出活动,时间倒序 */
   listActivities(query: ListQuery): Promise<Activity[]>
   /** 关键词搜索活动(标题/摘要/标签/项目) */

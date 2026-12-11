@@ -19,6 +19,7 @@ describe('createCodexCollector', () => {
 
     const [first, second] = records
     expect(first?.sourceId).toBe('sess-codex-1:0')
+    expect(first?.groupId).toBe('sess-codex-1')
     expect(first?.source).toBe('codex')
     expect(first?.project).toBe('/Users/test/demo-app')
     expect(first?.timestamp).toEqual(new Date('2026-07-01T10:00:02.000Z'))

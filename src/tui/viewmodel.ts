@@ -1,6 +1,6 @@
 // TUI 视图模型:活动数据 → 可渲染的行结构。全部纯函数,不依赖 pi-tui。
 // 样式(选中反白等)由渲染层叠加,这里只产出文本与结构。
-import type { Activity } from '../core/types.js'
+import type { Activity, RawRecord } from '../core/types.js'
 
 /** 列表中的一行:日期分组头,或指向某条活动 */
 export type Row =
@@ -57,12 +57,51 @@ export function windowBounds(
   return { start, end: start + height }
 }
 
-/** 详情视图的逻辑行(渲染层负责按宽度折行) */
-export function detailLines(a: Activity): string[] {
+function timeOf(d: Date): string {
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** raw content 的用户提问首行 */
+function firstUserLine(content: string): string {
+  const firstLine = content.split('\n', 1)[0] ?? ''
+  return firstLine.replace(/^用户:\s*/, '').trim()
+}
+
+/**
+ * 详情视图的逻辑行(渲染层负责按宽度折行)。
+ * 主体是 detail(完整经过);raws 提供时附逐轮提问清单(零成本的"做了哪几步"索引)。
+ */
+export function detailLines(a: Activity, raws: RawRecord[] = []): string[] {
   const time = `${localDate(a.timestamp)} ${pad(a.timestamp.getHours())}:${pad(a.timestamp.getMinutes())}`
-  const lines = [a.title, '', `时间: ${time}`, `来源: ${a.source} (${a.rawId})`]
+  const lines = [
+    a.title,
+    '',
+    `时间: ${time}`,
+    `类型: ${a.type}`,
+    `来源: ${a.source} · 共 ${a.rawIds.length} 轮`,
+  ]
   if (a.project !== undefined) lines.push(`项目: ${a.project}`)
   if (a.tags.length > 0) lines.push(`标签: #${a.tags.join(' #')}`)
-  lines.push(`提炼: ${a.refinedBy}`, '', ...a.summary.split('\n'))
+  lines.push(`提炼: ${a.refinedBy}`, '', '── 经过 ──')
+  // 旧数据 detail 可能为空,退回 summary
+  lines.push(...(a.detail !== '' ? a.detail : a.summary).split('\n'))
+  if (raws.length > 0) {
+    lines.push('', '── 轮次提问 ──')
+    raws.forEach((r, i) => {
+      lines.push(`#${i + 1} ${timeOf(r.timestamp)}  ${firstUserLine(r.content) || '(工具轮次)'}`)
+    })
+  }
+  return lines
+}
+
+/** 原文视图:逐轮完整 content */
+export function rawLines(raws: RawRecord[]): string[] {
+  if (raws.length === 0) return ['(原文加载中或已不可用)']
+  const lines: string[] = []
+  raws.forEach((r, i) => {
+    if (i > 0) lines.push('')
+    lines.push(`── #${i + 1} ${timeOf(r.timestamp)} ──`)
+    lines.push(...r.content.split('\n'))
+  })
   return lines
 }

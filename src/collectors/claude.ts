@@ -102,6 +102,7 @@ function turnToRecord(turn: Turn, sessionId: string, file: string): RawRecord {
   return makeRawRecord({
     source: 'claude',
     sourceId: `${sessionId}:${turn.index}`,
+    groupId: sessionId,
     timestamp: turn.timestamp,
     project: turn.cwd,
     content: truncate(lines.join('\n\n'), MAX_CONTENT_CHARS),

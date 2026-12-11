@@ -48,15 +48,20 @@ export async function runCollect(
 }
 
 export interface RefineResult {
-  refined: number
-  cached: number
+  /** 成功提炼的组数 */
+  groups: number
+  /** 产出的活动条数 */
+  activities: number
   failed: number
 }
 
-/** 提炼过程每处理多少条报一次进度(LLM 串行,一条约 1~3 秒) */
-const REFINE_PROGRESS_EVERY = 10
+/** 提炼过程每处理多少组报一次进度(LLM 串行,一组一次调用) */
+const REFINE_PROGRESS_EVERY = 5
 
-/** refine:取未提炼 raw → 提炼 → 写 refined 层;同内容(hash)复用已有结果 */
+/**
+ * refine:取待提炼的组(组合 hash 不符,含新组与生长中的 session)→
+ * 整组送提炼 → 事务替换该组活动。组内容没变的组天然被 hash 挡住,即缓存。
+ */
 export async function runRefine(
   store: Store,
   refiner: Refiner,
@@ -64,43 +69,31 @@ export async function runRefine(
   io: CommandIo,
 ): Promise<RefineResult> {
   io.log(`提炼器: ${refiner.id}`)
-  const pending = await store.listUnrefinedRaw(opts.limit)
-  io.log(`待提炼 ${pending.length} 条`)
-  let refined = 0
-  let cached = 0
+  const pending = await store.listPendingGroups(opts.limit)
+  io.log(`待提炼 ${pending.length} 组`)
+  let groups = 0
+  let activities = 0
   let failed = 0
   let processed = 0
-  for (const raw of pending) {
+  for (const group of pending) {
     try {
-      const hit = await store.findActivityByContentHash(raw.contentHash)
-      let activity: Activity
-      if (hit !== undefined && hit.rawId !== raw.id) {
-        // 提炼缓存:同内容已提炼过,复用标题/摘要,只换归属
-        activity = {
-          ...hit,
-          id: `act:${raw.id}`,
-          rawId: raw.id,
-          source: raw.source,
-          timestamp: raw.timestamp,
-          project: raw.project,
-        }
-        cached += 1
-      } else {
-        activity = await refiner.refine(raw)
-        refined += 1
-      }
-      await store.saveActivity(activity)
+      const acts = await refiner.refine(group.raws)
+      await store.replaceGroupActivities(group.source, group.groupId, group.groupHash, acts)
+      groups += 1
+      activities += acts.length
     } catch (error) {
       failed += 1
-      io.log(`提炼失败 ${raw.id}: ${error instanceof Error ? error.message : String(error)}`)
+      io.log(
+        `提炼失败 ${group.source}:${group.groupId}: ${error instanceof Error ? error.message : String(error)}`,
+      )
     }
     processed += 1
     if (processed % REFINE_PROGRESS_EVERY === 0 && processed < pending.length) {
-      io.log(`进度 ${processed}/${pending.length}(新提炼 ${refined},缓存 ${cached},失败 ${failed})`)
+      io.log(`进度 ${processed}/${pending.length} 组(产出 ${activities} 条,失败 ${failed})`)
     }
   }
-  io.log(`完成:新提炼 ${refined},缓存复用 ${cached},失败 ${failed}`)
-  return { refined, cached, failed }
+  io.log(`完成:${groups} 组 → ${activities} 条活动,失败 ${failed}`)
+  return { groups, activities, failed }
 }
 
 function pad(n: number): string {

@@ -1,7 +1,8 @@
 // 规则提炼器:无 LLM 的兜底实现,也用于测试。
-// 标题取用户首句,摘要取正文头部,类型按关键词粗分。
+// 整组归纳为一条活动:标题取首轮提问,摘要拼各轮提问,类型按关键词粗分。
 import { clip } from '../core/normalize.js'
 import type { Activity, ActivityType, RawRecord } from '../core/types.js'
+import { groupActivityId, majorityProject } from './group.js'
 import type { Refiner } from './types.js'
 
 /** 关键词 → 活动类型,前面的规则优先 */
@@ -26,23 +27,32 @@ function firstUserLine(content: string): string {
 
 export function createRuleRefiner(): Refiner {
   return {
-    id: 'rule:v1',
-    async refine(raw: RawRecord): Promise<Activity> {
-      const userLine = firstUserLine(raw.content)
-      const title = clip(userLine !== '' ? userLine : raw.content.trim(), 60)
-      return {
-        id: `act:${raw.id}`,
-        rawId: raw.id,
-        source: raw.source,
-        timestamp: raw.timestamp,
-        project: raw.project,
-        title,
-        summary: clip(raw.content.trim(), 200),
-        type: classify(raw.content),
-        tags: [],
-        refinedBy: 'rule:v1',
-        refinedAt: new Date(),
-      }
+    id: 'rule:v2',
+    async refine(raws: RawRecord[]): Promise<Activity[]> {
+      const first = raws[0]
+      if (first === undefined) return []
+      const userLines = raws.map((r) => firstUserLine(r.content)).filter((l) => l !== '')
+      const title = clip(userLines[0] ?? first.content.trim(), 60)
+      // 规则做不了叙事,detail 给逐轮提问清单——至少能看出这个 session 干了哪几步
+      const detail = raws
+        .map((r, i) => `#${i + 1} ${clip(firstUserLine(r.content) || r.content.trim(), 100)}`)
+        .join('\n')
+      return [
+        {
+          id: groupActivityId(first.source, first.groupId, 0),
+          rawIds: raws.map((r) => r.id),
+          source: first.source,
+          timestamp: first.timestamp,
+          project: majorityProject(raws),
+          title,
+          summary: clip(userLines.join(';'), 200),
+          detail,
+          type: classify(userLines.join('\n')),
+          tags: [],
+          refinedBy: 'rule:v2',
+          refinedAt: new Date(),
+        },
+      ]
     },
   }
 }

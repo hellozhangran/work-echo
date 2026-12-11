@@ -13,6 +13,8 @@ export interface RawRecord {
   source: Source
   /** 来源内唯一标识,如 session-uuid:轮次序号、commit hash */
   sourceId: string
+  /** 提炼分组:同组一起送提炼(agent session = session uuid,git = commit hash)。见 ADR 0003 */
+  groupId: string
   /** 事件发生时间(原始记录里的) */
   timestamp: Date
   /** 关联项目,从路径/cwd 推断 */
@@ -27,18 +29,23 @@ export interface RawRecord {
   collectedAt: Date
 }
 
-/** refined 层:LLM 提炼后的活动摘要,日常查阅对象 */
+/** refined 层:LLM 提炼后的活动摘要,日常查阅对象。一条活动归纳一组 raw 中的若干轮 */
 export interface Activity {
   id: string
-  /** 关联的 RawRecord.id */
-  rawId: string
+  /** 关联的 RawRecord.id 列表(同组内,一轮只属于一条活动) */
+  rawIds: string[]
   source: Source
   timestamp: Date
   project: string | undefined
-  /** 一句话标题(LLM 产出) */
+  /** 一句话标题(LLM 产出),列表行 */
   title: string
-  /** 摘要(LLM 产出) */
+  /** 2~4 句概要(LLM 产出),列表副行与搜索 */
   summary: string
+  /**
+   * 这件事的完整经过(LLM 产出),详情页主体。
+   * 目标 → 关键动作与决策 → 问题与解决 → 结果与遗留,不漏关键信息,长度随信息量走。
+   */
+  detail: string
   type: ActivityType
   tags: string[]
   /** 提炼器标识 + 模型/版本,便于判断是否需重提炼 */

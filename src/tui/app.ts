@@ -12,7 +12,7 @@ import {
 } from '@earendil-works/pi-tui'
 import { runCollect, runRefine } from '../cli/commands.js'
 import type { Collector } from '../collectors/types.js'
-import type { Activity } from '../core/types.js'
+import type { Activity, RawRecord } from '../core/types.js'
 import type { Refiner } from '../refiner/types.js'
 import type { Store } from '../store/types.js'
 import {
@@ -25,7 +25,14 @@ import {
   setBusy,
   setCount,
 } from './state.js'
-import { type Row, buildRows, detailLines, rowIndexOfActivity, windowBounds } from './viewmodel.js'
+import {
+  type Row,
+  buildRows,
+  detailLines,
+  rawLines,
+  rowIndexOfActivity,
+  windowBounds,
+} from './viewmodel.js'
 
 const BOLD = '\x1b[1m'
 const DIM = '\x1b[2m'
@@ -48,6 +55,7 @@ function mapKey(data: string): LogicalKey {
   if (matchesKey(data, 'escape')) return 'esc'
   if (data === '/') return 'search'
   if (data === 'r') return 'sync'
+  if (data === 'o') return 'raw'
   if (data === 'q') return 'quit'
   return ''
 }
@@ -56,6 +64,9 @@ class App implements Component, Focusable {
   private state: TuiState = initialState
   private activities: Activity[] = []
   private rows: Row[] = []
+  /** 当前详情对应的 raw(异步加载,轮次清单与原文视图用) */
+  private detailRaws: RawRecord[] | undefined
+  private detailRawsFor: string | undefined
   private status = '加载中…'
   private limit: number
   private readonly pageSize: number
@@ -133,8 +144,24 @@ class App implements Component, Focusable {
     this.tui.requestRender()
   }
 
+  /** 详情/原文视图需要 raw:按活动 id 缓存,切换目标时重新拉取 */
+  private ensureDetailRaws(): void {
+    const activity = this.activities[this.state.cursor]
+    if (activity === undefined || this.detailRawsFor === activity.id) return
+    this.detailRawsFor = activity.id
+    this.detailRaws = undefined
+    void this.deps.store.getRawsByIds(activity.rawIds).then((raws) => {
+      // 加载期间光标可能已换目标,只在仍匹配时写入
+      if (this.detailRawsFor === activity.id) {
+        this.detailRaws = raws
+        this.tui.requestRender()
+      }
+    })
+  }
+
   private apply(transition: { state: TuiState; action?: TuiAction }): void {
     this.state = transition.state
+    if (this.state.mode === 'detail' || this.state.mode === 'raw') this.ensureDetailRaws()
     switch (transition.action) {
       case 'quit':
         this.tui.stop()
@@ -175,8 +202,8 @@ class App implements Component, Focusable {
     try {
       const collected = await runCollect(this.deps.store, this.deps.collectors, {}, io)
       const refined = await runRefine(this.deps.store, this.deps.makeRefiner(), {}, io)
-      const failedNote = refined.failed > 0 ? `,失败 ${refined.failed}` : ''
-      summary = `同步完成:新增 ${collected.inserted} 条,提炼 ${refined.refined + refined.cached} 条${failedNote}`
+      const failedNote = refined.failed > 0 ? `,失败 ${refined.failed} 组` : ''
+      summary = `同步完成:新增 ${collected.inserted} 条,提炼 ${refined.groups} 组 → ${refined.activities} 条活动${failedNote}`
     } catch (error) {
       summary = `同步失败: ${error instanceof Error ? error.message : String(error)}`
     } finally {
@@ -189,12 +216,27 @@ class App implements Component, Focusable {
 
   render(width: number): string[] {
     const height = Math.max(6, this.terminal.rows)
-    const title = this.state.mode === 'detail' ? 'wecho — 详情(Esc 返回)' : 'wecho — 开发活动流水'
+    const titles: Record<string, string> = {
+      list: 'wecho — 开发活动流水',
+      detail: 'wecho — 详情(j/k 滚动 · o 原文 · Esc 返回)',
+      raw: 'wecho — 原文(j/k 滚动 · Esc 返回详情)',
+      search: 'wecho — 开发活动流水',
+    }
+    const title = titles[this.state.mode] ?? 'wecho'
     const lines: string[] = [`${BOLD}${truncateToWidth(title, width)}${RESET}`]
 
     const bodyHeight = height - 3 // 标题 + 搜索/空行 + 状态栏
     if (this.state.mode === 'detail') {
-      lines.push(...this.renderDetail(width, bodyHeight))
+      const activity = this.activities[this.state.cursor]
+      lines.push(
+        ...this.renderScrollable(
+          activity !== undefined ? detailLines(activity, this.detailRaws ?? []) : [],
+          width,
+          bodyHeight,
+        ),
+      )
+    } else if (this.state.mode === 'raw') {
+      lines.push(...this.renderScrollable(rawLines(this.detailRaws ?? []), width, bodyHeight))
     } else {
       lines.push(...this.renderList(width, bodyHeight))
     }
@@ -229,13 +271,14 @@ class App implements Component, Focusable {
     return out
   }
 
-  private renderDetail(width: number, bodyHeight: number): string[] {
-    const activity = this.activities[this.state.cursor]
-    if (activity === undefined) return Array.from({ length: bodyHeight }, () => '')
-    const wrapped = detailLines(activity).flatMap((line) =>
-      line === '' ? [''] : wrapTextWithAnsi(line, width),
-    )
-    const out = wrapped.slice(0, bodyHeight)
+  /** 可滚动内容视图:折行后按 scroll 偏移取窗口,越界回夹 */
+  private renderScrollable(lines: string[], width: number, bodyHeight: number): string[] {
+    const wrapped = lines.flatMap((line) => (line === '' ? [''] : wrapTextWithAnsi(line, width)))
+    const maxScroll = Math.max(0, wrapped.length - bodyHeight)
+    if (this.state.scroll > maxScroll) {
+      this.state = { ...this.state, scroll: maxScroll }
+    }
+    const out = wrapped.slice(this.state.scroll, this.state.scroll + bodyHeight)
     while (out.length < bodyHeight) out.push('')
     return out
   }

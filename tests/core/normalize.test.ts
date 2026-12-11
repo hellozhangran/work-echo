@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hashContent, makeRawRecord, truncate } from '../../src/core/normalize.js'
+import { hashContent, hashGroup, makeRawRecord, truncate } from '../../src/core/normalize.js'
 
 describe('hashContent', () => {
   it('同内容同 hash,不同内容不同 hash', () => {
@@ -16,6 +16,7 @@ describe('makeRawRecord', () => {
       {
         source: 'claude',
         sourceId: 'sess-1:0',
+        groupId: 'sess-1',
         timestamp: new Date('2026-07-22T09:00:00Z'),
         project: '/tmp/demo',
         content: 'hello',
@@ -24,8 +25,31 @@ describe('makeRawRecord', () => {
       now,
     )
     expect(r.id).toBe('claude:sess-1:0')
+    expect(r.groupId).toBe('sess-1')
     expect(r.contentHash).toBe(hashContent('hello'))
     expect(r.collectedAt).toBe(now)
+  })
+})
+
+describe('hashGroup', () => {
+  function raw(sourceId: string, content: string) {
+    return makeRawRecord({
+      source: 'claude',
+      sourceId,
+      groupId: 'g',
+      timestamp: new Date(),
+      project: undefined,
+      content,
+      raw: {},
+    })
+  }
+
+  it('与成员顺序无关,内容变化则 hash 变化', () => {
+    const a = raw('g:0', '甲')
+    const b = raw('g:1', '乙')
+    expect(hashGroup([a, b])).toBe(hashGroup([b, a]))
+    expect(hashGroup([a, b])).not.toBe(hashGroup([a]))
+    expect(hashGroup([a, b])).not.toBe(hashGroup([a, raw('g:1', '乙改')]))
   })
 })
 

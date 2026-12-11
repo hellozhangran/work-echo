@@ -49,11 +49,25 @@ describe('handleKey — list 模式', () => {
 })
 
 describe('handleKey — detail 与 search 模式', () => {
-  it('detail 下 Esc/Enter 返回列表', () => {
-    const detail: TuiState = { ...listState, mode: 'detail' }
-    expect(handleKey(detail, 'esc').state.mode).toBe('list')
+  it('detail 下 Esc/Enter 返回列表并重置滚动,j/k 滚动', () => {
+    const detail: TuiState = { ...listState, mode: 'detail', scroll: 3 }
+    const back = handleKey(detail, 'esc').state
+    expect(back.mode).toBe('list')
+    expect(back.scroll).toBe(0)
     expect(handleKey(detail, 'enter').state.mode).toBe('list')
-    expect(handleKey(detail, 'down').state.mode).toBe('detail')
+    expect(handleKey(detail, 'down').state.scroll).toBe(4)
+    expect(handleKey({ ...detail, scroll: 0 }, 'up').state.scroll).toBe(0)
+  })
+
+  it('detail 下 o 进原文,原文下 Esc 回详情,j/k 滚动', () => {
+    const detail: TuiState = { ...listState, mode: 'detail', scroll: 5 }
+    const raw = handleKey(detail, 'raw').state
+    expect(raw.mode).toBe('raw')
+    expect(raw.scroll).toBe(0)
+    expect(handleKey(raw, 'down').state.scroll).toBe(1)
+    const backToDetail = handleKey({ ...raw, scroll: 9 }, 'esc').state
+    expect(backToDetail.mode).toBe('detail')
+    expect(backToDetail.scroll).toBe(0)
   })
 
   it('search 下 Esc 放弃搜索回列表,其他键忽略', () => {

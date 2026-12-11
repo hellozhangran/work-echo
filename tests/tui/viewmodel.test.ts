@@ -1,21 +1,36 @@
 import { describe, expect, it } from 'vitest'
-import type { Activity } from '../../src/core/types.js'
+import { makeRawRecord } from '../../src/core/normalize.js'
+import type { Activity, RawRecord } from '../../src/core/types.js'
 import {
   buildRows,
   detailLines,
+  rawLines,
   rowIndexOfActivity,
   windowBounds,
 } from '../../src/tui/viewmodel.js'
 
+function rawRec(sourceId: string, iso: string, content: string): RawRecord {
+  return makeRawRecord({
+    source: 'claude',
+    sourceId,
+    groupId: 'g',
+    timestamp: new Date(iso),
+    project: '/Users/test/demo-app',
+    content,
+    raw: {},
+  })
+}
+
 function act(id: string, iso: string, overrides: Partial<Activity> = {}): Activity {
   return {
     id: `act:${id}`,
-    rawId: id,
+    rawIds: [id],
     source: 'claude',
     timestamp: new Date(iso),
     project: '/Users/test/demo-app',
     title: `标题 ${id}`,
     summary: `摘要 ${id}`,
+    detail: `经过 ${id}`,
     type: 'coding',
     tags: [],
     refinedBy: 'rule:v1',
@@ -73,27 +88,61 @@ describe('windowBounds', () => {
 })
 
 describe('detailLines', () => {
-  it('包含标题/时间/来源/项目/标签/提炼器与完整摘要', () => {
+  it('主体是 detail(经过),含元数据与轮次提问清单', () => {
+    const raws = [
+      rawRec('r1', '2026-07-22T10:00:00', '用户: 修一下登录 bug\n\n助手: 好'),
+      rawRec('r2', '2026-07-22T10:05:00', '用户: 再跑下测试'),
+    ]
     const lines = detailLines(
       act('a', '2026-07-22T10:30:00', {
+        rawIds: ['r1', 'r2'],
         tags: ['tui', 'spec'],
-        summary: '第一行\n第二行',
+        detail: '经过第一行\n经过第二行',
         refinedBy: 'llm:deepseek/deepseek-v4-flash',
       }),
+      raws,
     )
     expect(lines[0]).toBe('标题 a')
     expect(lines).toContain('时间: 2026-07-22 10:30')
-    expect(lines).toContain('来源: claude (a)')
+    expect(lines).toContain('类型: coding')
+    expect(lines).toContain('来源: claude · 共 2 轮')
     expect(lines).toContain('项目: /Users/test/demo-app')
     expect(lines).toContain('标签: #tui #spec')
     expect(lines).toContain('提炼: llm:deepseek/deepseek-v4-flash')
-    expect(lines).toContain('第一行')
-    expect(lines).toContain('第二行')
+    expect(lines).toContain('── 经过 ──')
+    expect(lines).toContain('经过第一行')
+    expect(lines).toContain('经过第二行')
+    expect(lines).toContain('── 轮次提问 ──')
+    expect(lines).toContain('#1 10:00  修一下登录 bug')
+    expect(lines).toContain('#2 10:05  再跑下测试')
+  })
+
+  it('旧数据 detail 为空时退回 summary;无 raws 不出提问清单', () => {
+    const lines = detailLines(act('a', '2026-07-22T10:30:00', { detail: '', summary: '摘要兜底' }))
+    expect(lines).toContain('摘要兜底')
+    expect(lines.some((l) => l.includes('轮次提问'))).toBe(false)
   })
 
   it('无项目/无标签时省略对应行', () => {
     const lines = detailLines(act('a', '2026-07-22T10:30:00', { project: undefined }))
     expect(lines.some((l) => l.startsWith('项目:'))).toBe(false)
     expect(lines.some((l) => l.startsWith('标签:'))).toBe(false)
+  })
+})
+
+describe('rawLines', () => {
+  it('逐轮完整 content,带序号与时刻分隔', () => {
+    const lines = rawLines([
+      rawRec('r1', '2026-07-22T10:00:00', '用户: 问题一\n\n助手: 回答一'),
+      rawRec('r2', '2026-07-22T10:05:00', '用户: 问题二'),
+    ])
+    expect(lines).toContain('── #1 10:00 ──')
+    expect(lines).toContain('用户: 问题一')
+    expect(lines).toContain('助手: 回答一')
+    expect(lines).toContain('── #2 10:05 ──')
+  })
+
+  it('空数组给出提示', () => {
+    expect(rawLines([])[0]).toContain('原文')
   })
 })
