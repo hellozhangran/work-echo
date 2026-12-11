@@ -82,6 +82,20 @@ export const zh = {
   'activity.turns': '逐轮清单 · {n}',
   'activity.noTurns': '没有关联的对话原文',
   'activity.chars': '{n} 字',
+  'timeline.heading': '*Timeline* 时间线',
+  'timeline.stats.activities': '条活动',
+  'timeline.stats.hits': '条结果',
+  'timeline.stats.projects': '个项目',
+  'timeline.stats.updated': '数据更新于',
+  'timeline.search': '搜索活动',
+  'timeline.projects': '项目',
+  'timeline.allProjects': '全部',
+  'timeline.results': '检索结果',
+  'timeline.noHits': '没有匹配的活动',
+  'timeline.dayCount': '{n} 条',
+  'timeline.empty': '这里还没有活动',
+  'timeline.emptySetup': '还没有活动:请先在状态页完成初始化',
+  'timeline.more': '加载更多 · 还有 {n} 条',
 } as const satisfies Record<string, string>
 
 /** 文案键 */

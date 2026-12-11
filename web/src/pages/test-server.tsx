@@ -107,9 +107,20 @@ export const makeRun = (overrides: Partial<Run> = {}): Run => ({
   ...overrides,
 })
 
+/** 指定总数的列表响应 */
+interface FakePage {
+  __page: true
+  items: unknown[]
+  total: number
+}
+
+function isPage(value: unknown): value is FakePage {
+  return typeof value === 'object' && value !== null && '__page' in value
+}
+
 /**
- * 装上假服务。routes 的键是 `METHOD 路径`(路径不含查询串);值是返回 data 的函数,
- * 返回 `{ data, meta }` 形状的对象(带 __list 标记)时按列表响应。没有匹配的路由返回 404。
+ * 装上假服务。routes 的键是 `METHOD 路径`(路径不含查询串);值是返回 data 的函数:
+ * 返回数组按列表响应(total = 条数),返回 `{ __page, items, total }` 则用指定的总数。没有匹配的路由返回 404。
  */
 export function installServer(routes: Record<string, Handler>) {
   const calls: Call[] = []
@@ -135,6 +146,13 @@ export function installServer(routes: Record<string, Handler>) {
       }
       try {
         const data = handler(call)
+        if (isPage(data)) {
+          return json({
+            success: true,
+            data: data.items,
+            meta: { total: data.total, limit: 50, offset: 0 },
+          })
+        }
         return Array.isArray(data)
           ? json({ success: true, data, meta: { total: data.length, limit: 50, offset: 0 } })
           : json({ success: true, data })
