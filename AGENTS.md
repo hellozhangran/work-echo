@@ -10,7 +10,7 @@
 愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md),
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
-当前状态:**M0 进行中**。数据管道(collect / refine / list / search)与 LLM 配置层已就位;Agent / Server / Web / Evals 未开工。
+当前状态:**M0 已完成,下一步 M1(Ingest 服务化)**。数据管道(collect / refine / list / search)与 LLM 配置层已就位;Agent / Server / Web / Evals 未开工。
 
 ## 开工前先读 docs（重要）
 

@@ -502,6 +502,7 @@ sequenceDiagram
         <tr><td>语言</td><td>界面中英双语；README 英文为主 + 中文版；内容随用户数据</td></tr>
         <tr><td>写操作 / HITL</td><td>放 P1，P0 只读</td></tr>
         <tr><td>Setup 范围</td><td>raw 90 天，默认立即提炼 7 天，其余降级</td></tr>
+        <tr><td>静置时长</td><td>默认 30 分钟，可配置</td></tr>
         <tr><td>老代码</td><td>留管道，删 TUI，重写 CLI</td></tr>
         <tr><td>数据隐私</td><td>仓库只放虚构演示数据，真实数据只留本机</td></tr>
         <tr><td>协作方式</td><td>work-echo-8a 出方案 + review，执行者 work-echo-02 写代码</td></tr>
@@ -510,13 +511,12 @@ sequenceDiagram
 
     <h2>7. 开放问题</h2>
     <ul class="tight">
-      <li>session 静置时长：方案按 30 分钟写，可配置，待确认。</li>
-      <li><code>judge</code> 档用哪个模型（P1 再定）。</li>
+      <li><code>judge</code> 档模型 P1 再定。</li>
       <li>仓库目前无 remote，何时推 GitHub、仓库名与公开时机。</li>
     </ul>
 
     <h2>8. 当前进展</h2>
-    <div class="note">M0 已拆为两段：先「提交基线 + 删除清理 + 目录迁移」并 commit（已派给 work-echo-02），review 通过后再做 LLM 配置层与文档改写。</div>
+    <div class="note">M0 已完成：<code>7e37b96</code> 提交 spec 0006 基线（session 粒度提炼与活动详情层）；<code>46414d9</code> 删除 TUI / 空目录 / pi-tui，collectors、refiner 迁入 <code>ingest/</code>，<code>wecho</code> 无参打印帮助；<code>213d67c</code> 抽出 <code>llm/</code> 配置层（provider 注册表 + chat / batch 分档）；<code>cf46c9f</code> <code>--model</code> 指定的 provider 无 key 直接报错，env / config 回退时提示；<code>c17a8a5</code> 按新定位改写 docs，新增 ADR 0004~0008；本次收尾 commit 修正 README / 入门指南的 TUI 描述、更新本方案进展、roadmap M0 打勾。下一步：M1 Ingest 服务化。</div>
 
     <h2>9. 代码依据</h2>
     <ul class="source-list">
