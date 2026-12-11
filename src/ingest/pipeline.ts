@@ -1,7 +1,7 @@
 // Ingest 管道(spec 0007):采集(文件游标 + raw upsert)→ 分档 → 提炼(限并发、记账、预算、失败退避)。
 // CLI(setup / serve / status)与后续 Agent 共用。时间源可注入,单测不依赖真实时钟。
 import type { IngestSettings } from '../config/types.js'
-import { hashGroup } from '../core/normalize.js'
+import { clip, hashGroup } from '../core/normalize.js'
 import type { RawRecord, Source, TokenUsage } from '../core/types.js'
 import type { ModelPrice } from '../llm/index.js'
 import type { GroupState, JobKind, Store, UsagePurpose } from '../store/types.js'
@@ -34,6 +34,8 @@ export interface JobProgress {
   tokens: number
   /** LLM 提炼失败的组 `source:groupId` */
   failedGroups?: string[]
+  /** 最近一次 LLM 失败的错误信息(截断到 200 字符),便于排查 401 / 超时 / 解析失败 */
+  lastError?: string
 }
 
 export type IngestEvent =
@@ -270,6 +272,8 @@ export interface PlanOptions {
   llmAvailable: boolean
   /** 本进程已放弃 LLM 重试的组 */
   isExhausted?: (state: GroupState) => boolean
+  /** 补历史是否开启(每日预算 > 0);关闭时历史组内容变化直接走规则,默认开启 */
+  backfillEnabled?: boolean
 }
 
 export interface Plan {
@@ -298,6 +302,7 @@ function newestFirst(a: GroupState, b: GroupState): number {
 /**
  * 分档(纯函数):静置判定用 lastActivityAt(含文件 mtime),分档用 lastTimestamp(内容时间)。
  * 已放弃重试的组不会因「规则产出且有 LLM」被重新排进 LLM 队列。
+ * 历史组内容变化但已有 LLM 活动时,不先用规则覆盖降级,而是进 backfill 等 LLM 重提(无可用 LLM 才走规则)。
  */
 export function planGroups(states: GroupState[], opts: PlanOptions): Plan {
   const now = opts.now.getTime()
@@ -308,12 +313,21 @@ export function planGroups(states: GroupState[], opts: PlanOptions): Plan {
       continue
     }
     const stale = state.currentHash !== state.refinedHash
-    const upgradable =
-      isRuleRefined(state) && opts.llmAvailable && opts.isExhausted?.(state) !== true
+    const llmUsable = opts.llmAvailable && opts.isExhausted?.(state) !== true
+    const upgradable = isRuleRefined(state) && llmUsable
+    // 已有 LLM 活动的历史组内容变化:保留旧 LLM 活动,交给 backfill 重提
+    const staleLlm =
+      stale &&
+      state.refinedBy !== undefined &&
+      !isRuleRefined(state) &&
+      llmUsable &&
+      opts.backfillEnabled !== false
     const isRecent = now - state.lastTimestamp.getTime() < opts.settings.refineDays * DAY_MS
     if (isRecent) {
       if (stale || upgradable) plan.recent.push(state)
       else plan.done += 1
+    } else if (staleLlm) {
+      plan.backfill.push(state)
     } else if (stale) {
       plan.historyRule.push(state)
     } else if (upgradable) {
@@ -335,8 +349,10 @@ export interface RefineGroupsOptions {
   mode: 'llm' | 'rule'
   /** 用量记账的用途 */
   purpose: UsagePurpose
-  /** LLM 连续失败达上限时落规则活动兜底(recent 档) */
+  /** LLM 连续失败达上限时落规则活动兜底(serve 的 recent 档) */
   ruleOnExhausted?: boolean
+  /** LLM 每次失败都立即落规则活动兜底(setup 的 recent 档;之后 serve 会按「规则产出且有 LLM」重试升级) */
+  ruleOnFailure?: boolean
   /** 当日该用途 token 上限(backfill);达到即停止 */
   dailyTokenBudget?: number
   /** 外部要求停止(serve 退出):不再开始新组 */
@@ -354,6 +370,10 @@ export interface RefineGroupsResult {
   /** 因预算用尽而停止 */
   budgetExhausted: boolean
   failedGroups: string[]
+  /** LLM 失败后已落规则活动兜底的组数 */
+  ruleFallback: number
+  /** 最近一次 LLM 失败的错误信息(截断到 200 字符) */
+  lastError: string | undefined
 }
 
 /** 简单 promise 池:最多 limit 个并发,canStart 返回 false 时不再开始新任务 */
@@ -402,6 +422,8 @@ export async function refineGroups(
     usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
     budgetExhausted: false,
     failedGroups: [],
+    ruleFallback: 0,
+    lastError: undefined,
   }
   const report = async (): Promise<void> => {
     await opts.job?.progress({
@@ -411,6 +433,7 @@ export async function refineGroups(
       failed: result.failed,
       tokens: result.usage.inputTokens + result.usage.outputTokens,
       failedGroups: result.failedGroups,
+      ...(result.lastError !== undefined ? { lastError: result.lastError } : {}),
     })
   }
 
@@ -449,13 +472,17 @@ export async function refineGroups(
         result.usage.costUsd += output.usage.costUsd
       }
       result.done += 1
-    } catch {
+    } catch (error) {
       result.failed += 1
       result.failedGroups.push(`${state.source}:${state.groupId}`)
-      const n = failures.record(state.source, state.groupId, state.currentHash)
-      if (n >= MAX_LLM_FAILURES) {
-        await syncFailedMeta(deps, failures)
-        if (opts.ruleOnExhausted === true) await apply(raws, state, rule)
+      result.lastError = clip(error instanceof Error ? error.message : String(error), 200)
+      failures.record(state.source, state.groupId, state.currentHash)
+      // 上限以 tracker 为准(可传参),不另用常量判断
+      const exhausted = failures.isExhausted(state)
+      if (exhausted) await syncFailedMeta(deps, failures)
+      if (opts.ruleOnFailure === true || (exhausted && opts.ruleOnExhausted === true)) {
+        await apply(raws, state, rule)
+        result.ruleFallback += 1
       }
     }
     await report()
@@ -567,6 +594,7 @@ export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<Set
       now,
       settings: { refineDays: opts.refineDays, settleMinutes: deps.settings.settleMinutes },
       llmAvailable: deps.llmRefiner !== undefined,
+      backfillEnabled: deps.settings.backfillDailyTokens > 0,
     })
 
     // 1) 历史组规则提炼,保证可搜
@@ -590,9 +618,11 @@ export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<Set
       const groups = usedLlm
         ? plan.recent
         : plan.recent.filter((g) => g.currentHash !== g.refinedHash)
+      // LLM 失败的组立即落规则兜底,保证 setup 后可查;serve 之后会按「规则产出且有 LLM」重试升级
       refined = await refineGroups(deps, groups, {
         mode: usedLlm ? 'llm' : 'rule',
         purpose: 'recent',
+        ruleOnFailure: true,
         job,
         phase: usedLlm ? 'recent-llm' : 'recent-rule',
       })
@@ -604,6 +634,7 @@ export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<Set
       failed: refined?.failed ?? 0,
       tokens: (refined?.usage.inputTokens ?? 0) + (refined?.usage.outputTokens ?? 0),
       failedGroups: refined?.failedGroups ?? [],
+      ...(refined?.lastError !== undefined ? { lastError: refined.lastError } : {}),
     }
     await job.progress(progress)
     await job.complete(progress)
@@ -647,6 +678,7 @@ export async function refineTick(
     settings,
     llmAvailable: deps.llmRefiner !== undefined,
     isExhausted: (s) => failures.isExhausted(s),
+    backfillEnabled: settings.backfillDailyTokens > 0,
   })
   const shouldStop = opts.shouldStop ?? (() => false)
   const result: TickResult = { recent: undefined, historyRule: 0, backfill: undefined }
@@ -677,6 +709,7 @@ export async function refineTick(
         failed: result.recent.failed,
         tokens: result.recent.usage.inputTokens + result.recent.usage.outputTokens,
         failedGroups: result.recent.failedGroups,
+        ...(result.recent.lastError !== undefined ? { lastError: result.recent.lastError } : {}),
       })
     } catch (error) {
       await job.fail(error)
@@ -716,6 +749,9 @@ export async function refineTick(
           failed: result.backfill.failed,
           tokens: result.backfill.usage.inputTokens + result.backfill.usage.outputTokens,
           failedGroups: result.backfill.failedGroups,
+          ...(result.backfill.lastError !== undefined
+            ? { lastError: result.backfill.lastError }
+            : {}),
         })
       } catch (error) {
         await job.fail(error)
@@ -762,6 +798,7 @@ export async function getStatus(deps: PipelineDeps): Promise<IngestStatus> {
     settings: deps.settings,
     llmAvailable: deps.llmRefiner !== undefined,
     isExhausted: isFailed,
+    backfillEnabled: deps.settings.backfillDailyTokens > 0,
   })
   const lastCollect = await store.getMeta(META_LAST_COLLECT)
   const day = localDay(now)

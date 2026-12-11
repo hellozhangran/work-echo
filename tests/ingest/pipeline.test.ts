@@ -194,6 +194,23 @@ describe('planGroups', () => {
     expect(plan.done).toBe(2)
   })
 
+  it('历史组内容变化但已有 LLM 活动:进 backfill 保留旧活动;无 LLM / 补历史关闭 / 已放弃时才走规则', () => {
+    const old = new Date(NOW.getTime() - 30 * DAY)
+    const grown = state('grown', {
+      lastTimestamp: old,
+      lastActivityAt: old,
+      refinedHash: 'old-hash',
+      refinedBy: 'llm:x',
+    })
+    const withLlm = planGroups([grown], opts)
+    expect(withLlm.backfill.map((g) => g.groupId)).toEqual(['grown'])
+    expect(withLlm.historyRule).toEqual([])
+
+    expect(planGroups([grown], { ...opts, llmAvailable: false }).historyRule).toHaveLength(1)
+    expect(planGroups([grown], { ...opts, backfillEnabled: false }).historyRule).toHaveLength(1)
+    expect(planGroups([grown], { ...opts, isExhausted: () => true }).historyRule).toHaveLength(1)
+  })
+
   it('无 LLM 时规则活动不再升级;已放弃重试的组不重新排进 LLM 队列', () => {
     const rule = { refinedHash: 'h1', refinedBy: 'rule:v2' }
     const groups = [
@@ -418,6 +435,12 @@ describe('pipeline(内存 store + 假时钟)', () => {
       const first = await setup(d1, { days: 90, refineDays: 7, confirm: async () => true })
       expect(first.refine?.failed).toBe(1)
       expect(first.refine?.failedGroups).toEqual(['claude:r2'])
+      // LLM 失败的组立即落规则兜底(只失败 1 次,不等 3 次上限),并带失败原因
+      expect(first.refine?.ruleFallback).toBe(1)
+      expect(first.refine?.lastError).toBe('LLM 超时')
+      const r2 = (await store.listActivities({ limit: 100 })).filter((a) => a.id.includes(':r2:'))
+      expect(r2.map((a) => a.refinedBy)).toEqual(['rule:v2'])
+      expect((await store.listJobs())[0]?.progress).toMatchObject({ lastError: 'LLM 超时' })
 
       const ok = fakeLlm()
       await setup(deps([collector], { llmRefiner: ok.refiner }), {
@@ -595,6 +618,28 @@ describe('pipeline(内存 store + 假时钟)', () => {
       await refineTick(d, { shouldStop: () => stop })
       expect(llm.calls).toEqual(['a'])
     })
+  })
+
+  it('refineGroups:失败上限以 tracker 传参为准;错误信息截断到 200 字符', async () => {
+    const { collector } = memCollector([sessionFile('g', [new Date(NOW.getTime() - DAY)])])
+    await collect(deps([collector]))
+    const long: Refiner = {
+      id: 'llm:bad',
+      async refine() {
+        throw new Error('x'.repeat(500))
+      },
+    }
+    const d = deps([collector], { llmRefiner: long, failures: createFailureTracker(1) })
+    const result = await refineGroups(d, await store.listGroupStates(), {
+      mode: 'llm',
+      purpose: 'recent',
+      ruleOnExhausted: true,
+    })
+    // 上限 1:第一次失败即放弃并兜底
+    expect(result.ruleFallback).toBe(1)
+    expect((await store.listActivities({}))[0]?.refinedBy).toBe('rule:v2')
+    expect(result.lastError?.length).toBeLessThanOrEqual(201)
+    expect(JSON.parse((await store.getMeta(META_LLM_FAILED)) ?? '[]')).toHaveLength(1)
   })
 
   it('refineGroups:并发不超过 concurrency', async () => {

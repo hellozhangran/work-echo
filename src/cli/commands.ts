@@ -100,9 +100,12 @@ export async function runSetup(
   if (result.recent > 0) {
     const r = result.refine
     const how = result.usedLlm ? 'LLM' : '规则'
-    const failed = (r?.failed ?? 0) > 0 ? `,失败 ${r?.failed}(重跑 setup 或交给 serve 续上)` : ''
     const spent = result.usedLlm ? `,实际 ${fmtUsage(r?.usage)}` : ''
-    io.log(`近期组${how}提炼 ${r?.done ?? 0}/${result.recent} 组${failed}${spent}`)
+    io.log(`近期组${how}提炼 ${r?.done ?? 0}/${result.recent} 组${spent}`)
+    if (r !== undefined && r.failed > 0) {
+      io.log(`${r.failed} 组 LLM 失败,已用规则兜底,serve 会重试`)
+      if (r.lastError !== undefined) io.log(`最近一次失败原因: ${r.lastError}`)
+    }
   }
   if (result.waiting > 0) {
     io.log(`等待静置 ${result.waiting} 组:wecho serve 运行时静置满后自动提炼`)
@@ -134,7 +137,10 @@ export function formatTick(r: TickResult): string | undefined {
       `补历史 ${r.backfill.done} 组${r.backfill.budgetExhausted ? '(今日预算已用完)' : ''}`,
     )
   }
-  return parts.length > 0 ? `提炼:${parts.join(',')}` : undefined
+  if (parts.length === 0) return undefined
+  // 失败时带上最近一次错误,便于排查 401 / 超时 / 解析失败
+  const lastError = r.backfill?.lastError ?? r.recent?.lastError
+  return `提炼:${parts.join(',')}${lastError !== undefined ? `;最近失败: ${lastError}` : ''}`
 }
 
 /** status 输出行 */

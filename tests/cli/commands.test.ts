@@ -193,6 +193,20 @@ describe('cli commands', () => {
       expect(lines.some((l) => l.includes('近期组规则提炼 1/1 组'))).toBe(true)
     })
 
+    it('LLM 失败:输出兜底说明与失败原因', async () => {
+      const failing: Refiner = {
+        id: 'llm:bad',
+        async refine() {
+          throw new Error('401 Unauthorized')
+        },
+      }
+      const { io, lines } = collectIo()
+      await runSetup(deps(failing), { ...base, yes: true, ask: async () => true }, io)
+      expect(lines).toContain('1 组 LLM 失败,已用规则兜底,serve 会重试')
+      expect(lines).toContain('最近一次失败原因: 401 Unauthorized')
+      expect(await store.listActivities({})).toHaveLength(1)
+    })
+
     it('交互确认:按用户回答决定', async () => {
       const llm = fakeLlm()
       const questions: string[] = []
@@ -288,10 +302,19 @@ describe('格式化', () => {
       usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
       budgetExhausted: true,
       failedGroups: [],
+      ruleFallback: 0,
+      lastError: undefined,
     }
     expect(formatTick({ recent: run, historyRule: 3, backfill: run })).toBe(
       '提炼:历史规则 3 组,近期 2 组(失败 1),补历史 2 组(今日预算已用完)',
     )
+    expect(
+      formatTick({
+        recent: { ...run, lastError: '401 Unauthorized' },
+        historyRule: 0,
+        backfill: undefined,
+      }),
+    ).toBe('提炼:近期 2 组(失败 1);最近失败: 401 Unauthorized')
   })
 
   it('createEventPrinter:阶段变化 / 每 10 组 / 完成时打印,失败打印', () => {
