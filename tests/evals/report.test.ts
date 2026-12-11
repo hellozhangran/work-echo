@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { type JudgeOutcome, type JudgeVerdict, summarizeJudge } from '../../src/evals/judge.js'
 import { type E2eCaseResult, summarizeE2e, summarizeRetrieval } from '../../src/evals/metrics.js'
 import {
   type EvalReport,
@@ -117,6 +118,102 @@ function fullReport(): EvalReport {
     e2e: { summary: summarizeE2e(e2eCases, 1), cases: e2eCases, notRun: ['e3'] },
   }
 }
+
+/** 一条评审结果;verdict 给 undefined 表示评审失败 */
+function judged(verdict: Partial<JudgeVerdict> | undefined): JudgeOutcome {
+  return {
+    ...(verdict !== undefined
+      ? {
+          verdict: {
+            faithfulness: 'supported',
+            faithfulnessReason: '机密理由:答案说用了幂等键',
+            unsupportedClaims: [],
+            relevance: 'full',
+            relevanceReason: '',
+            negative: 'na',
+            negativeReason: '',
+            language: 'match',
+            languageReason: '',
+            ...verdict,
+          },
+        }
+      : { error: 'the reply did not call submit_verdict' }),
+    attempts: 1,
+    usage: { inputTokens: 1_500, outputTokens: 120, costUsd: 0.0011 },
+  }
+}
+
+/** 带评审的完整报告:e1 部分有依据且语言不符,e2(反例)评审失败 */
+function judgedReport(): EvalReport {
+  const base = fullReport()
+  const outcomes = [
+    judged({
+      faithfulness: 'partial',
+      unsupportedClaims: ['机密说法一', '机密说法二'],
+      language: 'mismatch',
+    }),
+    judged(undefined),
+  ]
+  const cases = (base.e2e?.cases ?? []).map((c, i) => ({ ...c, judge: outcomes[i] }))
+  return {
+    ...base,
+    e2e: base.e2e !== undefined ? { ...base.e2e, cases } : undefined,
+    judge: {
+      model: 'deepseek/fake-judge',
+      promptVersion: 'j1',
+      summary: summarizeJudge(outcomes),
+    },
+  }
+}
+
+describe('renderMarkdown(LLM 评审)', () => {
+  it('元信息带评审模型与评审提示版本;评审汇总表、各取值的条数与占比、逐条的四个取值', () => {
+    const md = renderMarkdown(judgedReport())
+    expect(md).toContain('- 评审:deepseek/fake-judge;评审提示版本 j1')
+    expect(md).toContain('## 评审')
+    expect(md).toContain('| 已评审 / 评审失败 | 1 / 1 |')
+    expect(md).toContain('| 忠实率(supported / 有事实性说法的) | 0.0% |')
+    expect(md).toContain('| 切题率(full / 已评审) | 100.0% |')
+    // 评审出结论的里面没有反例
+    expect(md).toContain('| 反例正确率(correct / 反例) | - |')
+    expect(md).toContain('| 语言一致率(match / 已评审) | 0.0% |')
+    expect(md).toContain('| 评审输入 / 输出 token | 3,000 / 240 |')
+    expect(md).toContain('| 评审费用 | $0.0022 |')
+    expect(md).toContain('| 忠实度 | partial | 1 | 100.0% |')
+    expect(md).toContain('| 忠实度 | supported | 0 | 0.0% |')
+    expect(md).toContain('| 语言 | mismatch | 1 | 100.0% |')
+    expect(md).toContain(
+      '| 用例 | 类型 | 通过 | 忠实度 | 切题与完整 | 反例处理 | 语言 | 无依据的说法 |',
+    )
+    expect(md).toContain('| e1 | 主题 | ✓ | partial | full | na | mismatch | 2 |')
+    expect(md).toContain('| e2 | 反例 | ✗ | 评审失败 | - | - | - | - |')
+    // 评审理由与无依据的说法可能转述答案内容:Markdown 里只有取值与条数
+    expect(md).not.toContain('机密')
+  })
+
+  it('没有评审的报告:Markdown 里没有任何评审内容;带评审的报告去掉评审部分后与它完全相同', () => {
+    const plain = renderMarkdown(fullReport())
+    expect(plain).not.toContain('评审')
+    const withJudge = renderMarkdown(judgedReport())
+    const stripped = withJudge
+      .replace('- 评审:deepseek/fake-judge;评审提示版本 j1\n', '')
+      .replace(/\n## 评审\n[\s\S]*$/, '')
+    expect(stripped).toBe(plain)
+  })
+
+  it('一条都没评出来时占比不适用;没有逐条结果时不出逐条表', () => {
+    const base = fullReport()
+    const md = renderMarkdown({
+      ...base,
+      judge: { model: 'deepseek/fake-judge', promptVersion: 'j1', summary: summarizeJudge([]) },
+    })
+    expect(md).toContain('| 已评审 / 评审失败 | 0 / 0 |')
+    expect(md).toContain('| 忠实度 | supported | 0 | - |')
+    expect(md).not.toContain('无依据的说法')
+    // 只有评审段、没有端到端段(旧报告拼出来的异常形态)也不报错
+    expect(renderMarkdown({ ...judgedReport(), e2e: undefined })).toContain('## 评审')
+  })
+})
 
 describe('renderMarkdown', () => {
   it('带元信息、检索表、端到端汇总与逐条结果', () => {

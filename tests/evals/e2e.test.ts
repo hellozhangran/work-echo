@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_AGENT } from '../../src/config/index.js'
 import type { Activity } from '../../src/core/types.js'
 import type { E2eCase } from '../../src/evals/dataset.js'
-import { type E2eEvalOptions, caseClock, runE2eEval } from '../../src/evals/e2e.js'
+import { type E2eEvalOptions, caseClock, referenceFacts, runE2eEval } from '../../src/evals/e2e.js'
 import type { E2eCaseResult } from '../../src/evals/metrics.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 import { type Script, answer, calls, seedActivity } from '../agent/helpers.js'
-import { routedModel } from './helpers.js'
+import { GOOD_VERDICT, fakeJudge, judgeMessageOf, routedModel, verdictReply } from './helpers.js'
 
 let store: Store
 let refund: Activity
@@ -382,6 +382,201 @@ describe('runE2eEval', () => {
     expect(result.cases).toEqual([])
     expect(result.notRun).toEqual([])
     expect(result.summary.ran).toBe(0)
+  })
+})
+
+describe('runE2eEval(LLM 评审)', () => {
+  /** 三条用例:正例(引用一条活动)、反例(没查到,无引用)、模型调用失败 */
+  const cases = () => [
+    e2eCase({
+      id: 'pos',
+      question: '重复退款怎么修的?',
+      facts: [{ anyOf: ['/幂等|idempoten/', '幂等键'] }, { anyOf: ['/超时|timeout/'] }],
+    }),
+    e2eCase({
+      id: 'neg',
+      question: '做过 K8s 迁移吗?',
+      type: 'negative',
+      lang: 'en',
+      expectedGroups: [],
+      facts: [NOT_FOUND],
+    }),
+    e2eCase({ id: 'fail', question: '退款最后怎么上线的?' }),
+  ]
+  const scripts = (): Record<string, Script[]> => ({
+    '重复退款怎么修的?': [search('退款'), answer(`加了幂等键 ${cite(refund)}`)],
+    '做过 K8s 迁移吗?': [search('kubernetes'), answer('没有查到相关记录。')],
+    '退款最后怎么上线的?': [new Error('401 invalid api key')],
+  })
+
+  it('每条已完成的用例评审一次:依据是答案实际引用的活动,结论进结果与汇总;failed 的不评', async () => {
+    // 评审按用例类型给结论:反例 correct
+    const judge = fakeJudge((context) =>
+      judgeMessageOf(context).includes('TYPE: negative')
+        ? verdictReply({ faithfulness: 'na', negative: 'correct', language: 'mismatch' })
+        : verdictReply({ faithfulness: 'partial', unsupportedClaims: ['加了幂等键'] }),
+    )
+    const { opts } = options(cases(), scripts(), { judge: { model: judge.model }, concurrency: 1 })
+    const result = await runE2eEval(opts)
+    const byId = Object.fromEntries(result.cases.map((r) => [r.id, r])) as Record<
+      string,
+      E2eCaseResult
+    >
+    expect(byId.pos?.judge).toEqual({
+      verdict: { ...GOOD_VERDICT, faithfulness: 'partial', unsupportedClaims: ['加了幂等键'] },
+      attempts: 1,
+      usage: { inputTokens: 200, outputTokens: 50, costUsd: 0.002 },
+    })
+    expect(byId.neg?.judge?.verdict).toMatchObject({
+      faithfulness: 'na',
+      negative: 'correct',
+      language: 'mismatch',
+    })
+    // 模型调用失败的用例没有可评的答案
+    expect(byId.fail?.status).toBe('failed')
+    expect(byId.fail?.judge).toBeUndefined()
+    expect(judge.seen).toHaveLength(2)
+
+    // 评审不改变确定性的通过判定:正例被评成 partial 仍然通过
+    expect(byId.pos?.passed).toBe(true)
+    expect(byId.neg?.passed).toBe(true)
+
+    // 正例:问题、语言、类型、参考事实(每条取第一个非正则写法,全是正则就取第一个)、答案、被引用活动的内容
+    const pos = judgeMessageOf(
+      judge.seen.find((c) => judgeMessageOf(c.context).includes('TYPE: positive'))?.context ?? {
+        messages: [],
+      },
+    )
+    expect(pos).toContain('QUESTION (asked in Chinese):\n重复退款怎么修的?')
+    expect(pos).toContain('REFERENCE FACTS:\n- 幂等键\n- /超时|timeout/')
+    expect(pos).toContain(`加了幂等键 ${cite(refund)}`)
+    expect(pos).toContain('EVIDENCE (1 record(s) cited by the answer):')
+    expect(pos).toContain(`[act:${refund.shortId}]`)
+    expect(pos).toContain('修复重复退款')
+    // 检索到但没被引用的活动不是依据
+    expect(pos).not.toContain('退款修复灰度上线')
+    // 反例:没有引用就没有依据;不给参考事实(反例的 facts 是「没查到」的说法,不是要点)
+    const neg = judgeMessageOf(
+      judge.seen.find((c) => judgeMessageOf(c.context).includes('TYPE: negative'))?.context ?? {
+        messages: [],
+      },
+    )
+    expect(neg).toContain('QUESTION (asked in English):')
+    expect(neg).toContain('REFERENCE FACTS:\n(none)')
+    expect(neg).toContain('(none — the answer cited no records)')
+
+    expect(result.judge).toMatchObject({
+      judged: 2,
+      failed: 0,
+      faithfulRate: 0,
+      relevanceRate: 1,
+      negativeCorrectRate: 1,
+      languageMatchRate: 0.5,
+      inputTokens: 400,
+      outputTokens: 100,
+    })
+    expect(result.judge?.costUsd).toBeCloseTo(0.004)
+    // 作答费用的统计口径不变:不含评审费用
+    expect(result.summary.totalCostUsd).toBeCloseTo(0.004)
+  })
+
+  it('预算用尽(budget_exceeded)的用例也评审', async () => {
+    const question = '重复退款怎么修的?'
+    const judge = fakeJudge([verdictReply()])
+    const { opts } = options(
+      [e2eCase({ id: 'budget', question })],
+      { [question]: [search('退款'), answer(`只查到这些:加了幂等键 ${cite(refund)}`)] },
+      { settings: { ...DEFAULT_AGENT, maxSteps: 1 }, judge: { model: judge.model } },
+    )
+    const { cases: results } = await runE2eEval(opts)
+    expect(results[0]?.status).toBe('budget_exceeded')
+    expect(results[0]?.judge?.verdict).toEqual(GOOD_VERDICT)
+  })
+
+  it('评审失败(重试后仍不合法):记在 judge.error 与汇总的失败数里,不影响该用例的确定性指标', async () => {
+    const question = '重复退款怎么修的?'
+    const judge = fakeJudge(() => answer('我不调用工具'))
+    const { opts } = options(
+      [e2eCase({ id: 'pos', question })],
+      { [question]: [search('退款'), answer(`加了幂等键 ${cite(refund)}`)] },
+      { judge: { model: judge.model } },
+    )
+    const result = await runE2eEval(opts)
+    expect(judge.seen).toHaveLength(2)
+    expect(result.cases[0]).toMatchObject({ passed: true, citationRecall: 1, factCoverage: 1 })
+    expect(result.cases[0]?.judge).toMatchObject({
+      error: 'the reply did not call submit_verdict',
+      attempts: 2,
+    })
+    expect(result.cases[0]?.judge?.verdict).toBeUndefined()
+    expect(result.judge).toMatchObject({ judged: 0, failed: 1, faithfulRate: undefined })
+    // maxAttempts 可以调
+    const once = fakeJudge(() => answer('我不调用工具'))
+    const second = options(
+      [e2eCase({ id: 'pos', question })],
+      { [question]: [search('退款'), answer(`加了幂等键 ${cite(refund)}`)] },
+      { judge: { model: once.model, maxAttempts: 1 } },
+    )
+    await runE2eEval(second.opts)
+    expect(once.seen).toHaveLength(1)
+  })
+
+  it('评审费用计入累计费用上限', async () => {
+    const questions = ['问题一', '问题二', '问题三']
+    const routed = Object.fromEntries(
+      questions.map((q) => [q, [search('退款'), answer(`幂等 ${cite(refund)}`)]]),
+    )
+    const list = questions.map((q, i) => e2eCase({ id: `c${i + 1}`, question: q }))
+    // 作答每条 0.002 美元,上限 0.003:不评审时跑完第 2 条(累计 0.004)才停
+    const plain = await runE2eEval(
+      options(list, routed, { concurrency: 1, maxCostUsd: 0.003 }).opts,
+    )
+    expect(plain.cases.map((r) => r.id)).toEqual(['c1', 'c2'])
+    // 加上评审每条 0.002:第 1 条跑完累计就是 0.004,后面的不再发起
+    const judge = fakeJudge(() => verdictReply())
+    const judged = await runE2eEval(
+      options(list, routed, { concurrency: 1, maxCostUsd: 0.003, judge: { model: judge.model } })
+        .opts,
+    )
+    expect(judged.cases.map((r) => r.id)).toEqual(['c1'])
+    expect(judged.notRun).toEqual(['c2', 'c3'])
+    expect(judge.seen).toHaveLength(1)
+  })
+
+  it('不开评审:结果里没有任何评审字段;开了评审时确定性的部分与不开时逐项相同', async () => {
+    /** 去掉每次运行都不同的字段(运行 id、耗时)和评审 */
+    const deterministic = (results: E2eCaseResult[]) =>
+      results.map(({ runId: _runId, durationMs: _durationMs, judge: _judge, ...rest }) => rest)
+    const plain = await runE2eEval(options(cases(), scripts(), { concurrency: 1 }).opts)
+    expect(plain).not.toHaveProperty('judge')
+    for (const c of plain.cases) expect(c).not.toHaveProperty('judge')
+    expect(Object.keys(plain).sort()).toEqual(['cases', 'notRun', 'summary'])
+
+    const judge = fakeJudge(() => verdictReply({ faithfulness: 'unsupported', relevance: 'off' }))
+    const judged = await runE2eEval(
+      options(cases(), scripts(), { concurrency: 1, judge: { model: judge.model } }).opts,
+    )
+    expect(deterministic(judged.cases)).toEqual(deterministic(plain.cases))
+    const { avgDurationMs: _a, ...plainSummary } = plain.summary
+    const { avgDurationMs: _b, ...judgedSummary } = judged.summary
+    expect(judgedSummary).toEqual(plainSummary)
+  })
+})
+
+describe('referenceFacts', () => {
+  it('每条事实取第一个不是正则的写法;全是正则取第一个;没写事实或反例不给', () => {
+    expect(
+      referenceFacts({
+        type: 'topic',
+        facts: [
+          { anyOf: ['/12\\s*秒/', '12 秒'] },
+          { anyOf: ['/a|b/', '/c/'] },
+          { anyOf: ['索引'] },
+        ],
+      }),
+    ).toEqual(['12 秒', '/a|b/', '索引'])
+    expect(referenceFacts({ type: 'trace', facts: [] })).toBeUndefined()
+    expect(referenceFacts({ type: 'negative', facts: [{ anyOf: ['没查到'] }] })).toBeUndefined()
   })
 })
 

@@ -1,5 +1,6 @@
 // eval 子命令(spec 0012):载入评测集 → 准备被评测的库(演示数据的临时库 / 真实库的副本)→
 // 检索评测 → 端到端评测 → 写报告并打印汇总。临时库用完即删,真实库只读。
+// --judge(spec 0016):端到端每条用例后面追加一次 LLM 评审,终端默认只打印取值,--verbose 才打印理由。
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,8 +10,14 @@ import type { AgentSettings, RetrievalSettings } from '../config/types.js'
 import { type Dataset, loadDataset } from '../evals/dataset.js'
 import { demoPaths, loadDemoData } from '../evals/demo.js'
 import { type E2eEvalResult, runE2eEval } from '../evals/e2e.js'
+import {
+  JUDGE_DIMENSIONS,
+  JUDGE_PROMPT_VERSION,
+  type JudgeOutcome,
+  type JudgeSummary,
+} from '../evals/judge.js'
 import type { E2eCaseResult, RetrievalMetrics } from '../evals/metrics.js'
-import { type EvalReport, fmtPct, fmtScore, writeReport } from '../evals/report.js'
+import { type EvalReport, JUDGE_LABEL, fmtPct, fmtScore, writeReport } from '../evals/report.js'
 import { type RetrievalEvalResult, knownGroups, runRetrievalEval } from '../evals/retrieval.js'
 import type { LlmModel } from '../llm/index.js'
 import { PROVIDERS } from '../llm/registry.js'
@@ -49,6 +56,8 @@ export interface EvalCommandOptions {
    * 不给则跟随配置:retrieval.mode 为 keyword 用关键词,否则能建出向量就混合、建不出就用关键词并说明。
    */
   retriever?: 'keyword' | 'hybrid' | undefined
+  /** 端到端评测时对每条用例追加 LLM 评审(附加指标,不影响通过;费用计入 maxCostUsd) */
+  judge?: boolean | undefined
 }
 
 export interface EvalCommandDeps {
@@ -60,6 +69,8 @@ export interface EvalCommandDeps {
   dbFile: string
   /** chat 档模型;只跑检索时可以没有 */
   model: LlmModel | undefined
+  /** judge 档模型;只在开了 --judge 时需要 */
+  judgeModel?: LlmModel | undefined
   settings: AgentSettings
   /** retrieval 配置段:检索方式的默认值、embedding 模型与融合参数 */
   retrieval: RetrievalSettings
@@ -116,6 +127,31 @@ export function formatCaseLine(c: E2eCaseResult): string {
   return `  ${c.passed ? '✓' : '✗'} ${c.id} [${c.type}]${status} ${scores}${invalid} | ${c.steps} 步 ${fmtUsd(c.costUsd)} ${fmtSec(c.durationMs)}${error}`
 }
 
+/** 一条用例的评审取值行;评审失败时写原因的前 120 个字符 */
+export function formatJudgeLine(judge: JudgeOutcome): string {
+  const { verdict } = judge
+  if (verdict === undefined) return `      评审失败: ${(judge.error ?? '').slice(0, 120)}`
+  return `      评审: ${JUDGE_DIMENSIONS.map((d) => `${JUDGE_LABEL[d]} ${verdict[d]}`).join(' | ')}`
+}
+
+/** 一条用例的评审理由(--verbose 才打印):各维度的理由与找不到依据的说法 */
+export function formatJudgeReasons(judge: JudgeOutcome): string[] {
+  const { verdict } = judge
+  if (verdict === undefined) return []
+  return [
+    `        ${JUDGE_LABEL.faithfulness}: ${verdict.faithfulnessReason}`,
+    ...verdict.unsupportedClaims.map((claim) => `          无依据: ${claim}`),
+    `        ${JUDGE_LABEL.relevance}: ${verdict.relevanceReason}`,
+    `        ${JUDGE_LABEL.negative}: ${verdict.negativeReason}`,
+    `        ${JUDGE_LABEL.language}: ${verdict.languageReason}`,
+  ]
+}
+
+/** 评审汇总的一行:四个主指标、失败数与评审费用 */
+export function formatJudgeSummary(s: JudgeSummary): string {
+  return `评审(${s.judged} 条,失败 ${s.failed}): 忠实率 ${fmtPct(s.faithfulRate)} | 切题率 ${fmtPct(s.relevanceRate)} | 反例正确率 ${fmtPct(s.negativeCorrectRate)} | 语言一致率 ${fmtPct(s.languageMatchRate)};评审费用 ${fmtUsd(s.costUsd)}`
+}
+
 /** 打印端到端汇总 */
 function printE2eSummary(result: E2eEvalResult, maxCostUsd: number, io: CommandIo): void {
   const s = result.summary
@@ -127,6 +163,7 @@ function printE2eSummary(result: E2eEvalResult, maxCostUsd: number, io: CommandI
       `成本: 平均 ${(s.avgSteps ?? 0).toFixed(1)} 步 | 输入 ${fmtInt(s.avgInputTokens ?? 0)} / 输出 ${fmtInt(s.avgOutputTokens ?? 0)} token | ${fmtUsd(s.avgCostUsd ?? 0)} | ${fmtSec(s.avgDurationMs ?? 0)};总费用 ${fmtUsd(s.totalCostUsd)}`,
     )
   }
+  if (result.judge !== undefined) io.log(formatJudgeSummary(result.judge))
   if (s.notRun > 0) {
     io.log(
       `⚠ 累计费用达到上限 ${fmtUsd(maxCostUsd)},有 ${s.notRun} 条没有运行: ${result.notRun.join(', ')}`,
@@ -215,7 +252,7 @@ async function prepareRetriever(
 }
 
 /**
- * eval:返回进程退出码(需要模型却没有可用的 chat 档模型、指定了 --retriever hybrid 却建不出向量或中途降级为 1,其余 0)。
+ * eval:返回进程退出码(需要模型却没有可用的 chat / judge 档模型、指定了 --retriever hybrid 却建不出向量或中途降级为 1,其余 0)。
  * - 不给 --dataset:用演示集,在临时目录建库并载入演示数据(不平移时间),评测完删除;
  * - 给了 --dataset:评测数据目录里的真实数据,但先用备份接口把库复制到临时目录,在副本上跑
  *   (会话、运行、步骤都写进副本),真实库不会被写入;评测完删除副本。
@@ -251,6 +288,17 @@ export async function runEval(
       `没有可用的 chat 档模型:端到端评测需要 ${keys.join(' / ')}(或 WECHO_CHAT_MODEL / config.json 的 llm.chat);只跑检索层请加 --retrieval-only`,
     )
     return 1
+  }
+  // 评审只跟在端到端用例后面;只跑检索时 --judge 不起作用
+  const judgeModel = opts.judge === true && e2eCases.length > 0 ? deps.judgeModel : undefined
+  if (opts.judge === true && e2eCases.length > 0 && judgeModel === undefined) {
+    io.log(
+      '没有可用的 judge 档模型:--judge 需要模型的 key(--judge-model / WECHO_JUDGE_MODEL / config.json 的 llm.judge,不配则跟随 chat 档)',
+    )
+    return 1
+  }
+  if (opts.judge === true && e2eCases.length === 0) {
+    io.log('--judge 只对端到端用例起作用,这次没有端到端用例要跑')
   }
   if (!useDemo && !existsSync(deps.dbFile)) {
     throw new Error(`数据目录里没有库(${deps.dbFile}):先运行 wecho setup,或去掉 --dataset 用演示集`)
@@ -293,6 +341,12 @@ export async function runEval(
       io.log(
         `端到端(${e2eCases.length} 条;${model.provider}/${model.id},提示词 ${PROMPT_VERSION},并发 ${concurrency},费用上限 ${fmtUsd(maxCostUsd)}):`,
       )
+      if (judgeModel !== undefined) {
+        const same = judgeModel.provider === model.provider && judgeModel.id === model.id
+        io.log(
+          `评审: ${judgeModel.provider}/${judgeModel.id},评审提示 ${JUDGE_PROMPT_VERSION}${same ? ';⚠ 评审与作答是同一个模型,自己评自己容易偏宽,建议用 --judge-model 换一个' : ''}`,
+        )
+      }
       e2e = await runE2eEval({
         cases: e2eCases,
         store,
@@ -302,10 +356,16 @@ export async function runEval(
         concurrency,
         maxCostUsd,
         sleep: deps.sleep,
+        ...(judgeModel !== undefined ? { judge: { model: judgeModel } } : {}),
         onCase: (result, answer) => {
           io.log(formatCaseLine(result))
           if (opts.verbose && answer !== '') {
             for (const line of answer.split('\n')) io.log(`      ${line}`)
+          }
+          // 评审:默认只打印取值;理由可能转述答案内容,--verbose 才打印
+          if (result.judge !== undefined) {
+            io.log(formatJudgeLine(result.judge))
+            if (opts.verbose) for (const line of formatJudgeReasons(result.judge)) io.log(line)
           }
         },
       })
@@ -330,7 +390,20 @@ export async function runEval(
         options: { retrievalOnly: opts.retrievalOnly, limit: opts.limit, maxCostUsd, concurrency },
       },
       retrieval,
-      e2e,
+      // 评审汇总单独放在报告的 judge 段,这里只留确定性的部分
+      e2e:
+        e2e !== undefined
+          ? { summary: e2e.summary, cases: e2e.cases, notRun: e2e.notRun }
+          : undefined,
+      ...(e2e?.judge !== undefined && judgeModel !== undefined
+        ? {
+            judge: {
+              model: `${judgeModel.provider}/${judgeModel.id}`,
+              promptVersion: JUDGE_PROMPT_VERSION,
+              summary: e2e.judge,
+            },
+          }
+        : {}),
     }
     const files = writeReport(join(deps.dataDir, 'evals'), report)
     io.log(`报告: ${files.mdFile}`)

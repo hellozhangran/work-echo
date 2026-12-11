@@ -12,7 +12,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { type EvalCommandDeps, formatCaseLine, runEval } from '../../src/cli/eval.js'
+import {
+  type EvalCommandDeps,
+  formatCaseLine,
+  formatJudgeLine,
+  formatJudgeReasons,
+  runEval,
+} from '../../src/cli/eval.js'
 import { DEFAULT_AGENT, DEFAULT_RETRIEVAL } from '../../src/config/index.js'
 import { DatasetError, loadDataset } from '../../src/evals/dataset.js'
 import { demoPaths } from '../../src/evals/demo.js'
@@ -20,7 +26,7 @@ import type { E2eCaseResult } from '../../src/evals/metrics.js'
 import type { EvalReport } from '../../src/evals/report.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import { type Script, answer, calls, seedActivity } from '../agent/helpers.js'
-import { routedModel } from '../evals/helpers.js'
+import { fakeJudge, judgeMessageOf, routedModel, verdictReply } from '../evals/helpers.js'
 import { fakeEmbedder } from '../retrieval/helpers.js'
 
 const demoRoot = fileURLToPath(new URL('../../evals/demo', import.meta.url))
@@ -355,6 +361,195 @@ describe('runEval(演示集)', () => {
     expect(out.at(-1)).toMatch(/没有可用的 chat 档模型[\s\S]*--retrieval-only/)
     expect(existsSync(join(d.dataDir, 'evals'))).toBe(false)
     expect(readdirSync(d.tmpRoot ?? '')).toEqual([])
+  })
+})
+
+describe('runEval(--judge,LLM 评审)', () => {
+  const [first, second] = demoDataset.e2e
+  /** 第一条:列出当天活动后全部引用;第二条:直接说没查到 */
+  const scripts = (): Record<string, Script[]> => ({
+    [first?.question ?? '']: [
+      calls(['list_activities', { from: '2026-11-10', to: '2026-11-10' }]),
+      (context) => {
+        const last = context.messages.at(-1)
+        const text =
+          last?.role === 'toolResult'
+            ? last.content.map((c) => ('text' in c ? c.text : '')).join('')
+            : ''
+        const ids = [...text.matchAll(/\[act:([0-9a-f]+)\]/g)].map((m) => `[[act:${m[1]}]]`)
+        return answer(`这天选定了 next-intl,还优化了月结报表。机密答案原文 ${ids.join(' ')}`)
+      },
+    ],
+    [second?.question ?? '']: [answer('没有查到。')],
+  })
+  /** 评审:第一条部分有依据、语言不符,理由里转述了答案;第二条全优 */
+  const judge = () =>
+    fakeJudge((context) =>
+      judgeMessageOf(context).includes(first?.question ?? '')
+        ? verdictReply({
+            faithfulness: 'partial',
+            faithfulnessReason: '机密理由:答案说选定了 next-intl',
+            unsupportedClaims: ['机密说法:优化了月结报表'],
+            language: 'mismatch',
+          })
+        : verdictReply({ faithfulness: 'na' }),
+    )
+  const run = { retrievalOnly: false, limit: 2, maxCostUsd: 0.5, concurrency: 1 }
+
+  it('每条用例后面打印评审取值,汇总多一行评审主指标;报告带评审模型、提示版本、汇总与逐条结果', async () => {
+    const routed = routedModel(scripts())
+    const j = judge()
+    const d = deps({ model: routed.model, judgeModel: j.model })
+    const { io, out } = collectIo()
+    expect(await runEval(d, { ...run, verbose: false, judge: true }, io)).toBe(0)
+    const text = out.join('\n')
+    expect(text).toContain('评审: deepseek/fake-judge,评审提示 j1')
+    // 评审模型与作答模型不同:没有「自己评自己」的提醒
+    expect(text).not.toContain('自己评自己')
+    expect(text).toContain(
+      '      评审: 忠实度 partial | 切题与完整 full | 反例处理 na | 语言 mismatch',
+    )
+    expect(text).toContain('      评审: 忠实度 na | 切题与完整 full | 反例处理 na | 语言 match')
+    expect(text).toContain(
+      '评审(2 条,失败 0): 忠实率 0.0% | 切题率 100.0% | 反例正确率 - | 语言一致率 50.0%;评审费用 $0.0040',
+    )
+    // 确定性的汇总行不变
+    expect(text).toContain('汇总: 通过 1/2 | 完成率 100.0% | 非法引用率 0.0% | 引用召回 50.0%')
+    // 不加 --verbose:理由与无依据的说法(可能转述答案)不打印
+    expect(text).not.toContain('机密')
+
+    // 评审拿到的依据是答案引用的活动内容
+    const evidenceOfFirst = judgeMessageOf(
+      j.seen.find((c) => judgeMessageOf(c.context).includes(first?.question ?? ''))?.context ?? {
+        messages: [],
+      },
+    )
+    expect(evidenceOfFirst).toContain('EVIDENCE (2 record(s) cited by the answer):')
+    expect(evidenceOfFirst).toContain('next-intl')
+
+    const { report, text: json, files } = readReport(d.dataDir)
+    expect(report.judge).toMatchObject({
+      model: 'deepseek/fake-judge',
+      promptVersion: 'j1',
+      summary: { judged: 2, failed: 0, faithfulRate: 0, languageMatchRate: 0.5 },
+    })
+    expect(report.e2e?.cases[0]?.judge?.verdict).toMatchObject({
+      faithfulness: 'partial',
+      unsupportedClaims: ['机密说法:优化了月结报表'],
+      language: 'mismatch',
+    })
+    expect(report.e2e?.cases[0]?.passed).toBe(true)
+    // 评审汇总只在报告的 judge 段,不重复写进 e2e 段
+    expect(Object.keys(report.e2e ?? {}).sort()).toEqual(['cases', 'notRun', 'summary'])
+    const md = readFileSync(
+      join(d.dataDir, 'evals', files.find((f) => f.endsWith('.md')) ?? ''),
+      'utf8',
+    )
+    expect(md).toContain('## 评审')
+    expect(md).toContain(`| ${first?.id} | 时间 | ✓ | partial | full | na | mismatch | 1 |`)
+    // 报告仍不含问题与答案原文;评审理由只在 JSON 里,Markdown 里没有
+    for (const body of [json, md]) {
+      expect(body).not.toContain('机密答案原文')
+      expect(body).not.toContain(first?.question ?? '')
+    }
+    expect(json).toContain('机密理由')
+    expect(md).not.toContain('机密')
+  })
+
+  it('--verbose:逐条打印各维度的理由与找不到依据的说法', async () => {
+    const d = deps({ model: routedModel(scripts()).model, judgeModel: judge().model })
+    const { io, out } = collectIo()
+    await runEval(d, { ...run, verbose: true, judge: true }, io)
+    const text = out.join('\n')
+    expect(text).toContain('        忠实度: 机密理由:答案说选定了 next-intl')
+    expect(text).toContain('          无依据: 机密说法:优化了月结报表')
+    expect(text).toContain('        语言: 与提问语言一致')
+  })
+
+  it('评审与作答是同一个模型:提醒自评可能偏宽', async () => {
+    const routed = routedModel(scripts())
+    // 假评审的 provider/id 改成与作答模型一样
+    const same = { ...judge().model, id: routed.model.id }
+    const { io, out } = collectIo()
+    await runEval(
+      deps({ model: routed.model, judgeModel: same }),
+      { ...run, verbose: false, judge: true },
+      io,
+    )
+    expect(out.join('\n')).toContain(
+      '评审: deepseek/fake-chat,评审提示 j1;⚠ 评审与作答是同一个模型,自己评自己容易偏宽',
+    )
+  })
+
+  it('评审失败的用例:打印失败原因,汇总里单列失败数,退出码仍是 0', async () => {
+    const j = fakeJudge(() => answer('不调用工具'))
+    const d = deps({ model: routedModel(scripts()).model, judgeModel: j.model })
+    const { io, out } = collectIo()
+    expect(await runEval(d, { ...run, verbose: true, judge: true }, io)).toBe(0)
+    const text = out.join('\n')
+    expect(text).toContain('      评审失败: the reply did not call submit_verdict')
+    expect(text).toContain('评审(0 条,失败 2): 忠实率 - | 切题率 - | 反例正确率 - | 语言一致率 -')
+    expect(readReport(d.dataDir).report.judge?.summary).toMatchObject({ judged: 0, failed: 2 })
+  })
+
+  it('不加 --judge:即使有 judge 档模型也不评审,终端输出与报告里没有任何评审内容', async () => {
+    const j = judge()
+    const withJudgeModel = deps({ model: routedModel(scripts()).model, judgeModel: j.model })
+    const a = collectIo()
+    expect(await runEval(withJudgeModel, { ...run, verbose: true }, a.io)).toBe(0)
+    expect(j.seen).toHaveLength(0)
+    expect(a.out.join('\n')).not.toContain('评审')
+    const { report, text: json, files } = readReport(withJudgeModel.dataDir)
+    expect(report).not.toHaveProperty('judge')
+    for (const c of report.e2e?.cases ?? []) expect(c).not.toHaveProperty('judge')
+    expect(json).not.toContain('judge')
+    const md = readFileSync(
+      join(withJudgeModel.dataDir, 'evals', files.find((f) => f.endsWith('.md')) ?? ''),
+      'utf8',
+    )
+    expect(md).not.toContain('评审')
+
+    // 与完全没有 judge 档模型时的输出逐行相同(去掉耗时与报告路径这些每次都变的部分)
+    const stable = (lines: string[]) =>
+      lines
+        .filter((l) => !l.startsWith('报告: ') && !l.startsWith('      /'))
+        .map((l) => l.replace(/\d+\.\ds/g, 'Ns'))
+    const b = collectIo()
+    await runEval(deps({ model: routedModel(scripts()).model }), { ...run, verbose: true }, b.io)
+    expect(stable(a.out)).toEqual(stable(b.out))
+  })
+
+  it('开了 --judge 却没有可用的 judge 档模型:提示并返回 1,不写报告', async () => {
+    const d = deps({ model: routedModel(scripts()).model })
+    const { io, out } = collectIo()
+    expect(await runEval(d, { ...run, verbose: false, judge: true }, io)).toBe(1)
+    expect(out.at(-1)).toMatch(/没有可用的 judge 档模型[\s\S]*--judge-model/)
+    expect(existsSync(join(d.dataDir, 'evals'))).toBe(false)
+  })
+
+  it('--retrieval-only 加 --judge:说明评审不起作用,照常只跑检索', async () => {
+    const j = judge()
+    const d = deps({ judgeModel: j.model })
+    const { io, out } = collectIo()
+    expect(
+      await runEval(d, { retrievalOnly: true, limit: 2, verbose: false, judge: true }, io),
+    ).toBe(0)
+    expect(out.join('\n')).toContain('--judge 只对端到端用例起作用')
+    expect(j.seen).toHaveLength(0)
+    expect(readReport(d.dataDir).report).not.toHaveProperty('judge')
+  })
+})
+
+describe('formatJudgeLine / formatJudgeReasons', () => {
+  it('评审失败:只有一行原因(截到 120 个字符),没有理由可打印', () => {
+    const failedJudge = {
+      error: 'x'.repeat(200),
+      attempts: 2,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+    }
+    expect(formatJudgeLine(failedJudge)).toBe(`      评审失败: ${'x'.repeat(120)}`)
+    expect(formatJudgeReasons(failedJudge)).toEqual([])
+    expect(formatJudgeLine({ ...failedJudge, error: undefined })).toBe('      评审失败: ')
   })
 })
 

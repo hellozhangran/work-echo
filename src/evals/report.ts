@@ -1,9 +1,11 @@
 // 评测报告(spec 0012):一次评测的元信息 + 汇总指标 + 逐条结果,写成 JSON 与 Markdown 两份。
 // 报告只含用例 id 与指标,不含问题和答案原文;写到数据目录下的 evals/,不进仓库(ADR 0008)。
+// 开了 LLM 评审(spec 0016)时多一段评审汇总与逐条取值;评审理由可能转述答案内容,只写进 JSON(同样不进仓库)。
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CaseLang, E2eCaseType } from './dataset.js'
+import { JUDGE_DIMENSIONS, JUDGE_VALUES, type JudgeDimension, type JudgeSummary } from './judge.js'
 import type {
   E2eCaseResult,
   E2eSummary,
@@ -45,6 +47,15 @@ export interface EvalReport {
   meta: ReportMeta
   retrieval?: { summary: RetrievalSummary; cases: RetrievalCaseResult[] } | undefined
   e2e?: { summary: E2eSummary; cases: E2eCaseResult[]; notRun: string[] } | undefined
+  /** LLM 评审(spec 0016):评审模型、评审提示版本与汇总;逐条结果在 e2e.cases[].judge。没开评审时没有 */
+  judge?: ReportJudge | undefined
+}
+
+export interface ReportJudge {
+  /** judge 档模型 provider/model */
+  model: string
+  promptVersion: string
+  summary: JudgeSummary
 }
 
 /**
@@ -242,6 +253,76 @@ function e2eSection(e: NonNullable<EvalReport['e2e']>): string[] {
   return lines
 }
 
+/** 评审各维度的中文名 */
+export const JUDGE_LABEL: Record<JudgeDimension, string> = {
+  faithfulness: '忠实度',
+  relevance: '切题与完整',
+  negative: '反例处理',
+  language: '语言',
+}
+
+/** 评审部分:四个主指标、失败数与费用;各维度每个取值的条数与占比;逐条的四个取值(理由只在 JSON 里) */
+function judgeSection(judge: ReportJudge, cases: E2eCaseResult[]): string[] {
+  const s = judge.summary
+  const lines = [
+    '## 评审',
+    '',
+    '评审是附加指标,不影响上面的「通过」;评审自身也会出错,它与人工标注的一致率用 `wecho eval judge-check` 量。',
+    '',
+    ...table(
+      ['指标', '值'],
+      [
+        ['已评审 / 评审失败', `${s.judged} / ${s.failed}`],
+        ['忠实率(supported / 有事实性说法的)', fmtPct(s.faithfulRate)],
+        ['切题率(full / 已评审)', fmtPct(s.relevanceRate)],
+        ['反例正确率(correct / 反例)', fmtPct(s.negativeCorrectRate)],
+        ['语言一致率(match / 已评审)', fmtPct(s.languageMatchRate)],
+        ['评审输入 / 输出 token', `${fmtCount(s.inputTokens)} / ${fmtCount(s.outputTokens)}`],
+        ['评审费用', fmtCost(s.costUsd)],
+      ],
+    ),
+    '',
+    ...table(
+      ['维度', '取值', '条数', '占比'],
+      JUDGE_DIMENSIONS.flatMap((dimension) =>
+        JUDGE_VALUES[dimension].map((value) => {
+          const count = (s.counts[dimension] as Record<string, number>)[value] ?? 0
+          return [
+            JUDGE_LABEL[dimension],
+            value,
+            String(count),
+            fmtPct(s.judged > 0 ? count / s.judged : undefined),
+          ]
+        }),
+      ),
+    ),
+  ]
+  const judged = cases.filter((c) => c.judge !== undefined)
+  if (judged.length > 0) {
+    lines.push(
+      '',
+      '### 逐条',
+      '',
+      ...table(
+        ['用例', '类型', '通过', ...JUDGE_DIMENSIONS.map((d) => JUDGE_LABEL[d]), '无依据的说法'],
+        judged.map((c) => {
+          const verdict = c.judge?.verdict
+          return [
+            c.id,
+            TYPE_LABEL[c.type],
+            c.passed ? '✓' : '✗',
+            ...(verdict !== undefined
+              ? JUDGE_DIMENSIONS.map((d) => verdict[d])
+              : ['评审失败', '-', '-', '-']),
+            verdict !== undefined ? String(verdict.unsupportedClaims.length) : '-',
+          ]
+        }),
+      ),
+    )
+  }
+  return lines
+}
+
 /** 检索方式的说明:混合检索带上 embedding 模型,过程中降级过的要标出来 */
 function retrieverLabel(m: ReportMeta): string {
   if (m.retriever === 'keyword') return '关键词'
@@ -266,11 +347,17 @@ export function renderMarkdown(report: EvalReport): string {
     `- 数据:${m.target === 'demo' ? '仓库里的虚构演示数据' : '本机数据目录的副本'}`,
     `- 模型:${m.model ?? '(未使用)'};提示词版本 ${m.promptVersion}`,
     `- 检索:${retrieverLabel(m)}`,
+    ...(report.judge !== undefined
+      ? [`- 评审:${report.judge.model};评审提示版本 ${report.judge.promptVersion}`]
+      : []),
     `- 代码:git ${m.gitCommit ?? '未知'}`,
     `- 选项:${options.join(',')}`,
   ]
   if (report.retrieval !== undefined) lines.push('', ...retrievalSection(report.retrieval))
   if (report.e2e !== undefined) lines.push('', ...e2eSection(report.e2e))
+  if (report.judge !== undefined) {
+    lines.push('', ...judgeSection(report.judge, report.e2e?.cases ?? []))
+  }
   return `${lines.join('\n')}\n`
 }
 

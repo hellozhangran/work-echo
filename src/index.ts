@@ -96,9 +96,13 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
     --retriever <方式>  keyword(只用关键词)或 hybrid(关键词 + 向量,需要本机 Ollama);不给跟随配置
     --limit <n>         检索与端到端各只跑前 n 条
     --model <值>        指定 chat 档模型
-    --max-cost <美元>   端到端累计费用上限,到了就不再发起新用例(默认 1)
+    --max-cost <美元>   端到端累计费用上限(作答 + 评审),到了就不再发起新用例(默认 1)
     --concurrency <n>   端到端并发(默认 2)
-    --verbose           打印每条用例的答案原文(不进报告)
+    --verbose           打印每条用例的答案原文(不进报告);开了评审时连同评审理由
+    --judge             每条端到端用例追加一次 LLM 评审:忠实度、切题与完整、反例处理、语言;
+                      附加指标,不影响「通过」
+    --judge-model <值>  指定 judge 档模型(也可用 WECHO_JUDGE_MODEL 或 config.json 的 llm.judge;
+                      不配则跟随 chat 档,建议配成与作答不同的模型)
   demo init           把虚构演示数据载入一个独立的数据目录(时间平移到最近),之后用它跑 serve / ask
     --dir <路径>        目标目录(默认 ~/.wecho-demo;已存在且非空时报错)
   mcp                 以 MCP server(stdio)运行,让 Claude Code / Cursor 等外部 Agent 查工作记忆;
@@ -448,12 +452,23 @@ async function main(argv: readonly string[]): Promise<void> {
         model: args.retrievalOnly
           ? undefined
           : getLlmModel('chat', { config: config.llm, override: args.model, onNotice: io.log }),
+        // judge 档没单独指定时跟随这次实际作答的模型(含 --model)
+        judgeModel:
+          args.judge && !args.retrievalOnly
+            ? getLlmModel('judge', {
+                config: config.llm,
+                override: args.judgeModel,
+                chatOverride: args.model,
+                onNotice: io.log,
+              })
+            : undefined,
         settings: config.agent,
         retrieval: config.retrieval,
         gitCommit: gitCommit(REPO_ROOT),
       },
       {
         dataset: args.dataset,
+        judge: args.judge,
         retrievalOnly: args.retrievalOnly,
         limit: args.limit,
         maxCostUsd: args.maxCost,

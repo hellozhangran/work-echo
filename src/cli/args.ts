@@ -58,6 +58,10 @@ export interface CliArgs {
   rebuild: boolean
   /** eval:指定检索方式(不给跟随配置) */
   retriever: 'keyword' | 'hybrid' | undefined
+  /** eval:端到端评测时对每条用例追加 LLM 评审 */
+  judge: boolean
+  /** eval / eval judge-check:覆盖 judge 档模型 */
+  judgeModel: string | undefined
 }
 
 function asString(value: unknown): string | undefined {
@@ -130,6 +134,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       dir: { type: 'string' },
       rebuild: { type: 'boolean' },
       retriever: { type: 'string' },
+      judge: { type: 'boolean' },
+      'judge-model': { type: 'string' },
     },
   })
 
@@ -164,5 +170,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     dir: asString(values.dir),
     rebuild: values.rebuild === true,
     retriever: asRetriever(values.retriever),
+    judge: values.judge === true,
+    judgeModel: asString(values['judge-model']),
   }
 }

@@ -2,6 +2,7 @@
 // 检索层:Recall@k、MRR;端到端:引用召回 / 精确、事实覆盖、单条通过规则与汇总。
 import type { RunStatus, RunStopReason } from '../store/types.js'
 import { type CaseLang, type E2eCaseType, type Fact, factRegex } from './dataset.js'
+import type { JudgeOutcome } from './judge.js'
 
 /** 检索评测看的名次 */
 export const RECALL_KS = [1, 5, 10] as const
@@ -198,6 +199,8 @@ export interface E2eCaseResult {
   outputTokens: number
   costUsd: number
   durationMs: number
+  /** LLM 评审的结果(spec 0016);只在开了 --judge 且运行没有失败时有。附加指标,不影响 passed */
+  judge?: JudgeOutcome | undefined
 }
 
 export interface E2eSummary {

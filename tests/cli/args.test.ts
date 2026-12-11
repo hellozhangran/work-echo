@@ -136,6 +136,21 @@ describe('parseCliArgs', () => {
     })
   })
 
+  it('eval 的 --judge / --judge-model', () => {
+    expect(parseCliArgs(['eval', '--judge', '--judge-model', 'deepseek/x'])).toMatchObject({
+      command: 'eval',
+      judge: true,
+      judgeModel: 'deepseek/x',
+    })
+    expect(parseCliArgs(['eval', 'judge-check', '--judge-model', 'deepseek'])).toMatchObject({
+      command: 'eval',
+      positionals: ['judge-check'],
+      judge: false,
+      judgeModel: 'deepseek',
+    })
+    expect(parseCliArgs(['eval'])).toMatchObject({ judge: false, judgeModel: undefined })
+  })
+
   it('--max-cost 必须是大于 0 的数,--concurrency 必须是 ≥ 1 的整数', () => {
     expect(() => parseCliArgs(['eval', '--max-cost', '0'])).toThrow(/--max-cost 必须是大于 0 的数/)
     expect(() => parseCliArgs(['eval', '--max-cost', 'abc'])).toThrow(/--max-cost/)
