@@ -1,16 +1,17 @@
 // 配置加载:环境变量 + 可选 .env(当前目录) + 可选 <数据目录>/config.json,数据目录默认 ~/.wecho。
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type {
   AgentSettings,
   EchoConfig,
+  GitSourceSettings,
   IngestSettings,
   LlmSettings,
   LogLevel,
   RetrievalSettings,
   ServerSettings,
-  SourceRoots,
+  SourceSettings,
 } from './types.js'
 
 /** 极简 .env 解析:KEY=VALUE 行;已存在的环境变量不覆盖 */
@@ -191,10 +192,69 @@ function pickServer(parsed: unknown): ServerSettings {
   return result
 }
 
-/** sources 段:只认 claude / codex 两个键,配了但不是非空字符串直接报错 */
-function pickSources(parsed: unknown): SourceRoots {
+export const DEFAULT_GIT_SOURCE: GitSourceSettings = {
+  enabled: true,
+  discover: true,
+  repos: [],
+  authors: [],
+}
+
+/** 展开路径开头的 `~`(只认 `~` 与 `~/…`) */
+function expandHome(path: string): string {
+  if (path === '~') return homedir()
+  return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
+}
+
+/** 取字符串数组;不是数组或含非字符串 / 空串时报错 */
+function stringList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' && v.trim() !== '')) {
+    throw new Error(`config.json 的 ${label} 必须是非空字符串的数组,拿到: ${JSON.stringify(value)}`)
+  }
+  return value.map((v: string) => v.trim())
+}
+
+/**
+ * sources.git 段:缺省取默认值;配了但不合法直接报错(写错了不悄悄退回默认值——默认值会去读本机的仓库)。
+ * repos 展开 `~` 后必须是绝对路径;authors 统一转小写(邮箱比较不分大小写)。
+ */
+function pickGitSource(sources: Record<string, unknown> | undefined): GitSourceSettings {
+  const result: GitSourceSettings = { ...DEFAULT_GIT_SOURCE, repos: [], authors: [] }
+  const value = sources?.git
+  if (value === undefined) return result
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`config.json 的 sources.git 必须是对象,拿到: ${JSON.stringify(value)}`)
+  }
+  const git = value as Record<string, unknown>
+  for (const key of ['enabled', 'discover'] as const) {
+    const flag = git[key]
+    if (flag === undefined) continue
+    if (typeof flag !== 'boolean') {
+      throw new Error(
+        `config.json 的 sources.git.${key} 必须是 true 或 false,拿到: ${JSON.stringify(flag)}`,
+      )
+    }
+    result[key] = flag
+  }
+  if (git.repos !== undefined) {
+    const repos = stringList(git.repos, 'sources.git.repos').map(expandHome)
+    const relative = repos.find((r) => !isAbsolute(r))
+    if (relative !== undefined) {
+      throw new Error(
+        `config.json 的 sources.git.repos 必须是绝对路径(可用 ~ 开头),拿到: ${JSON.stringify(relative)}`,
+      )
+    }
+    result.repos = repos
+  }
+  if (git.authors !== undefined) {
+    result.authors = stringList(git.authors, 'sources.git.authors').map((a) => a.toLowerCase())
+  }
+  return result
+}
+
+/** sources 段:claude / codex 配了但不是非空字符串直接报错;git 见 pickGitSource;其他键忽略 */
+function pickSources(parsed: unknown): SourceSettings {
   const sources = section(parsed, 'sources')
-  const result: SourceRoots = {}
+  const result: SourceSettings = { git: pickGitSource(sources) }
   if (sources === undefined) return result
   for (const key of ['claude', 'codex'] as const) {
     const value = sources[key]

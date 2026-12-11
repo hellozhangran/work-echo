@@ -348,13 +348,15 @@ describe('initDemo', () => {
     expect(plan.done).toBe(26)
   })
 
-  it('config.json 把采集源指向目录内的演示 session,再次采集不会重读', async () => {
+  it('config.json 把采集源指向目录内的演示 session 并关掉 git 采集,再次采集不会重读', async () => {
     const dir = join(tempDir(), 'demo')
     await initDemo({ dir, demoRoot: paths.root, now })
     const config = loadConfig({ WECHO_DATA_DIR: dir })
     expect(config.sources).toEqual({
       claude: join(dir, 'sessions', 'claude'),
       codex: join(dir, 'sessions', 'codex'),
+      // 演示目录不采 git:不会去读本机的真实仓库
+      git: { enabled: false, discover: true, repos: [], authors: [] },
     })
     expect(existsSync(config.paths.dbFile)).toBe(true)
     const store = createSqliteStore(config.paths.dbFile)

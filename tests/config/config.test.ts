@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_AGENT,
+  DEFAULT_GIT_SOURCE,
   DEFAULT_INGEST,
   DEFAULT_RETRIEVAL,
   DEFAULT_SERVER,
@@ -195,22 +196,76 @@ describe('loadIngestSettings', () => {
     }
   })
 
-  it('sources 段:默认空、可只配一个、非法值报错', () => {
+  it('sources 段:默认只有 git 的默认值、可只配一个、非法值报错', () => {
     dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
     const file = join(dir, 'config.json')
     const env = { WECHO_DATA_DIR: dir }
-    expect(loadConfig(env).sources).toEqual({})
+    expect(loadConfig(env).sources).toEqual({ git: DEFAULT_GIT_SOURCE })
 
     writeFileSync(file, JSON.stringify({ sources: { claude: '/data/sessions/claude' } }))
-    expect(loadConfig(env).sources).toEqual({ claude: '/data/sessions/claude' })
+    expect(loadConfig(env).sources).toEqual({
+      claude: '/data/sessions/claude',
+      git: DEFAULT_GIT_SOURCE,
+    })
 
     writeFileSync(file, JSON.stringify({ sources: { claude: '/a', codex: '/b', other: 1 } }))
-    expect(loadConfig(env).sources).toEqual({ claude: '/a', codex: '/b' })
+    expect(loadConfig(env).sources).toEqual({ claude: '/a', codex: '/b', git: DEFAULT_GIT_SOURCE })
 
     for (const bad of [{ claude: 1 }, { codex: '' }]) {
       writeFileSync(file, JSON.stringify({ sources: bad }))
       expect(() => loadConfig(env), JSON.stringify(bad)).toThrow(/sources\./)
     }
+  })
+
+  it('sources.git 段:默认开启并自动发现;可关闭、追加仓库(~ 展开)与作者邮箱;非法值报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    const file = join(dir, 'config.json')
+    const env = { WECHO_DATA_DIR: dir }
+    expect(DEFAULT_GIT_SOURCE).toEqual({ enabled: true, discover: true, repos: [], authors: [] })
+    expect(loadConfig(env).sources.git).toEqual(DEFAULT_GIT_SOURCE)
+    // 默认值不被调用方改动污染
+    loadConfig(env).sources.git.repos.push('/x')
+    expect(loadConfig(env).sources.git.repos).toEqual([])
+
+    writeFileSync(file, JSON.stringify({ sources: { git: { enabled: false } } }))
+    expect(loadConfig(env).sources.git).toEqual({ ...DEFAULT_GIT_SOURCE, enabled: false })
+
+    writeFileSync(
+      file,
+      JSON.stringify({
+        sources: {
+          git: {
+            discover: false,
+            repos: ['/work/ledger-service', '~/code/notes', '~'],
+            authors: ['Demo@Example.com', ' second@example.com '],
+          },
+        },
+      }),
+    )
+    expect(loadConfig(env).sources.git).toEqual({
+      enabled: true,
+      discover: false,
+      repos: ['/work/ledger-service', join(homedir(), 'code/notes'), homedir()],
+      authors: ['demo@example.com', 'second@example.com'],
+    })
+
+    for (const bad of [
+      { enabled: 'yes' },
+      { discover: 1 },
+      { repos: '/work/a' },
+      { repos: ['relative/path'] },
+      { repos: [''] },
+      { repos: [1] },
+      { authors: 'demo@example.com' },
+      { authors: [''] },
+      { authors: [42] },
+    ]) {
+      writeFileSync(file, JSON.stringify({ sources: { git: bad } }))
+      expect(() => loadConfig(env), JSON.stringify(bad)).toThrow(/sources\.git\./)
+    }
+    // git 不是对象:报错,不悄悄当成默认值(否则写错了也会去采本机仓库)
+    writeFileSync(file, JSON.stringify({ sources: { git: false } }))
+    expect(() => loadConfig(env)).toThrow(/sources\.git /)
   })
 
   it('retrieval 段:默认值、部分覆盖、非法值报错', () => {

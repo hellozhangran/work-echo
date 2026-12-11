@@ -81,13 +81,27 @@ export interface RetrievalSettings {
   minSimilarity: number
 }
 
+/** config.json 的 sources.git 段(spec 0017):git 提交采集,均有默认值 */
+export interface GitSourceSettings {
+  /** 是否采集 git 提交,默认 true;关掉后不创建 git 采集器 */
+  enabled: boolean
+  /** 是否从已采集会话的项目路径自动发现仓库,默认 true */
+  discover: boolean
+  /** 额外的仓库路径(绝对路径,已展开 `~`),默认空 */
+  repos: string[]
+  /** 额外的作者邮箱(仓库的 user.email 之外;已转小写),默认空 */
+  authors: string[]
+}
+
 /**
- * config.json 的 sources 段(spec 0012 实现期补充):采集源的根目录,不配则用各采集器的默认目录
- * (~/.claude/projects、~/.codex/sessions)。演示数据目录用它把采集源指向目录内的演示 session。
+ * config.json 的 sources 段:claude / codex 是采集源的根目录(spec 0012 实现期补充),不配则用各采集器的默认目录
+ * (~/.claude/projects、~/.codex/sessions),演示数据目录用它把采集源指向目录内的演示 session;
+ * git 是提交采集的开关与仓库来源(spec 0017)。
  */
-export interface SourceRoots {
+export interface SourceSettings {
   claude?: string
   codex?: string
+  git: GitSourceSettings
 }
 
 export interface EchoConfig {
@@ -101,8 +115,8 @@ export interface EchoConfig {
   agent: AgentSettings
   /** 本地服务参数(来自 config.json,未配取默认值) */
   server: ServerSettings
-  /** 采集源根目录(来自 config.json,未配为空对象 = 各采集器默认目录) */
-  sources: SourceRoots
+  /** 采集源(来自 config.json):claude / codex 未配 = 各采集器默认目录;git 未配取默认值 */
+  sources: SourceSettings
   /** 检索参数(来自 config.json,未配取默认值) */
   retrieval: RetrievalSettings
 }

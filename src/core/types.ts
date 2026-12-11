@@ -11,9 +11,12 @@ export type ActivityType = 'coding' | 'debugging' | 'research' | 'chat' | 'other
 export interface RawRecord {
   id: string
   source: Source
-  /** 来源内唯一标识,如 session-uuid:轮次序号、commit hash */
+  /** 来源内唯一标识:agent session = session-uuid:轮次序号;git = 仓库标识:完整哈希 */
   sourceId: string
-  /** 提炼分组:同组一起送提炼(agent session = session uuid,git = commit hash)。见 ADR 0003 */
+  /**
+   * 提炼分组:同组一起送提炼。agent session = session uuid(见 ADR 0003);
+   * git = 仓库标识:本地日期 YYYY-MM-DD,即同一仓库同一天的提交为一组(spec 0017;仓库标识是仓库根路径的 sha256 前 12 位)
+   */
   groupId: string
   /** 事件发生时间(原始记录里的) */
   timestamp: Date
@@ -29,7 +32,7 @@ export interface RawRecord {
   collectedAt: Date
 }
 
-/** refined 层:LLM 提炼后的活动摘要,日常查阅对象。一条活动归纳一组 raw 中的若干轮 */
+/** refined 层:LLM 提炼后的活动摘要,日常查阅对象。一条活动归纳一组 raw 中的若干轮(git 组里是若干条提交) */
 export interface Activity {
   id: string
   /** 关联的 RawRecord.id 列表(同组内,一轮只属于一条活动) */

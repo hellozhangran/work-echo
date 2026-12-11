@@ -388,8 +388,8 @@ export interface InitDemoResult extends LoadDemoResult {
  * 1) 目录已存在且非空 → 报错,不覆盖;
  * 2) 把演示 session 平移到「最新一条在昨天」后写进 <dir>/sessions;
  * 3) 建库并载入(采集 + 导入活动快照);
- * 4) 写 config.json,把采集源指向 <dir>/sessions——之后用这个目录跑 serve 只会看到演示数据,
- *    不会去读本机真实的 ~/.claude 与 ~/.codex。
+ * 4) 写 config.json,把采集源指向 <dir>/sessions 并关掉 git 提交采集——之后用这个目录跑 serve 只会看到演示数据,
+ *    不会去读本机真实的 ~/.claude、~/.codex 与 git 仓库。
  */
 export async function initDemo(opts: InitDemoOptions): Promise<InitDemoResult> {
   const { dir } = opts
@@ -412,7 +412,12 @@ export async function initDemo(opts: InitDemoOptions): Promise<InitDemoResult> {
     await store.close()
   }
   const config = {
-    sources: { claude: join(sessionsDir, 'claude'), codex: join(sessionsDir, 'codex') },
+    sources: {
+      claude: join(sessionsDir, 'claude'),
+      codex: join(sessionsDir, 'codex'),
+      // 演示数据不带仓库;关掉 git 采集,也避免自动发现去读本机的真实仓库(spec 0017)
+      git: { enabled: false },
+    },
   }
   writeFileSync(join(dir, 'config.json'), `${JSON.stringify(config, null, 2)}\n`)
   return { ...loaded, dir, shiftDays }
