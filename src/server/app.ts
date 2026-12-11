@@ -2,8 +2,15 @@
 // createApp 返回的实例可直接 app.request() 测试,不需要监听端口。
 import { Hono } from 'hono'
 import type { ServerSettings } from '../config/types.js'
+import type { PipelineDeps } from '../ingest/pipeline.js'
+import type { Retriever } from '../retrieval/index.js'
+import type { Store } from '../store/types.js'
 import { createGuard } from './guard.js'
-import { ApiError, failFrom, ok } from './http.js'
+import { ApiError, failFrom } from './http.js'
+import { registerActivityRoutes } from './routes/activities.js'
+import { registerRunRoutes } from './routes/runs.js'
+import { registerSessionRoutes } from './routes/sessions.js'
+import { registerStatusRoutes } from './routes/status.js'
 
 /** 应用依赖,由 serve 组装 */
 export interface ServerDeps {
@@ -11,6 +18,13 @@ export interface ServerDeps {
   version: string
   /** server 配置段 */
   server: ServerSettings
+  store: Store
+  retriever: Retriever
+  /** 当前生效的 ingest 管道依赖(状态接口用;取函数是因为 serve 运行期间它可能变化) */
+  pipeline: () => PipelineDeps
+  /** 两档当前模型 `provider/model`;没有可用模型为 undefined */
+  models: { chat: string | undefined; batch: string | undefined }
+  now?: (() => Date) | undefined
 }
 
 /** 组装应用:守卫、各资源路由、未知接口 404、统一错误处理 */
@@ -19,7 +33,10 @@ export function createApp(deps: ServerDeps): Hono {
   app.use('*', createGuard(deps.server))
   app.onError((error, c) => failFrom(c, error))
 
-  app.get('/api/health', (c) => ok(c, { version: deps.version }))
+  registerStatusRoutes(app, deps)
+  registerActivityRoutes(app, deps)
+  registerSessionRoutes(app, deps)
+  registerRunRoutes(app, deps)
 
   app.all('/api/*', () => {
     throw new ApiError('not_found', '接口不存在')

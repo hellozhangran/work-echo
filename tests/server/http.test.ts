@@ -1,8 +1,6 @@
 import { Type } from '@earendil-works/pi-ai'
 import { Hono } from 'hono'
-import { describe, expect, it } from 'vitest'
-import { DEFAULT_SERVER } from '../../src/config/index.js'
-import { createApp } from '../../src/server/app.js'
+import { afterAll, describe, expect, it } from 'vitest'
 import {
   ApiError,
   failFrom,
@@ -11,12 +9,11 @@ import {
   parseQuery,
   validate,
 } from '../../src/server/http.js'
-
-const HOST = { host: '127.0.0.1:4319' }
-const JSON_HEADERS = { ...HOST, 'content-type': 'application/json' }
+import { HOST, JSON_HEADERS, createTestApp } from './helpers.js'
 
 describe('createApp 骨架', () => {
-  const app = createApp({ version: '1.2.3', server: DEFAULT_SERVER })
+  const { app, store } = createTestApp({ version: '1.2.3' })
+  afterAll(() => store.close())
 
   it('GET /api/health 返回版本,统一成功格式', async () => {
     const res = await app.request('http://127.0.0.1:4319/api/health', { headers: HOST })

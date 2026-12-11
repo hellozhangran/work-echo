@@ -30,6 +30,7 @@ import type {
   RunPatch,
   RunStatus,
   RunStopReason,
+  RunUsageSummary,
   SaveRawResult,
   Step,
   StepKind,
@@ -857,24 +858,38 @@ export function createSqliteStore(dbFile: string): Store {
       return row !== undefined ? toActivity(row) : undefined
     },
 
+    async countActivities(): Promise<number> {
+      return (db.prepare('SELECT COUNT(*) AS n FROM activities').get() as { n: number }).n
+    },
+
     async queryActivities(
       query: ActivityRangeQuery,
     ): Promise<{ activities: Activity[]; total: number }> {
-      const where = ['timestamp >= ?', 'timestamp < ?']
-      const params: (string | number)[] = [query.fromMs, query.toMs]
+      const where: string[] = []
+      const params: (string | number)[] = []
+      if (query.fromMs !== undefined) {
+        where.push('timestamp >= ?')
+        params.push(query.fromMs)
+      }
+      if (query.toMs !== undefined) {
+        where.push('timestamp < ?')
+        params.push(query.toMs)
+      }
       if (query.project !== undefined) {
         where.push("project LIKE ? ESCAPE '\\'")
         params.push(likePattern(query.project))
       }
-      const clause = where.join(' AND ')
+      const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''
       const total = (
-        db.prepare(`SELECT COUNT(*) AS n FROM activities WHERE ${clause}`).get(...params) as {
+        db.prepare(`SELECT COUNT(*) AS n FROM activities ${clause}`).get(...params) as {
           n: number
         }
       ).n
+      // 方向只有两个固定取值,不会把外部输入拼进 SQL
+      const dir = query.order === 'desc' ? 'DESC' : 'ASC'
       const rows = db
         .prepare(
-          `SELECT * FROM activities WHERE ${clause} ORDER BY timestamp ASC, id ASC LIMIT ? OFFSET ?`,
+          `SELECT * FROM activities ${clause} ORDER BY timestamp ${dir}, id ${dir} LIMIT ? OFFSET ?`,
         )
         .all(...params, query.limit, query.offset ?? 0) as ActivityRow[]
       return { activities: rows.map(toActivity), total }
@@ -905,6 +920,31 @@ export function createSqliteStore(dbFile: string): Store {
         | SessionRow
         | undefined
       return row !== undefined ? toChatSession(row) : undefined
+    },
+
+    async listChatSessions(
+      query: { limit?: number | undefined; offset?: number | undefined } = {},
+    ): Promise<{ sessions: ChatSession[]; total: number }> {
+      const total = (db.prepare('SELECT COUNT(*) AS n FROM chat_sessions').get() as { n: number }).n
+      const rows = db
+        .prepare('SELECT * FROM chat_sessions ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?')
+        .all(query.limit ?? -1, query.offset ?? 0) as SessionRow[]
+      return { sessions: rows.map(toChatSession), total }
+    },
+
+    async setChatSessionTitle(id: string, title: string): Promise<void> {
+      db.prepare('UPDATE chat_sessions SET title = ? WHERE id = ?').run(title, id)
+    },
+
+    async deleteChatSession(id: string): Promise<boolean> {
+      // 步骤 → 运行 → 会话,同一事务里删干净
+      return db.transaction(() => {
+        db.prepare(
+          'DELETE FROM steps WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)',
+        ).run(id)
+        db.prepare('DELETE FROM runs WHERE session_id = ?').run(id)
+        return db.prepare('DELETE FROM chat_sessions WHERE id = ?').run(id).changes > 0
+      })()
     },
 
     async updateChatSessionSummary(
@@ -980,6 +1020,17 @@ export function createSqliteStore(dbFile: string): Store {
           : db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT ?').all(query.limit ?? -1)
       ) as RunRow[]
       return rows.map(toRun)
+    },
+
+    async getRunUsage(range: { fromMs: number; toMs: number }): Promise<RunUsageSummary> {
+      const row = db
+        .prepare(`
+          SELECT COUNT(*) AS n, COALESCE(SUM(input_tokens), 0) AS i,
+                 COALESCE(SUM(output_tokens), 0) AS o, COALESCE(SUM(cost_usd), 0) AS c
+          FROM runs WHERE started_at >= ? AND started_at < ?
+        `)
+        .get(range.fromMs, range.toMs) as { n: number; i: number; o: number; c: number }
+      return { runs: row.n, inputTokens: row.i, outputTokens: row.o, costUsd: row.c }
     },
 
     async addStep(step: Step): Promise<void> {

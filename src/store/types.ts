@@ -84,16 +84,18 @@ export interface JobPatch {
   error?: string
 }
 
-/** 按时间范围列活动(Agent 的 list_activities 用),时间正序 */
+/** 按时间范围列活动(Agent 的 list_activities、HTTP 的活动列表用),默认时间正序 */
 export interface ActivityRangeQuery {
-  /** 下界(含),epoch 毫秒 */
-  fromMs: number
-  /** 上界(不含),epoch 毫秒 */
-  toMs: number
+  /** 下界(含),epoch 毫秒;不给则不限 */
+  fromMs?: number | undefined
+  /** 上界(不含),epoch 毫秒;不给则不限 */
+  toMs?: number | undefined
   /** 项目路径包含匹配 */
   project?: string | undefined
   limit: number
   offset?: number | undefined
+  /** 时间顺序,默认 asc */
+  order?: 'asc' | 'desc' | undefined
 }
 
 /** 项目概况:活动数与最近活动时间 */
@@ -182,6 +184,15 @@ export interface RunPatch {
 
 export type StepKind = 'model' | 'tool'
 
+/** 一段时间内对话运行的用量汇总(HTTP 状态接口的「今日对话用量」) */
+export interface RunUsageSummary {
+  /** 运行次数 */
+  runs: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+}
+
 /** 运行的一步:model 步的 payload 是完整 AssistantMessage,tool 步是工具调用与结果 */
 export interface Step {
   runId: string
@@ -238,12 +249,23 @@ export interface Store {
   getActivitiesByIds(ids: string[]): Promise<Activity[]>
   /** 按短 id 取活动 */
   getActivityByShortId(shortId: string): Promise<Activity | undefined>
-  /** 按时间范围列活动(时间正序),total 为不分页的总数 */
+  /** 活动总数(是否已初始化的判定用) */
+  countActivities(): Promise<number>
+  /** 按时间范围列活动(默认时间正序),total 为不分页的总数 */
   queryActivities(query: ActivityRangeQuery): Promise<{ activities: Activity[]; total: number }>
   /** 有活动的项目,按最近活动时间倒序 */
   listProjects(): Promise<ProjectInfo[]>
   createChatSession(session: { id: string; title: string; now: Date }): Promise<void>
   getChatSession(id: string): Promise<ChatSession | undefined>
+  /** 会话列表,按最近更新倒序;total 为不分页的总数 */
+  listChatSessions(query?: {
+    limit?: number | undefined
+    offset?: number | undefined
+  }): Promise<{ sessions: ChatSession[]; total: number }>
+  /** 改会话标题(不动更新时间) */
+  setChatSessionTitle(id: string, title: string): Promise<void>
+  /** 删除会话及其运行、步骤;会话不存在返回 false */
+  deleteChatSession(id: string): Promise<boolean>
   /** 写入压缩摘要并推进 summaryUptoRun */
   updateChatSessionSummary(id: string, summary: string | undefined, uptoRun: string): Promise<void>
   createRun(run: NewRun): Promise<void>
@@ -251,6 +273,8 @@ export interface Store {
   updateRun(id: string, patch: RunPatch): Promise<void>
   /** 最近的运行,新到旧;给 sessionId 只看该会话 */
   listRuns(query?: { sessionId?: string | undefined; limit?: number | undefined }): Promise<Run[]>
+  /** 汇总开始时间落在 [fromMs, toMs) 的运行的用量 */
+  getRunUsage(range: { fromMs: number; toMs: number }): Promise<RunUsageSummary>
   addStep(step: Step): Promise<void>
   /** 运行的全部步骤,按 seq 正序 */
   listSteps(runId: string): Promise<Step[]>

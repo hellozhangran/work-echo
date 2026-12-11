@@ -97,13 +97,23 @@ export function parseQuery<S extends TSchema>(c: Context, schema: S): Static<S> 
   return validate(schema, c.req.query(), '查询参数')
 }
 
-/** 读并校验 JSON 请求体;不是合法 JSON 抛 bad_request */
-export async function parseBody<S extends TSchema>(c: Context, schema: S): Promise<Static<S>> {
-  let body: unknown
-  try {
-    body = await c.req.json()
-  } catch {
-    throw new ApiError('bad_request', '请求体不是合法 JSON')
+/**
+ * 读并校验 JSON 请求体;不是合法 JSON 抛 bad_request。
+ * optional 为 true 时允许空请求体(当作 `{}`),用于字段全部可省略的接口。
+ */
+export async function parseBody<S extends TSchema>(
+  c: Context,
+  schema: S,
+  opts: { optional?: boolean } = {},
+): Promise<Static<S>> {
+  const text = await c.req.text()
+  let body: unknown = {}
+  if (text.trim() !== '' || opts.optional !== true) {
+    try {
+      body = JSON.parse(text) as unknown
+    } catch {
+      throw new ApiError('bad_request', '请求体不是合法 JSON')
+    }
   }
   return validate(schema, body, '请求体')
 }

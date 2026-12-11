@@ -22,6 +22,8 @@ const OUTPUT_TOKENS_PER_GROUP = 1000
 /** meta 键:最近一次采集检查完成时间 / 本进程放弃重试的组(供 status 展示) */
 export const META_LAST_COLLECT = 'last_collect_at'
 export const META_LLM_FAILED = 'llm_failed_groups'
+/** meta 键:首次初始化(setup)完成时间(spec 0010 §5) */
+export const META_SETUP_DONE = 'setup_done_at'
 
 // ───────────────────────── 事件与 job ─────────────────────────
 
@@ -651,6 +653,15 @@ export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<Set
     await job.fail(error)
     throw error
   }
+}
+
+/**
+ * 是否已完成首次初始化:setup 成功跑完过(meta 有 setup_done_at),或库里已有活动(M4 之前建的库)。
+ * 未初始化时 serve 只采集不提炼,等用户看过预估并确认(spec 0010 §5)。
+ */
+export async function isInitialized(store: Store): Promise<boolean> {
+  if ((await store.getMeta(META_SETUP_DONE)) !== undefined) return true
+  return (await store.countActivities()) > 0
 }
 
 // ───────────────────────── serve 的提炼 tick ─────────────────────────

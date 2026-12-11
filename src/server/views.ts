@@ -1,0 +1,239 @@
+// 接口返回的数据形状(DTO):把领域对象转成稳定的 JSON——时间一律 ISO 字符串,缺省值一律 null,
+// 活动只用短 id 标识(spec 0010 §2)。路由与 RunManager 共用,保证 HTTP 响应和 SSE 快照里同一种对象长得一样。
+import type { Activity, RawRecord, TokenUsage } from '../core/types.js'
+import type { IngestStatus } from '../ingest/pipeline.js'
+import type {
+  ChatSession,
+  Citation,
+  Job,
+  ProjectInfo,
+  Run,
+  RunStatus,
+  RunStopReason,
+  Step,
+} from '../store/types.js'
+
+/** 时间 → ISO 字符串;没有则 null */
+function iso(date: Date | undefined): string | null {
+  return date !== undefined ? date.toISOString() : null
+}
+
+/** 活动(列表项,不含 detail) */
+export interface ActivityView {
+  shortId: string
+  source: string
+  timestamp: string
+  project: string | null
+  title: string
+  summary: string
+  type: string
+  tags: string[]
+  /** 提炼器标识,`rule:` 开头的是规则摘要 */
+  refinedBy: string
+  refinedAt: string
+  /** 关联的对话轮次数 */
+  turnCount: number
+}
+
+/** 活动 → 列表项 */
+export function activityView(a: Activity): ActivityView {
+  return {
+    shortId: a.shortId ?? '',
+    source: a.source,
+    timestamp: a.timestamp.toISOString(),
+    project: a.project ?? null,
+    title: a.title,
+    summary: a.summary,
+    type: a.type,
+    tags: a.tags,
+    refinedBy: a.refinedBy,
+    refinedAt: a.refinedAt.toISOString(),
+    turnCount: a.rawIds.length,
+  }
+}
+
+/** 轮次清单的一项:序号从 1 起,preview 是该轮首行 */
+export interface TurnView {
+  turn: number
+  timestamp: string
+  preview: string
+  /** 该轮原文字符数 */
+  chars: number
+}
+
+/** 轮次首行预览的长度上限 */
+const PREVIEW_CHARS = 120
+
+/** 活动详情:列表项 + 完整经过 + 轮次清单 */
+export function activityDetailView(
+  a: Activity,
+  raws: RawRecord[],
+): ActivityView & { detail: string; turns: TurnView[] } {
+  return {
+    ...activityView(a),
+    detail: a.detail,
+    turns: raws.map((r, i) => ({
+      turn: i + 1,
+      timestamp: r.timestamp.toISOString(),
+      preview: (r.content.split('\n')[0] ?? '').slice(0, PREVIEW_CHARS),
+      chars: r.content.length,
+    })),
+  }
+}
+
+/** 一轮原文 */
+export function rawTurnView(
+  raw: RawRecord,
+  turn: number,
+): { turn: number; timestamp: string; content: string } {
+  return { turn, timestamp: raw.timestamp.toISOString(), content: raw.content }
+}
+
+/** 项目概况;name 是路径最后一段 */
+export function projectView(p: ProjectInfo): {
+  project: string
+  name: string
+  activityCount: number
+  lastActivityAt: string
+} {
+  return {
+    project: p.project,
+    name: p.project.split('/').filter(Boolean).pop() ?? p.project,
+    activityCount: p.activityCount,
+    lastActivityAt: p.lastActivityAt.toISOString(),
+  }
+}
+
+/** 会话 */
+export interface SessionView {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+export function sessionView(s: ChatSession): SessionView {
+  return {
+    id: s.id,
+    title: s.title,
+    createdAt: s.createdAt.toISOString(),
+    updatedAt: s.updatedAt.toISOString(),
+  }
+}
+
+/** 运行记录 */
+export interface RunView {
+  id: string
+  sessionId: string
+  status: RunStatus
+  stopReason: RunStopReason | null
+  question: string
+  answer: string | null
+  citations: Citation[]
+  invalidCitations: string[]
+  model: string
+  promptVersion: string
+  /** 模型调用次数 */
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+}
+
+export function runView(r: Run): RunView {
+  return {
+    id: r.id,
+    sessionId: r.sessionId,
+    status: r.status,
+    stopReason: r.stopReason ?? null,
+    question: r.question,
+    answer: r.answer ?? null,
+    citations: r.citations,
+    invalidCitations: r.invalidCitations,
+    model: r.model,
+    promptVersion: r.promptVersion,
+    steps: r.steps,
+    inputTokens: r.inputTokens,
+    outputTokens: r.outputTokens,
+    costUsd: r.costUsd,
+    startedAt: r.startedAt.toISOString(),
+    finishedAt: iso(r.finishedAt),
+    error: r.error ?? null,
+  }
+}
+
+/** trace 的一步:payload 原样给出(model 步是完整模型消息,tool 步是调用与完整返回) */
+export function stepTraceView(s: Step): {
+  seq: number
+  kind: Step['kind']
+  payload: unknown
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  durationMs: number
+  createdAt: string
+} {
+  return {
+    seq: s.seq,
+    kind: s.kind,
+    payload: s.payload,
+    inputTokens: s.inputTokens,
+    outputTokens: s.outputTokens,
+    costUsd: s.costUsd,
+    durationMs: s.durationMs,
+    createdAt: s.createdAt.toISOString(),
+  }
+}
+
+/** 采集 / 提炼任务 */
+export function jobView(j: Job): {
+  id: number
+  kind: Job['kind']
+  status: Job['status']
+  progress: unknown
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+} {
+  return {
+    id: j.id,
+    kind: j.kind,
+    status: j.status,
+    progress: j.progress,
+    startedAt: j.startedAt.toISOString(),
+    finishedAt: iso(j.finishedAt),
+    error: j.error ?? null,
+  }
+}
+
+/** ingest 状态(同 `wecho status`) */
+export function ingestStatusView(s: IngestStatus): {
+  lastCollectAt: string | null
+  latestDataAt: string | null
+  waiting: number
+  recentPending: number
+  backfillPending: number
+  llmFailed: number
+  done: number
+  today: TokenUsage
+  todayBackfill: TokenUsage
+  backfillDailyTokens: number
+  llmAvailable: boolean
+} {
+  return {
+    lastCollectAt: iso(s.lastCollectAt),
+    latestDataAt: iso(s.latestDataAt),
+    waiting: s.waiting,
+    recentPending: s.recentPending,
+    backfillPending: s.backfillPending,
+    llmFailed: s.llmFailed,
+    done: s.done,
+    today: s.today,
+    todayBackfill: s.todayBackfill,
+    backfillDailyTokens: s.backfillDailyTokens,
+    llmAvailable: s.llmAvailable,
+  }
+}
