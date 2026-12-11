@@ -3,12 +3,12 @@ pre-commit:
   parallel: true
   commands:
     lint:
-      glob: '*.{ts,js,json,jsonc}'
+      glob: '*.{ts,tsx,js,json,jsonc,css}'
       run: pnpm biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
       stage_fixed: true
     typecheck:
-      glob: '*.ts'
-      run: pnpm tsc --noEmit
+      glob: '*.{ts,tsx}'
+      run: pnpm run typecheck
 
 commit-msg:
   commands:
