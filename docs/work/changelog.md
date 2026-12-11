@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Fixed(2026-12-11,M5 视觉验收)
+- 本机访问守卫把浏览器的同源请求 403 掉、页面空白:浏览器对同源请求发的 `Origin` 可能不带端口(`http://127.0.0.1`),和白名单对不上。
+  守卫改为优先看 `Sec-Fetch-Site`(浏览器自己填、脚本改不了):`same-origin` / `none` 直接放行;`same-site` / `cross-site` 必须带白名单内的 `Origin`;
+  没有这个头(curl、旧客户端)沿用原来只看 `Origin` 的逻辑。CORS 头只对允许的跨源 `Origin` 回显。
+- 同一标签页连续整页导航几次(或多开几个标签页)后页面一直加载不出来:旧页面进了 bfcache 仍占着事件流连接,同主机 6 条连接被占满。
+  事件流现在在 `pagehide` 时关闭、从 bfcache 恢复时重连;全局事件流在标签页不可见时也关闭,回来后重连并刷新状态与任务列表;
+  正在回答的运行事件流在标签页不可见时保持,不打断。
+- 对话页步骤卡片的序号跳号(02、04):改成按展示顺序连续编号;Trace 页仍显示真实序号。
+
 ### Added(2026-12-11,M5 Web 界面 spec 0011)
 - `web/`(React + Vite + TypeScript):`pnpm build` 产出 `web/dist`,`wecho serve` 直接托管,浏览器打开服务地址即可用,不用另起前端进程。
   开发期 `pnpm dev:web`(Vite,把 `/api` 代理到本机服务;serve 换了端口时用 `WECHO_API_PORT` 对上)。
