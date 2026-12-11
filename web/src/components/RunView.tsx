@@ -17,8 +17,9 @@ import {
   liveUsage,
   visibleSteps,
 } from '../lib/run-reducer.js'
-import type { RunStopReason } from '../lib/types.js'
+import type { ApprovalDecision, RunStopReason } from '../lib/types.js'
 import { Answer } from './Answer.js'
+import { ApprovalCard } from './ApprovalCard.js'
 import { StepCard } from './StepCard.js'
 
 /** 预算用尽的原因 → 文案键 */
@@ -39,10 +40,15 @@ export interface RunViewProps {
   onResume: () => void
   resuming?: boolean
   resumeError?: string | null
+  /** 对等待确认的请求做决定 */
+  onDecide?: (decision: ApprovalDecision) => void
+  deciding?: boolean
+  decideError?: string | null
 }
 
 /**
- * 一次运行的展示:问题 → 步骤流(工具卡片、旁白、重试提示)→ 答案 → 页脚(引用列表、用量、状态、trace 链接)。
+ * 一次运行的展示:问题 → 步骤流(工具卡片、旁白、重试提示)→ 答案 → 确认卡片(运行停在等确认上时)
+ * → 页脚(引用列表、用量、状态、trace 链接)。
  * 纯展示组件:状态来自 run-reducer,不自己发请求。
  */
 export function RunView({
@@ -52,6 +58,9 @@ export function RunView({
   onResume,
   resuming = false,
   resumeError = null,
+  onDecide,
+  deciding = false,
+  decideError = null,
 }: RunViewProps): ReactNode {
   const { t, lang } = useT()
   const running = isRunning(state)
@@ -60,6 +69,7 @@ export function RunView({
   const usage = liveUsage(state)
   const text = displayText(state)
   const run = state.run
+  const pendingApproval = state.status === 'waiting_approval' ? state.pendingApproval : null
 
   return (
     <article className="run rise" aria-busy={running}>
@@ -104,6 +114,16 @@ export function RunView({
         streaming={running}
         onOpenActivity={onOpenActivity}
       />
+
+      {pendingApproval !== null && (
+        <ApprovalCard
+          key={pendingApproval.id}
+          approval={pendingApproval}
+          onDecide={(decision) => onDecide?.(decision)}
+          deciding={deciding}
+          error={decideError}
+        />
+      )}
 
       <footer className="run-foot">
         {state.status === 'budget_exceeded' && (
@@ -163,6 +183,9 @@ export function RunView({
 
         <p className="meta run-usage">
           {running && <span className="tag soft">{t('run.status.running')}</span>}
+          {state.status === 'waiting_approval' && (
+            <span className="tag hot">{t('run.status.waiting_approval')}</span>
+          )}
           <span>{t('usage.steps', { n: usage.steps })}</span>
           <span className="sep">·</span>
           <span>

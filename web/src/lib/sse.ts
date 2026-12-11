@@ -1,5 +1,6 @@
 // EventSource 封装(spec 0011「SSE」):具名事件解析成对象;断线由浏览器自动重连,重连后的第一条快照覆盖本地状态;
 // 收到终止事件后主动关闭——否则服务端结束响应会被 EventSource 当成断线,不停地重连。
+// run.waiting(运行停下来等用户确认,spec 0015)同样处理:对事件流它是「暂停」,服务端发完就结束响应。
 //
 // 页面生命周期(统一在 openStream 里处理):HTTP/1.1 下浏览器对同一主机最多 6 条连接,而每条事件流长期占一条。
 // 整页导航后旧页面会进 bfcache,它的 EventSource 并不会自己断开,连着导航几次(或多开几个标签页)就把额度占满,
@@ -138,10 +139,13 @@ export function openStream<E>(url: string, options: StreamOptions<E>): StreamHan
   return { close }
 }
 
-/** 终止事件 */
+/** 终止事件;run.waiting 之后这次执行也不会再有事件,同样到此为止 */
 function isRunTerminal(event: RunEvent): boolean {
   return (
-    event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.aborted'
+    event.type === 'run.completed' ||
+    event.type === 'run.failed' ||
+    event.type === 'run.aborted' ||
+    event.type === 'run.waiting'
   )
 }
 
@@ -159,10 +163,11 @@ export interface RunStreamOptions {
 }
 
 /**
- * 订阅一次运行的事件流。三种结束方式:
- * 1. 收到终止事件 → 关闭;
+ * 订阅一次运行的事件流。几种结束方式:
+ * 1. 收到终止事件或 run.waiting → 关闭;
  * 2. 快照里 run.status 是 interrupted → 关闭并回调 onDetached(这种状态没有终止事件);
- * 3. 连续 DETACH_AFTER 次连接都只有快照、没有任何增量就断开 → 关闭并回调 onDetached。
+ * 3. 快照里 run.status 是 waiting_approval → 关闭(状态已经在快照里交给上层;不算脱离,做了决定后由上层重新订阅);
+ * 4. 连续 DETACH_AFTER 次连接都只有快照、没有任何增量就断开 → 关闭并回调 onDetached。
  * 普通的断线(中间收到过增量)交给 EventSource 自动重连,重连后的快照覆盖本地状态。
  * 标签页不可见时连接保持(不打断正在生成的回答);页面被收起时断开,从 bfcache 恢复后重连,同样以快照为准。
  */
@@ -192,9 +197,12 @@ export function subscribeRun(url: string, options: RunStreamOptions): StreamHand
         bareSnapshots = 0
       }
       options.onEvent(event)
-      if (event.type === 'run.snapshot' && event.run.status === 'interrupted') {
+      if (event.type !== 'run.snapshot') return
+      if (event.run.status === 'interrupted') {
         handle.close()
         options.onDetached()
+      } else if (event.run.status === 'waiting_approval') {
+        handle.close()
       }
     },
     onError: (closed) => {

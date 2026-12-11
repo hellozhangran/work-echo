@@ -83,6 +83,19 @@
   color: var(--muted);
 }
 
+/* 日期一行;有请求等着确认的会话在日期后带一个小标记 */
+.s-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.s-meta .tag {
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 4px;
+}
+
 .s-del {
   flex: none;
   font: 12px var(--mono);
@@ -269,6 +282,97 @@
   color: var(--accent);
   margin-left: 2px;
   animation: blink 1s steps(2, start) infinite;
+}
+
+/* 确认卡片:Agent 想做一次写操作,运行停在这里等用户点头(左侧强调色竖线,同全局提示条) */
+.approval {
+  margin: 0 0 26px;
+  padding: 16px 20px 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+}
+
+.approval .label {
+  margin: 0;
+  color: var(--accent);
+}
+
+.approval .label .sep {
+  margin: 0 0.6em;
+  opacity: 0.5;
+}
+
+.approval-title {
+  font: 400 26px / 1.2 var(--serif);
+  margin: 6px 0 10px;
+}
+
+.approval-sum {
+  margin: 0 0 10px;
+  font: 12.5px / 1.7 var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.approval textarea,
+.approval input {
+  display: block;
+  width: 100%;
+  font: 16px / 1.6 var(--sans);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 6px 0;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.approval textarea {
+  min-height: 42px;
+  resize: vertical;
+}
+
+.approval input {
+  flex: 1;
+  min-width: 160px;
+  font-size: 14px;
+}
+
+.approval textarea:focus,
+.approval input:focus {
+  border-color: var(--accent);
+}
+
+.approval input::placeholder {
+  color: var(--muted);
+}
+
+.approval-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.approval-bar .note {
+  flex: 1;
+  min-width: 160px;
+}
+
+.approval > .note.err {
+  margin-top: 10px;
+}
+
+/* 输入框被禁用(有请求等着确认) */
+.composer textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 /* 页脚:状态、引用列表、用量 */

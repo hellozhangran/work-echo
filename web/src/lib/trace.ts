@@ -46,6 +46,17 @@ export function toolStepContent(payload: unknown): ToolPayload {
     isError: p.isError === true,
     refs: Array.isArray(p.refs) ? p.refs.filter((r): r is string => typeof r === 'string') : [],
     ...(typeof p.summary === 'string' ? { summary: p.summary } : {}),
+    ...(isRecord(p.approval) &&
+    typeof p.approval.id === 'string' &&
+    (p.approval.decision === 'approved' || p.approval.decision === 'rejected')
+      ? {
+          approval: {
+            id: p.approval.id,
+            decision: p.approval.decision,
+            edited: p.approval.edited === true,
+          },
+        }
+      : {}),
   }
 }
 

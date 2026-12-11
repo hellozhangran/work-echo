@@ -107,6 +107,7 @@ const run = (status: Run['status']): Run => ({
   startedAt: '2026-03-02T09:20:05.000Z',
   finishedAt: null,
   error: null,
+  pendingApproval: null,
 })
 
 const snapshot = (status: Run['status']): RunEvent => ({
@@ -348,6 +349,49 @@ describe('subscribeRun', () => {
       f.source().emit(type, { type, runId: 'r1' })
       expect(f.source().closed, type).toBe(true)
     }
+  })
+
+  it('run.waiting 是「暂停」:派发后主动关闭、不重连,也不算脱离(spec 0015)', () => {
+    const { f, events, onDetached } = subscribe()
+    f.source().emit('run.snapshot', snapshot('running'))
+    f.source().emit('run.waiting', {
+      type: 'run.waiting',
+      runId: 'r1',
+      approval: {
+        id: 'ap1',
+        toolCallId: 'c1',
+        name: 'save_memory',
+        args: {},
+        summary: '',
+        stepSeq: 2,
+      },
+    })
+    expect(events.map((e) => e.type)).toEqual(['run.snapshot', 'run.waiting'])
+    expect(f.source().closed).toBe(true)
+    expect(onDetached).not.toHaveBeenCalled()
+    // 服务端随后结束响应:已经关了,不会再建连接
+    f.source().fail()
+    expect(f.count()).toBe(1)
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(f.count()).toBe(1)
+  })
+
+  it('快照里状态是 waiting_approval:状态交给上层后立刻关闭,不等 run.waiting,也不算脱离', () => {
+    const { f, events, onDetached } = subscribe()
+    f.source().emit('run.snapshot', snapshot('waiting_approval'))
+    expect(events).toHaveLength(1)
+    expect(f.source().closed).toBe(true)
+    expect(onDetached).not.toHaveBeenCalled()
+    // 关闭之后同一条连接上补发的 run.waiting 不再派发
+    f.source().emit('run.waiting', { type: 'run.waiting', runId: 'r1' })
+    expect(events).toHaveLength(1)
+  })
+
+  it('订阅了确认相关的两个事件名', () => {
+    const { f } = subscribe()
+    expect(f.source().listening()).toEqual(
+      expect.arrayContaining(['run.waiting', 'approval.resolved']),
+    )
   })
 
   it('快照里状态是 interrupted:没有终止事件,立刻关闭并回调 onDetached', () => {

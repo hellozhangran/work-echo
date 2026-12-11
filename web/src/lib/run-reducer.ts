@@ -1,8 +1,11 @@
 // 运行视图状态(spec 0011「运行状态 reducer」):一个纯函数把事件流归并成界面要展示的状态。
 // run.snapshot 整体替换;其余事件增量更新;以 stepSeq 去重,重复或乱序的事件不会让状态出错;
 // 进入终止状态后只有新的快照能再改变它。
+// 等用户确认(waiting_approval,spec 0015)不是终止状态:事件流在 run.waiting 处暂停,用户做了决定后重新订阅,新快照接上。
 import type {
+  ApprovalOutcome,
   Citation,
+  PendingApproval,
   PendingToolCall,
   Run,
   RunEvent,
@@ -35,6 +38,8 @@ export interface ToolStepState {
   refs: string[]
   /** 耗时;step.usage 到达前为 null */
   durationMs: number | null
+  /** 这次调用经过了用户确认:同意还是拒绝、是否改过;没经过确认为 null */
+  approval: ApprovalOutcome | null
 }
 
 export type StepState = ModelStepState | ToolStepState
@@ -61,13 +66,15 @@ export interface RunState {
   retry: { attempt: number; error: string } | null
   /** 事件流没等到终止事件就结束了(运行不在服务里执行) */
   detached: boolean
+  /** 运行停在等用户确认上时的那条请求;否则为 null */
+  pendingApproval: PendingApproval | null
 }
 
 /** 客户端自己产生的事件:订阅层通知 reducer 的两件事 */
 export type ClientEvent =
   /** 事件流没有终止事件就结束 */
   | { type: 'stream.detached' }
-  /** 恢复运行后重新订阅:回到连接中,等新快照 */
+  /** 恢复运行、或对确认请求做了决定后重新订阅:回到连接中,等新快照 */
   | { type: 'stream.reset' }
 
 export type RunAction = RunEvent | ClientEvent
@@ -101,7 +108,15 @@ function fieldsOfRun(
   run: Run,
 ): Pick<
   RunState,
-  'run' | 'status' | 'stopReason' | 'answer' | 'citations' | 'invalidCitations' | 'usage' | 'error'
+  | 'run'
+  | 'status'
+  | 'stopReason'
+  | 'answer'
+  | 'citations'
+  | 'invalidCitations'
+  | 'usage'
+  | 'error'
+  | 'pendingApproval'
 > {
   return {
     run,
@@ -112,6 +127,8 @@ function fieldsOfRun(
     invalidCitations: run.invalidCitations,
     usage: usageOfRun(run),
     error: run.error,
+    // 老服务的运行记录没有这个字段
+    pendingApproval: run.status === 'waiting_approval' ? (run.pendingApproval ?? null) : null,
   }
 }
 
@@ -131,6 +148,7 @@ export function initialRunState(runId: string, run?: Run): RunState {
     error: null,
     retry: null,
     detached: false,
+    pendingApproval: null,
   }
   return run !== undefined ? { ...base, ...fieldsOfRun(run) } : base
 }
@@ -159,6 +177,7 @@ function fromSnapshotStep(step: SnapshotStep): StepState {
     summary: step.summary,
     refs: step.refs,
     durationMs: step.durationMs,
+    approval: step.approval ?? null,
   }
 }
 
@@ -175,6 +194,7 @@ function pendingStep(call: PendingToolCall): ToolStepState {
     summary: '',
     refs: [],
     durationMs: null,
+    approval: null,
   }
 }
 
@@ -215,6 +235,7 @@ function emptyToolStep(seq: number): ToolStepState {
     summary: '',
     refs: [],
     durationMs: null,
+    approval: null,
   }
 }
 
@@ -223,7 +244,8 @@ function emptyToolStep(seq: number): ToolStepState {
  * - run.snapshot 整体替换(重连后以它为准);pendingToolCall 变成一张进行中的工具卡片;
  * - text.delta 追加到当前步文字;model.retry 清空当前步文字(这一步会从头重推);
  * - step.usage(model) 把当前步文字归入该步并清空;tool.call / tool.result / step.usage(tool) 按 stepSeq 合并到同一步;
- * - 终止事件写入最终答案、引用、用量;之后的增量一律忽略。
+ * - 终止事件写入最终答案、引用、用量;之后的增量一律忽略;
+ * - run.waiting 把状态置为等待确认并记下那条请求;approval.resolved(或做决定后的 stream.reset)清掉它。
  */
 export function reduceRun(state: RunState, event: RunAction): RunState {
   if (event.type === 'stream.detached') {
@@ -232,8 +254,10 @@ export function reduceRun(state: RunState, event: RunAction): RunState {
       : { ...state, detached: true, retry: null, steps: settlePending(state.steps) }
   }
   if (event.type === 'stream.reset') {
-    // 恢复成功后重新订阅:先回到「连接中」,等新快照覆盖
-    return isInterrupted(state) ? { ...state, detached: false, status: 'connecting' } : state
+    // 恢复成功、或确认请求有了决定后重新订阅:先回到「连接中」,等新快照覆盖
+    return isInterrupted(state) || state.status === 'waiting_approval'
+      ? { ...state, detached: false, status: 'connecting', pendingApproval: null }
+      : state
   }
   // 别的运行的事件(订阅切换时的残留)不处理
   if (event.runId !== state.runId) return state
@@ -291,6 +315,7 @@ export function reduceRun(state: RunState, event: RunAction): RunState {
         isError: event.isError,
         summary: event.summary,
         refs: event.refs,
+        approval: event.approval ?? null,
       })
       return {
         ...state,
@@ -350,6 +375,7 @@ export function reduceRun(state: RunState, event: RunAction): RunState {
         text: '',
         retry: null,
         detached: false,
+        pendingApproval: null,
       }
 
     case 'run.failed':
@@ -360,6 +386,7 @@ export function reduceRun(state: RunState, event: RunAction): RunState {
         steps: settlePending(state.steps),
         retry: null,
         detached: false,
+        pendingApproval: null,
       }
 
     case 'run.aborted':
@@ -369,7 +396,24 @@ export function reduceRun(state: RunState, event: RunAction): RunState {
         steps: settlePending(state.steps),
         retry: null,
         detached: false,
+        pendingApproval: null,
       }
+
+    case 'run.waiting':
+      // 暂停:这次执行到此为止,之后不会再有增量,直到用户做决定
+      return {
+        ...state,
+        status: 'waiting_approval',
+        pendingApproval: event.approval,
+        steps: settlePending(state.steps),
+        retry: null,
+        detached: false,
+      }
+
+    case 'approval.resolved':
+      return state.status === 'waiting_approval'
+        ? { ...state, status: 'running', pendingApproval: null }
+        : state
   }
 }
 
@@ -383,30 +427,51 @@ export function isRunning(state: RunState): boolean {
   return (state.status === 'running' || state.status === 'connecting') && !state.detached
 }
 
-/** 最后一步如果是带文字的模型步,返回它 */
-function trailingModelText(state: RunState): string {
-  const last = state.steps[state.steps.length - 1]
-  return last !== undefined && last.kind === 'model' ? last.text : ''
+/**
+ * 提出过确认请求的模型步(它发起的工具调用里有经过用户确认的,或运行正停在它提出的请求上)。
+ * 服务端把这些步说的话算进最终答案(「先回答,再提出要记住」时,回答在这一步里),
+ * 所以界面上它们归答案区,不当旁白。只读的运行里没有这种步骤。
+ */
+function approvalSteps(state: RunState): ModelStepState[] {
+  const found: ModelStepState[] = []
+  /** 最近的模型步;已经算进去的不重复算 */
+  let current: ModelStepState | undefined
+  for (const step of state.steps) {
+    if (step.kind === 'model') {
+      current = step
+    } else if (step.approval !== null && current !== undefined) {
+      found.push(current)
+      current = undefined
+    }
+  }
+  if (state.pendingApproval !== null && current !== undefined) found.push(current)
+  return found
 }
 
 /**
  * 答案区该显示的文字:有最终答案用它;否则是当前步正在生成的文字;
  * 当前步刚结束、终止事件还没到的那一瞬间,用最后一个模型步的文字顶上(避免闪一下空白)。
+ * 提出过确认请求的那些步说的话排在前面(与服务端拼最终答案的方式一致)。
  */
 export function displayText(state: RunState): string {
   if (state.answer !== null) return state.answer
-  if (state.text !== '') return state.text
-  return trailingModelText(state)
+  const asked = approvalSteps(state)
+  const last = state.steps[state.steps.length - 1]
+  const trailing =
+    last !== undefined && last.kind === 'model' && !asked.includes(last) ? last.text : ''
+  const current = state.text !== '' ? state.text : trailing
+  return [...asked.map((s) => s.text), current].filter((text) => text !== '').join('\n\n')
 }
 
 /**
  * 步骤流里要显示的条目:全部工具步,加上「说了话又接着调工具」的模型步(旁白)。
- * 最后一个模型步的文字属于答案区,不在这里重复。
+ * 最后一个模型步的文字属于答案区,不在这里重复;提出过确认请求的模型步同理。
  */
 export function visibleSteps(state: RunState): StepState[] {
   const lastIndex = state.steps.length - 1
+  const asked = approvalSteps(state)
   return state.steps.filter(
-    (s, i) => s.kind === 'tool' || (s.text.trim() !== '' && i !== lastIndex),
+    (s, i) => s.kind === 'tool' || (s.text.trim() !== '' && i !== lastIndex && !asked.includes(s)),
   )
 }
 

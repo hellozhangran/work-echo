@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useReducer, useState } from 'react'
-import { api, errorMessage } from '../lib/api.js'
+import { ApiError, api, errorMessage } from '../lib/api.js'
 import { type RunState, initialRunState, reduceRun } from '../lib/run-reducer.js'
 import { subscribeRun } from '../lib/sse.js'
-import type { Run } from '../lib/types.js'
+import type { ApprovalDecision, Run } from '../lib/types.js'
 
 export interface RunHandle {
   /** 由事件归并出的运行状态 */
@@ -13,6 +13,12 @@ export interface RunHandle {
   resuming: boolean
   /** 恢复失败的原因(如运行仍被别的进程持有) */
   resumeError: string | null
+  /** 对等待确认的请求做决定,成功后重新订阅事件流(运行从断点继续) */
+  decide: (decision: ApprovalDecision) => Promise<void>
+  /** 决定正在提交 */
+  deciding: boolean
+  /** 决定没提交成功的原因(如另一个入口已经处理了) */
+  decideError: string | null
 }
 
 /**
@@ -26,6 +32,8 @@ export function useRun(runId: string, initial?: Run): RunHandle {
   const [generation, setGeneration] = useState(0)
   const [resuming, setResuming] = useState(false)
   const [resumeError, setResumeError] = useState<string | null>(null)
+  const [deciding, setDeciding] = useState(false)
+  const [decideError, setDecideError] = useState<string | null>(null)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: generation 只用来触发重新订阅
   useEffect(() => {
@@ -50,5 +58,24 @@ export function useRun(runId: string, initial?: Run): RunHandle {
     }
   }, [runId])
 
-  return { state, resume, resuming, resumeError }
+  const decide = useCallback(
+    async (decision: ApprovalDecision): Promise<void> => {
+      setDeciding(true)
+      setDecideError(null)
+      try {
+        await api.resolveApproval(runId, decision)
+        dispatch({ type: 'stream.reset' })
+        setGeneration((n) => n + 1)
+      } catch (error: unknown) {
+        setDecideError(errorMessage(error))
+        // 状态冲突(CLI 那边已经处理了、运行已被中断):重新订阅,让快照把真实状态带回来
+        if (error instanceof ApiError && error.status === 409) setGeneration((n) => n + 1)
+      } finally {
+        setDeciding(false)
+      }
+    },
+    [runId],
+  )
+
+  return { state, resume, resuming, resumeError, decide, deciding, decideError }
 }

@@ -341,6 +341,56 @@ describe('Trace 页', () => {
     ],
   }
 
+  it('等待确认的运行显示状态;经过确认的工具步带结果标记(spec 0015)', async () => {
+    const waiting: RunTrace = {
+      run: makeRun({ status: 'waiting_approval' }),
+      steps: [
+        {
+          seq: 2,
+          kind: 'tool',
+          payload: {
+            toolCallId: 'c1',
+            name: 'save_memory',
+            args: { content: '周报按项目分组' },
+            content: '已保存 [mem:5c1e09ab]:周报按项目分组,每组不超过三条',
+            isError: false,
+            refs: [],
+            summary: '已保存 [mem:5c1e09ab]',
+            approval: { id: 'ap1', decision: 'approved', edited: true },
+          },
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          durationMs: 3,
+          createdAt: '2026-03-02T09:20:06.100Z',
+        },
+        {
+          seq: 3,
+          kind: 'tool',
+          payload: {
+            toolCallId: 'c2',
+            name: 'delete_memory',
+            args: { id: '5c1e09ab' },
+            content: '用户拒绝了这次操作。',
+            isError: false,
+            refs: [],
+            approval: { id: 'ap2', decision: 'rejected', edited: false },
+          },
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          durationMs: 0,
+          createdAt: '2026-03-02T09:20:07.100Z',
+        },
+      ],
+    }
+    installServer({ 'GET /api/status': () => STATUS, 'GET /api/runs/r1': () => waiting })
+    const { container } = renderApp('/runs/r1')
+    expect(await screen.findByText('等待确认')).toBeTruthy()
+    const tags = [...container.querySelectorAll('tbody .what .tag')].map((el) => el.textContent)
+    expect(tags).toEqual(['已修改后保存', '已拒绝'])
+  })
+
   it('问题、状态与合计;逐步表格;点一行展开看完整内容', async () => {
     installServer({ 'GET /api/status': () => STATUS, 'GET /api/runs/r1': () => trace })
     const { container } = renderApp('/runs/r1')

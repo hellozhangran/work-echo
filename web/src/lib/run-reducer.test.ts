@@ -12,7 +12,7 @@ import {
   reduceRun,
   visibleSteps,
 } from './run-reducer.js'
-import type { Citation, Run, RunEvent, RunUsage } from './types.js'
+import type { Citation, PendingApproval, Run, RunEvent, RunUsage } from './types.js'
 
 const RUN_ID = 'r1'
 
@@ -34,6 +34,7 @@ const run = (overrides: Partial<Run> = {}): Run => ({
   startedAt: '2026-03-02T09:20:05.000Z',
   finishedAt: null,
   error: null,
+  pendingApproval: null,
   ...overrides,
 })
 
@@ -561,5 +562,216 @@ describe('展示用的选择器', () => {
       durationMs: null,
     })
     expect(liveUsage(play(TYPICAL))).toEqual(usage)
+  })
+})
+
+describe('人工确认(spec 0015)', () => {
+  const approval: PendingApproval = {
+    id: 'ap1',
+    toolCallId: 'call_2',
+    name: 'save_memory',
+    args: { content: '周报按项目分组' },
+    summary: '想记住:周报按项目分组',
+    stepSeq: 2,
+  }
+  const waiting: RunEvent = { type: 'run.waiting', runId: RUN_ID, approval }
+  /** 决定之后才发出的 save_memory 调用 */
+  const saveCall = (stepSeq: number): RunEvent => ({
+    type: 'tool.call',
+    runId: RUN_ID,
+    stepSeq,
+    toolCallId: `call_${stepSeq}`,
+    name: 'save_memory',
+    args: approval.args,
+  })
+  /** 用户决定之后那一步的三条事件 */
+  const decided = (decision: 'approved' | 'rejected', edited = false): RunEvent[] => [
+    saveCall(2),
+    {
+      type: 'tool.result',
+      runId: RUN_ID,
+      stepSeq: 2,
+      toolCallId: 'call_2',
+      name: 'save_memory',
+      isError: false,
+      summary: decision === 'approved' ? '已保存 [mem:5c1e09ab]' : '用户拒绝了这次操作',
+      refs: [],
+      approval: { id: 'ap1', decision, edited },
+    },
+    toolUsage(2),
+  ]
+  /** 模型说了一句话并提出保存,运行停在等确认上 */
+  const untilWaiting = (): RunState =>
+    play([snapshot(), delta('好的,以后周报按项目分组。'), modelUsage(1), waiting])
+
+  it('run.waiting:状态变为等待确认并记下请求;不算进行中、不算结束、也不算中断', () => {
+    const state = untilWaiting()
+    expect(state.status).toBe('waiting_approval')
+    expect(state.pendingApproval).toEqual(approval)
+    expect(isRunning(state)).toBe(false)
+    expect(isFinished(state.status)).toBe(false)
+    expect(isInterrupted(state)).toBe(false)
+    // 已经说的话留在答案区(它是最终答案的一部分),不当旁白
+    expect(displayText(state)).toBe('好的,以后周报按项目分组。')
+    expect(visibleSteps(state)).toEqual([])
+  })
+
+  it('快照里是 waiting_approval:pendingApproval 取自运行记录;初始记录垫底时同理', () => {
+    const record = run({ status: 'waiting_approval', pendingApproval: approval })
+    const state = play([
+      snapshot({
+        run: record,
+        steps: [
+          {
+            seq: 1,
+            kind: 'model',
+            text: '好的。',
+            inputTokens: 100,
+            outputTokens: 10,
+            costUsd: 0.0004,
+            durationMs: 900,
+          },
+        ],
+      }),
+    ])
+    expect(state.status).toBe('waiting_approval')
+    expect(state.pendingApproval).toEqual(approval)
+    expect(displayText(state)).toBe('好的。')
+    expect(initialRunState(RUN_ID, record).pendingApproval).toEqual(approval)
+    expect(initialRunState(RUN_ID).pendingApproval).toBeNull()
+    // 之后的快照整体替换:不在等待了就没有
+    expect(play([snapshot()], state).pendingApproval).toBeNull()
+  })
+
+  it('做了决定后重新订阅(stream.reset):回到连接中,请求清掉;新快照到达后继续', () => {
+    const reset = reduceRun(untilWaiting(), { type: 'stream.reset' })
+    expect(reset.status).toBe('connecting')
+    expect(reset.pendingApproval).toBeNull()
+    expect(isRunning(reset)).toBe(true)
+    expect(displayText(reset)).toBe('好的,以后周报按项目分组。')
+    // 既不在等待也没中断的运行:reset 不生效
+    const running = play([snapshot(), delta('a')])
+    expect(reduceRun(running, { type: 'stream.reset' })).toBe(running)
+  })
+
+  it('approval.resolved:回到运行中;随后的工具步带确认结果', () => {
+    const resolved = reduceRun(untilWaiting(), {
+      type: 'approval.resolved',
+      runId: RUN_ID,
+      approvalId: 'ap1',
+      decision: 'approved',
+      edited: true,
+    })
+    expect(resolved.status).toBe('running')
+    expect(resolved.pendingApproval).toBeNull()
+    const state = play(decided('approved', true), resolved)
+    const step = state.steps.find((s) => s.seq === 2) as ToolStepState
+    expect(step).toMatchObject({
+      name: 'save_memory',
+      pending: false,
+      summary: '已保存 [mem:5c1e09ab]',
+      approval: { id: 'ap1', decision: 'approved', edited: true },
+    })
+  })
+
+  it('提出确认的那条消息的文字属于答案:不当旁白显示,流式时拼在当前文字之前', () => {
+    const state = play([
+      snapshot(),
+      delta('好的,以后周报按项目分组。'),
+      modelUsage(1),
+      ...decided('approved'),
+      delta('已经记下了。'),
+    ])
+    expect(visibleSteps(state).map((s) => s.seq)).toEqual([2])
+    expect(displayText(state)).toBe('好的,以后周报按项目分组。\n\n已经记下了。')
+    // 这一步落定、终止事件还没到的那一瞬间也一样
+    expect(displayText(play([modelUsage(3)], state))).toBe(
+      '好的,以后周报按项目分组。\n\n已经记下了。',
+    )
+    // 结束后以服务端给的最终答案为准
+    const done = play([modelUsage(3), completed({ answer: '最终答案', citations: [] })], state)
+    expect(displayText(done)).toBe('最终答案')
+    expect(visibleSteps(done).map((s) => s.seq)).toEqual([2])
+  })
+
+  it('被拒绝的调用同样带确认结果;没经过确认的工具步 approval 为 null,旁白照旧', () => {
+    const state = play([
+      snapshot(),
+      delta('先查一下'),
+      modelUsage(1),
+      toolCall(2),
+      toolResult(2),
+      toolUsage(2),
+      delta('想记一条'),
+      modelUsage(3),
+      saveCall(4),
+      {
+        type: 'tool.result',
+        runId: RUN_ID,
+        stepSeq: 4,
+        toolCallId: 'call_4',
+        name: 'save_memory',
+        isError: false,
+        summary: '用户拒绝了这次操作',
+        refs: [],
+        approval: { id: 'ap1', decision: 'rejected', edited: false },
+      },
+      delta('好的,不记。'),
+    ])
+    const tools = state.steps.filter((s): s is ToolStepState => s.kind === 'tool')
+    expect(tools.map((s) => s.approval)).toEqual([
+      null,
+      { id: 'ap1', decision: 'rejected', edited: false },
+    ])
+    // 第 1 步是普通旁白;第 3 步提出了确认,归答案
+    expect(visibleSteps(state).map((s) => s.seq)).toEqual([1, 2, 4])
+    expect(displayText(state)).toBe('想记一条\n\n好的,不记。')
+  })
+
+  it('快照里的工具步带确认结果', () => {
+    const state = play([
+      snapshot({
+        steps: [
+          {
+            seq: 1,
+            kind: 'model',
+            text: '好的。',
+            inputTokens: 100,
+            outputTokens: 10,
+            costUsd: 0.0004,
+            durationMs: 900,
+          },
+          {
+            seq: 2,
+            kind: 'tool',
+            toolCallId: 'call_2',
+            name: 'save_memory',
+            args: { content: '周报按项目分组' },
+            isError: false,
+            summary: '已保存 [mem:5c1e09ab]',
+            refs: [],
+            approval: { id: 'ap1', decision: 'approved', edited: false },
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+            durationMs: 3,
+          },
+        ],
+        text: '已经',
+      }),
+    ])
+    expect((state.steps[1] as ToolStepState).approval).toEqual({
+      id: 'ap1',
+      decision: 'approved',
+      edited: false,
+    })
+    expect(displayText(state)).toBe('好的。\n\n已经')
+    expect(visibleSteps(state).map((s) => s.seq)).toEqual([2])
+  })
+
+  it('等待中被中断:run.aborted 照常生效,请求清掉', () => {
+    const state = play([{ type: 'run.aborted', runId: RUN_ID }], untilWaiting())
+    expect(state.status).toBe('aborted')
+    expect(state.pendingApproval).toBeNull()
   })
 })

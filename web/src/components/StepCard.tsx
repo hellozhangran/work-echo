@@ -1,6 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 import { useT } from '../i18n/index.js'
 import { errorMessage } from '../lib/api.js'
+import { approvalResultKey } from '../lib/approval.js'
 import { formatDuration, prettyJson, summarizeArgs } from '../lib/format.js'
 import type { ToolStepState } from '../lib/run-reducer.js'
 
@@ -21,6 +22,7 @@ type Content =
 /**
  * 工具调用卡片:一行等宽的 `工具名(参数摘要)`,右侧是结果摘要与耗时;点击展开看完整参数与返回内容。
  * 进行中显示「运行中」,出错的用强调色并带文字标记(不只靠颜色)。
+ * 经过用户确认的调用(spec 0015)在结果前多一个只读的结果标记:已保存 / 已修改后保存 / 已删除 / 已拒绝。
  */
 export function StepCard({ step, index, loadContent }: StepCardProps): ReactNode {
   const { t } = useT()
@@ -58,6 +60,11 @@ export function StepCard({ step, index, loadContent }: StepCardProps): ReactNode
         </span>
         <span className="step-sum">
           {step.isError && <span className="tag hot">{t('step.error')}</span>}
+          {step.approval !== null && (
+            <span className={step.approval.decision === 'approved' ? 'tag soft' : 'tag'}>
+              {t(approvalResultKey(step.name, step.approval))}
+            </span>
+          )}
           {step.pending ? t('step.running') : step.summary}
         </span>
         <span className="step-ms">{step.pending ? '' : formatDuration(step.durationMs)}</span>

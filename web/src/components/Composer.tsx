@@ -17,6 +17,8 @@ export interface ComposerProps {
   disabled?: boolean
   /** 输入框下方的提示;不给则显示快捷键说明 */
   hint?: ReactNode
+  /** 暂时不能输入的原因(如有请求等着确认):输入框禁用,原因显示成占位文字 */
+  blocked?: string | undefined
 }
 
 /** 底部输入框:Enter 发送、Shift+Enter 换行;运行中按钮变成「停止」 */
@@ -28,11 +30,12 @@ export function Composer({
   running,
   disabled = false,
   hint,
+  blocked,
 }: ComposerProps): ReactNode {
   const { t } = useT()
   const input = useRef<HTMLTextAreaElement>(null)
   const question = value.trim()
-  const canSend = !running && !disabled && question !== ''
+  const canSend = !running && !disabled && blocked === undefined && question !== ''
 
   // 随内容增高,到上限后内部滚动
   // biome-ignore lint/correctness/useExhaustiveDependencies: value 变化时重新量高度
@@ -65,13 +68,14 @@ export function Composer({
         ref={input}
         rows={1}
         value={value}
-        placeholder={t('composer.placeholder')}
+        placeholder={blocked ?? t('composer.placeholder')}
         aria-label={t('composer.label')}
+        disabled={blocked !== undefined}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}
       />
       <div className="composer-bar">
-        <span className="note">{hint ?? t('composer.hint')}</span>
+        <span className="note">{blocked ?? hint ?? t('composer.hint')}</span>
         {running ? (
           <button type="button" className="btn" onClick={onStop}>
             {t('composer.stop')}

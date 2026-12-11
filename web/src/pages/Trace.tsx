@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useAsync } from '../hooks/useAsync.js'
 import { type MessageKey, useT } from '../i18n/index.js'
 import { api, errorMessage } from '../lib/api.js'
+import { approvalResultKey } from '../lib/approval.js'
 import {
   elapsedMs,
   formatCost,
@@ -24,6 +25,7 @@ export const RUN_STATUS: Record<RunStatus, MessageKey> = {
   aborted: 'run.status.aborted',
   budget_exceeded: 'run.status.budget_exceeded',
   interrupted: 'run.status.interrupted',
+  waiting_approval: 'run.status.waiting_approval',
 }
 
 /** 运行还在进行时,多久刷新一次 trace(毫秒) */
@@ -57,6 +59,11 @@ function StepRow({ step }: StepRowProps): ReactNode {
               <>
                 <b>{tool.name}</b>({summarizeArgs(tool.args)})
                 {tool.isError && <span className="tag hot">{t('step.error')}</span>}
+                {tool.approval !== undefined && (
+                  <span className={tool.approval.decision === 'approved' ? 'tag soft' : 'tag'}>
+                    {t(approvalResultKey(tool.name, tool.approval))}
+                  </span>
+                )}
                 {tool.summary !== undefined && <small>{tool.summary}</small>}
               </>
             )}

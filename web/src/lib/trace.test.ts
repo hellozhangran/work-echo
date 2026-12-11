@@ -39,6 +39,25 @@ describe('modelStepContent', () => {
 })
 
 describe('toolStepContent', () => {
+  it('经过用户确认的步骤带 approval;形状不对的 approval 忽略', () => {
+    const base = { toolCallId: 'c1', name: 'save_memory', content: '', isError: false, refs: [] }
+    expect(
+      toolStepContent({ ...base, approval: { id: 'ap1', decision: 'approved', edited: true } })
+        .approval,
+    ).toEqual({ id: 'ap1', decision: 'approved', edited: true })
+    expect(
+      toolStepContent({ ...base, approval: { id: 'ap1', decision: 'rejected' } }).approval,
+    ).toEqual({ id: 'ap1', decision: 'rejected', edited: false })
+    for (const approval of [
+      null,
+      'x',
+      { id: 1, decision: 'approved' },
+      { id: 'a', decision: '?' },
+    ]) {
+      expect(toolStepContent({ ...base, approval })).not.toHaveProperty('approval')
+    }
+  })
+
   it('取调用与返回;summary 没有就不带', () => {
     expect(
       toolStepContent({

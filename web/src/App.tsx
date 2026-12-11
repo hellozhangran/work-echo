@@ -6,6 +6,7 @@ import { StatusProvider } from './hooks/useStatus.js'
 import { useT } from './i18n/index.js'
 import { ActivityPage } from './pages/Activity.js'
 import { Chat } from './pages/Chat.js'
+import { MemoryPage } from './pages/Memory.js'
 import { NotFound } from './pages/NotFound.js'
 import { StatusPage } from './pages/Status.js'
 import { Timeline } from './pages/Timeline.js'
@@ -33,6 +34,7 @@ export function App(): ReactNode {
           <Route path="/activity/:shortId" element={<ActivityPage />} />
           <Route path="/runs/:runId" element={<Trace />} />
           <Route path="/status" element={<StatusPage />} />
+          <Route path="/memory" element={<MemoryPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </div>

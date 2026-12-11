@@ -166,6 +166,8 @@ export interface Session {
   title: string
   createdAt: string
   updatedAt: string
+  /** 该会话有一次运行停在等用户确认上(此时不能发起新提问) */
+  waitingApproval: boolean
 }
 
 export type RunStatus =
@@ -175,6 +177,8 @@ export type RunStatus =
   | 'aborted'
   | 'budget_exceeded'
   | 'interrupted'
+  /** 停下来等用户确认一次写操作(spec 0015) */
+  | 'waiting_approval'
 
 export type RunStopReason = 'max_steps' | 'token_budget' | 'cost_budget' | 'loop'
 
@@ -185,6 +189,39 @@ export interface Citation {
   title: string
   timestamp: string
   project?: string | undefined
+}
+
+/** 等用户确认的一次工具调用:运行停在它上面 */
+export interface PendingApproval {
+  /** 确认请求的 id,做决定时带上 */
+  id: string
+  toolCallId: string
+  /** 工具名(save_memory / delete_memory) */
+  name: string
+  /** 模型给的参数 */
+  args: unknown
+  /** 给人看的一行(「想记住:…」) */
+  summary: string
+  /** 这次调用执行后会落成的步骤序号 */
+  stepSeq: number
+}
+
+/** 一次确认的结果,记在对应的工具步上 */
+export interface ApprovalOutcome {
+  id: string
+  decision: 'approved' | 'rejected'
+  /** 用户同意时改过参数 */
+  edited: boolean
+}
+
+/** 对一条确认请求做的决定(POST /api/runs/:id/approval 的请求体) */
+export interface ApprovalDecision {
+  approvalId: string
+  decision: 'approved' | 'rejected'
+  /** 同意时改过的参数;不给表示按模型给的执行 */
+  args?: Record<string, unknown>
+  /** 拒绝原因 */
+  reason?: string
 }
 
 export interface Run {
@@ -206,6 +243,8 @@ export interface Run {
   startedAt: string
   finishedAt: string | null
   error: string | null
+  /** 只有 waiting_approval 的运行有值 */
+  pendingApproval: PendingApproval | null
 }
 
 export interface SessionDetail {
@@ -244,6 +283,24 @@ export interface ToolPayload {
   isError: boolean
   refs: string[]
   summary?: string
+  /** 经过用户确认的调用才有 */
+  approval?: ApprovalOutcome
+}
+
+// ───────── 长期记忆 ─────────
+
+/** 一条长期记忆:关于用户的、跨会话有效的事实或偏好 */
+export interface Memory {
+  id: string
+  /** 短 id(对话里 Agent 用它指代某条记忆) */
+  shortId: string
+  content: string
+  /** agent:对话里经确认保存;user:手动添加 */
+  source: 'agent' | 'user'
+  /** 来源会话;手动添加或会话已删除时为 null */
+  sessionId: string | null
+  createdAt: string
+  updatedAt: string
 }
 
 // ───────── 运行事件流 ─────────
@@ -261,6 +318,8 @@ export type SnapshotStep =
       summary: string
       /** 活动 id(不是短 id) */
       refs: string[]
+      /** 经过用户确认的调用才有 */
+      approval?: ApprovalOutcome
     } & StepUsage)
 
 export interface PendingToolCall {
@@ -310,6 +369,8 @@ export type RunEvent =
       isError: boolean
       summary: string
       refs: string[]
+      /** 经过用户确认的调用才有 */
+      approval?: ApprovalOutcome
     }
   | { type: 'model.retry'; runId: string; attempt: number; error: string }
   | {
@@ -324,6 +385,16 @@ export type RunEvent =
     }
   | { type: 'run.failed'; runId: string; error: string }
   | { type: 'run.aborted'; runId: string }
+  /** 运行停下来等用户确认:对事件流是「暂停」,服务端发完就关闭连接 */
+  | { type: 'run.waiting'; runId: string; approval: PendingApproval }
+  /** 用户做了决定,运行即将从断点继续 */
+  | {
+      type: 'approval.resolved'
+      runId: string
+      approvalId: string
+      decision: 'approved' | 'rejected'
+      edited: boolean
+    }
 
 /** 运行事件流上的事件名(EventSource 要逐个注册) */
 export const RUN_EVENT_TYPES = [
@@ -337,6 +408,8 @@ export const RUN_EVENT_TYPES = [
   'run.completed',
   'run.failed',
   'run.aborted',
+  'run.waiting',
+  'approval.resolved',
 ] as const satisfies readonly RunEvent['type'][]
 
 // ───────── 全局事件流 ─────────

@@ -14,7 +14,7 @@ export interface SessionListProps {
   error?: string | null
 }
 
-/** 左栏会话列表:顶部「新对话」,每行标题 + 等宽日期;删除要点两下(先变成确认) */
+/** 左栏会话列表:顶部「新对话」,每行标题 + 等宽日期(有请求等着确认的带「待确认」标记);删除要点两下(先变成确认) */
 export function SessionList({ sessions, activeId, onDelete, error }: SessionListProps): ReactNode {
   const { t } = useT()
   /** 正在等确认删除的会话 */
@@ -35,7 +35,12 @@ export function SessionList({ sessions, activeId, onDelete, error }: SessionList
               aria-current={s.id === activeId ? 'page' : undefined}
             >
               <span className="s-title">{s.title === '' ? t('chat.untitled') : s.title}</span>
-              <time dateTime={s.updatedAt}>{formatShortDate(s.updatedAt)}</time>
+              <span className="s-meta">
+                <time dateTime={s.updatedAt}>{formatShortDate(s.updatedAt)}</time>
+                {s.waitingApproval === true && (
+                  <span className="tag hot">{t('chat.waitingApproval')}</span>
+                )}
+              </span>
             </Link>
             {confirming === s.id ? (
               <button

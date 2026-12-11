@@ -151,6 +151,66 @@ describe('写请求', () => {
   })
 })
 
+describe('长期记忆与确认(spec 0015)', () => {
+  const JSON_HEADERS = { 'Content-Type': 'application/json' }
+  const memory = {
+    id: 'm1',
+    shortId: '5c1e09ab',
+    content: '周报按项目分组',
+    source: 'user',
+    sessionId: null,
+    createdAt: '2026-03-02T09:21:00.000Z',
+    updatedAt: '2026-03-02T09:21:00.000Z',
+  }
+
+  it('记忆的列表 / 新增 / 修改(PATCH)/ 删除', async () => {
+    const calls = mockFetch(
+      json({ success: true, data: [memory], meta: { total: 1, limit: 1, offset: 0 } }),
+      json({ success: true, data: memory }, 201),
+      json({ success: true, data: { ...memory, content: '改过' } }),
+      json({ success: true, data: { deleted: true } }),
+    )
+    expect(await api.memories()).toEqual([memory])
+    expect(await api.createMemory('周报按项目分组')).toEqual(memory)
+    expect((await api.updateMemory('5c1e 09ab', '改过')).content).toBe('改过')
+    await api.deleteMemory('5c1e09ab')
+    expect(calls.map((c) => [c.init.method, c.url, c.init.body])).toEqual([
+      ['GET', '/api/memories', undefined],
+      ['POST', '/api/memories', '{"content":"周报按项目分组"}'],
+      ['PATCH', '/api/memories/5c1e%2009ab', '{"content":"改过"}'],
+      ['DELETE', '/api/memories/5c1e09ab', '{}'],
+    ])
+    for (const call of calls.slice(1)) expect(call.init.headers).toEqual(JSON_HEADERS)
+  })
+
+  it('对确认请求做决定:POST /api/runs/:id/approval,请求体原样带上', async () => {
+    const calls = mockFetch(
+      json({ success: true, data: { runId: 'r1' } }, 202),
+      json({ success: true, data: { runId: 'r1' } }, 202),
+    )
+    expect(
+      await api.resolveApproval('r1', {
+        approvalId: 'ap1',
+        decision: 'approved',
+        args: { content: '改过的内容' },
+      }),
+    ).toEqual({ runId: 'r1' })
+    await api.resolveApproval('r1', { approvalId: 'ap1', decision: 'rejected', reason: '不用' })
+    expect(calls.map((c) => [c.init.method, c.url, c.init.body])).toEqual([
+      [
+        'POST',
+        '/api/runs/r1/approval',
+        '{"approvalId":"ap1","decision":"approved","args":{"content":"改过的内容"}}',
+      ],
+      [
+        'POST',
+        '/api/runs/r1/approval',
+        '{"approvalId":"ap1","decision":"rejected","reason":"不用"}',
+      ],
+    ])
+  })
+})
+
 describe('各接口的路径与参数', () => {
   it('GET 接口', async () => {
     const calls = mockFetch(...Array.from({ length: 12 }, () => json({ success: true, data: [] })))

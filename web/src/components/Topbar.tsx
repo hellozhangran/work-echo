@@ -7,6 +7,7 @@ const NAV: readonly { to: string; key: MessageKey; match: readonly string[] }[] 
   { to: '/', key: 'nav.chat', match: ['/', '/chat', '/runs'] },
   { to: '/timeline', key: 'nav.timeline', match: ['/timeline', '/activity'] },
   { to: '/status', key: 'nav.status', match: ['/status'] },
+  { to: '/memory', key: 'nav.memory', match: ['/memory'] },
 ]
 
 const LANGS: readonly { lang: Lang; key: MessageKey }[] = [
@@ -25,7 +26,7 @@ export interface TopbarProps {
   pathname: string
 }
 
-/** 顶栏:等宽大写的导航(对话 · 时间线 · 状态)与语言切换 */
+/** 顶栏:等宽大写的导航(对话 · 时间线 · 状态 · 记忆)与语言切换 */
 export function Topbar({ pathname }: TopbarProps): ReactNode {
   const { t, lang, setLang } = useT()
   return (

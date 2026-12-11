@@ -1,12 +1,21 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type RunState, initialRunState, reduceRun } from '../lib/run-reducer.js'
-import type { Citation, Run, RunEvent } from '../lib/types.js'
+import { I18nProvider } from '../i18n/index.js'
+import {
+  type RunState,
+  type ToolStepState,
+  initialRunState,
+  reduceRun,
+} from '../lib/run-reducer.js'
+import type { Citation, PendingApproval, Run, RunEvent } from '../lib/types.js'
 import { Answer } from './Answer.js'
+import { ApprovalCard } from './ApprovalCard.js'
 import { Composer } from './Composer.js'
 import { Heading } from './Masthead.js'
 import { RunView } from './RunView.js'
+import { SessionList } from './SessionList.js'
 import { StepCard } from './StepCard.js'
+import { Topbar } from './Topbar.js'
 import { renderUi } from './test-utils.js'
 
 afterEach(cleanup)
@@ -37,6 +46,7 @@ const run = (overrides: Partial<Run> = {}): Run => ({
   startedAt: '2026-03-02T09:20:05.000Z',
   finishedAt: null,
   error: null,
+  pendingApproval: null,
   ...overrides,
 })
 
@@ -75,6 +85,7 @@ describe('StepCard', () => {
     summary: '命中 1 条',
     refs: [],
     durationMs: 15,
+    approval: null,
   }
 
   it('收起时显示工具名、参数摘要、结果摘要与耗时', () => {
@@ -497,5 +508,305 @@ describe('RunView', () => {
     expect(container.querySelector('li.step.aside')?.textContent).toContain(
       '我先查一下退款相关的活动',
     )
+  })
+})
+
+describe('确认卡片与相关展示(spec 0015)', () => {
+  const approval: PendingApproval = {
+    id: 'ap1',
+    toolCallId: 'c2',
+    name: 'save_memory',
+    args: { content: '周报按项目分组' },
+    summary: '想记住:周报按项目分组',
+    stepSeq: 2,
+  }
+  const toolStep: ToolStepState = {
+    kind: 'tool',
+    seq: 2,
+    toolCallId: 'c2',
+    name: 'save_memory',
+    args: { content: '周报按项目分组' },
+    pending: false,
+    isError: false,
+    summary: '已保存 [mem:5c1e09ab]',
+    refs: [],
+    durationMs: 3,
+    approval: { id: 'ap1', decision: 'approved', edited: false },
+  }
+
+  it('save_memory:预填模型给的内容;直接保存不带参数(按模型给的执行)', () => {
+    const onDecide = vi.fn()
+    renderUi(<ApprovalCard approval={approval} onDecide={onDecide} />)
+    expect(screen.getByText('想记住这条')).toBeTruthy()
+    const input = screen.getByRole('textbox', { name: '要记住的内容' }) as HTMLTextAreaElement
+    expect(input.value).toBe('周报按项目分组')
+    // 普通保存不重复显示那一行说明(内容已经在输入框里)
+    expect(screen.queryByText('想记住:周报按项目分组')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(onDecide).toHaveBeenCalledWith({ approvalId: 'ap1', decision: 'approved' })
+  })
+
+  it('修改后保存:带上改过的内容(去首尾空白);改回原样等于没改;清空不能保存', () => {
+    const onDecide = vi.fn()
+    renderUi(<ApprovalCard approval={approval} onDecide={onDecide} />)
+    const input = screen.getByRole('textbox', { name: '要记住的内容' })
+    fireEvent.change(input, { target: { value: '  周报按项目分组,每组不超过三条 ' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(onDecide).toHaveBeenLastCalledWith({
+      approvalId: 'ap1',
+      decision: 'approved',
+      args: { content: '周报按项目分组,每组不超过三条' },
+    })
+    fireEvent.change(input, { target: { value: '周报按项目分组 ' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(onDecide).toHaveBeenLastCalledWith({ approvalId: 'ap1', decision: 'approved' })
+
+    fireEvent.change(input, { target: { value: '   ' } })
+    expect((screen.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(onDecide).toHaveBeenCalledTimes(2)
+  })
+
+  it('不保存:先出现原因输入框,确认后才提交;原因可以不填,也可以返回', () => {
+    const onDecide = vi.fn()
+    renderUi(<ApprovalCard approval={approval} onDecide={onDecide} />)
+    fireEvent.click(screen.getByRole('button', { name: '不保存' }))
+    expect(onDecide).not.toHaveBeenCalled()
+    const reason = screen.getByRole('textbox', { name: '原因(可选)' })
+    // 返回:回到两个按钮
+    fireEvent.click(screen.getByRole('button', { name: '返回' }))
+    expect(screen.getByRole('button', { name: '保存' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '不保存' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认不保存' }))
+    expect(onDecide).toHaveBeenLastCalledWith({ approvalId: 'ap1', decision: 'rejected' })
+
+    fireEvent.change(screen.getByRole('textbox', { name: '原因(可选)' }), {
+      target: { value: ' 只是这一次 ' },
+    })
+    // 在原因框里回车提交的是拒绝,不是保存
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '原因(可选)' }), { key: 'Enter' })
+    expect(onDecide).toHaveBeenLastCalledWith({
+      approvalId: 'ap1',
+      decision: 'rejected',
+      reason: '只是这一次',
+    })
+    expect(onDecide).toHaveBeenCalledTimes(2)
+    expect(reason).toBeTruthy()
+  })
+
+  it('替换已有记忆:同时显示旧内容(在说明行里),改内容时保留 replaces', () => {
+    const onDecide = vi.fn()
+    renderUi(
+      <ApprovalCard
+        approval={{
+          ...approval,
+          args: { content: '周报按项目分组', replaces: '5c1e09ab' },
+          summary: '想把记忆 [mem:5c1e09ab]「周报按时间顺序写」改为:周报按项目分组',
+        }}
+        onDecide={onDecide}
+      />,
+    )
+    expect(screen.getByText('想更新这条记忆')).toBeTruthy()
+    expect(screen.getByText(/「周报按时间顺序写」/)).toBeTruthy()
+    fireEvent.change(screen.getByRole('textbox', { name: '要记住的内容' }), {
+      target: { value: '周报按项目分组写' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(onDecide).toHaveBeenCalledWith({
+      approvalId: 'ap1',
+      decision: 'approved',
+      args: { content: '周报按项目分组写', replaces: '5c1e09ab' },
+    })
+  })
+
+  it('delete_memory:显示要删的那条,没有输入框;按钮是「删除」「不删除」', () => {
+    const onDecide = vi.fn()
+    renderUi(
+      <ApprovalCard
+        approval={{
+          ...approval,
+          name: 'delete_memory',
+          args: { id: '5c1e09ab' },
+          summary: '想删除记忆 [mem:5c1e09ab]:周报按时间顺序写',
+        }}
+        onDecide={onDecide}
+      />,
+    )
+    expect(screen.getByText('想删除这条记忆')).toBeTruthy()
+    expect(screen.getByText('想删除记忆 [mem:5c1e09ab]:周报按时间顺序写')).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    expect(onDecide).toHaveBeenLastCalledWith({ approvalId: 'ap1', decision: 'approved' })
+    fireEvent.click(screen.getByRole('button', { name: '不删除' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认不删除' }))
+    expect(onDecide).toHaveBeenLastCalledWith({ approvalId: 'ap1', decision: 'rejected' })
+  })
+
+  it('不认识的工具:通用标题与「同意 / 拒绝」;提交中按钮禁用;失败显示原因', () => {
+    const onDecide = vi.fn()
+    renderUi(
+      <ApprovalCard
+        approval={{ ...approval, name: 'other_tool', args: {}, summary: '想做一件事' }}
+        onDecide={onDecide}
+        deciding
+        error="这条确认请求已经有决定了"
+      />,
+    )
+    expect(screen.getByText('想执行一次写操作')).toBeTruthy()
+    expect(screen.getByText('想做一件事')).toBeTruthy()
+    expect((screen.getByRole('button', { name: '提交中…' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+    expect((screen.getByRole('button', { name: '拒绝' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('这条确认请求已经有决定了')
+    expect(onDecide).not.toHaveBeenCalled()
+  })
+
+  it('StepCard:经过确认的调用带只读的结果标记;没经过确认的不带', () => {
+    const load = async () => ''
+    const { container, rerender } = renderUi(
+      <StepCard step={toolStep} index={1} loadContent={load} />,
+    )
+    expect(container.querySelector('.step-sum .tag')?.textContent).toBe('已保存')
+    const cases: [ToolStepState, string][] = [
+      [
+        { ...toolStep, approval: { id: 'ap1', decision: 'approved', edited: true } },
+        '已修改后保存',
+      ],
+      [{ ...toolStep, approval: { id: 'ap1', decision: 'rejected', edited: false } }, '已拒绝'],
+      [{ ...toolStep, name: 'delete_memory' }, '已删除'],
+    ]
+    for (const [step, label] of cases) {
+      rerender(
+        <I18nProvider lang="zh">
+          <StepCard step={step} index={1} loadContent={load} />
+        </I18nProvider>,
+      )
+      expect(container.querySelector('.step-sum .tag')?.textContent, label).toBe(label)
+    }
+    rerender(
+      <I18nProvider lang="zh">
+        <StepCard step={{ ...toolStep, approval: null }} index={1} loadContent={load} />
+      </I18nProvider>,
+    )
+    expect(container.querySelector('.step-sum .tag')).toBeNull()
+  })
+
+  it('RunView:运行停在等确认上时,答案之后显示确认卡片与「等待确认」;做决定回调 onDecide', () => {
+    const onDecide = vi.fn()
+    const props = { onOpenActivity: () => {}, loadStepContent: async () => '', onResume: () => {} }
+    const state = stateOf(
+      snapshot(),
+      { type: 'text.delta', runId: 'r1', delta: '好的,以后周报按项目分组。' },
+      {
+        type: 'step.usage',
+        runId: 'r1',
+        stepSeq: 1,
+        kind: 'model',
+        inputTokens: 100,
+        outputTokens: 10,
+        costUsd: 0,
+        durationMs: 900,
+      },
+      { type: 'run.waiting', runId: 'r1', approval },
+    )
+    const { container } = renderUi(<RunView state={state} {...props} onDecide={onDecide} />)
+    // 已经说的话在答案区,不在步骤流里;不显示流式光标
+    expect(container.querySelector('.answer')?.textContent).toBe('好的,以后周报按项目分组。')
+    expect(container.querySelector('.answer.streaming')).toBeNull()
+    expect(container.querySelector('li.step')).toBeNull()
+    expect(container.querySelector('.run-usage .tag')?.textContent).toBe('等待确认')
+    expect(container.querySelector('article')?.getAttribute('aria-busy')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(onDecide).toHaveBeenCalledWith({ approvalId: 'ap1', decision: 'approved' })
+
+    // 有了决定、运行继续:卡片消失,工具步上留一行结果
+    cleanup()
+    const resumed = stateOf(
+      snapshot({
+        steps: [
+          {
+            seq: 1,
+            kind: 'model',
+            text: '好的,以后周报按项目分组。',
+            inputTokens: 100,
+            outputTokens: 10,
+            costUsd: 0,
+            durationMs: 900,
+          },
+          {
+            seq: 2,
+            kind: 'tool',
+            toolCallId: 'c2',
+            name: 'save_memory',
+            args: { content: '周报按项目分组' },
+            isError: false,
+            summary: '已保存 [mem:5c1e09ab]',
+            refs: [],
+            approval: { id: 'ap1', decision: 'approved', edited: false },
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+            durationMs: 3,
+          },
+        ],
+        text: '已经记下了。',
+      }),
+    )
+    const after = renderUi(<RunView state={resumed} {...props} onDecide={onDecide} />)
+    expect(screen.queryByText('想记住这条')).toBeNull()
+    expect(after.container.querySelector('.step-sum .tag')?.textContent).toBe('已保存')
+    expect(after.container.querySelector('li.step.aside')).toBeNull()
+    // 提出确认的那句话与后面的话是答案的两段
+    expect([...after.container.querySelectorAll('.answer p')].map((p) => p.textContent)).toEqual([
+      '好的,以后周报按项目分组。',
+      '已经记下了。',
+    ])
+  })
+
+  it('Composer:blocked 时输入框禁用,原因显示成占位文字,不能发送', () => {
+    const onSend = vi.fn()
+    renderUi(
+      <Composer
+        value="追问"
+        onChange={() => {}}
+        onSend={onSend}
+        onStop={() => {}}
+        running={false}
+        blocked="请先处理上面的确认,再继续提问"
+      />,
+    )
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement
+    expect(input.disabled).toBe(true)
+    expect(input.placeholder).toBe('请先处理上面的确认,再继续提问')
+    expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(input.closest('form') as HTMLFormElement)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('SessionList:有请求等着确认的会话带「待确认」标记', () => {
+    const base = { createdAt: '2026-03-02T09:20:00.000Z', updatedAt: '2026-03-02T09:21:10.000Z' }
+    const { container } = renderUi(
+      <SessionList
+        sessions={[
+          { ...base, id: 's1', title: '周报怎么写', waitingApproval: true },
+          { ...base, id: 's2', title: '上周做了什么', waitingApproval: false },
+        ]}
+        activeId="s1"
+        onDelete={() => {}}
+      />,
+    )
+    const rows = [...container.querySelectorAll('li')]
+    expect(rows[0]?.querySelector('.tag')?.textContent).toBe('待确认')
+    expect(rows[1]?.querySelector('.tag')).toBeNull()
+  })
+
+  it('Topbar:导航第四项是「记忆」,在 /memory 下高亮', () => {
+    const { container } = renderUi(<Topbar pathname="/memory" />)
+    const links = [...container.querySelectorAll('nav a')]
+    expect(links.map((a) => a.textContent)).toEqual(['对话', '时间线', '状态', '记忆'])
+    expect(links[3]?.getAttribute('href')).toBe('/memory')
+    expect(links[3]?.getAttribute('aria-current')).toBe('page')
+    expect(links[0]?.getAttribute('aria-current')).toBeNull()
   })
 })

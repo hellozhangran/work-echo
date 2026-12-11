@@ -4,8 +4,10 @@ import type {
   Activity,
   ActivityDetail,
   ActivityRaw,
+  ApprovalDecision,
   Job,
   ListMeta,
+  Memory,
   Project,
   RunTrace,
   SearchHit,
@@ -70,7 +72,7 @@ export function withQuery(path: string, query: Query = {}): string {
  * 失败的三种情况:fetch 抛错 → network;响应体不是约定格式 → invalid_response;success=false → 服务端的错误码。
  */
 async function request(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<{ data: unknown; meta: unknown }> {
@@ -178,6 +180,19 @@ export const api = {
   run: (runId: string) => get<RunTrace>(`/api/runs/${id(runId)}`),
   abortRun: (runId: string) => post<{ runId: string }>(`/api/runs/${id(runId)}/abort`),
   resumeRun: (runId: string) => post<{ runId: string }>(`/api/runs/${id(runId)}/resume`),
+  /** 对等待确认的运行做决定(同意 / 修改后同意 / 拒绝);成功后运行在后台继续,重新订阅事件流 */
+  resolveApproval: (runId: string, decision: ApprovalDecision) =>
+    post<{ runId: string }>(`/api/runs/${id(runId)}/approval`, decision),
+
+  /** 全部长期记忆,按更新时间倒序 */
+  memories: async () => (await getPage<Memory>('/api/memories')).items,
+  createMemory: (content: string) => post<Memory>('/api/memories', { content }),
+  /** memoryId 可以是 id 或短 id */
+  updateMemory: async (memoryId: string, content: string): Promise<Memory> =>
+    (await request('PATCH', `/api/memories/${id(memoryId)}`, { content })).data as Memory,
+  deleteMemory: async (memoryId: string): Promise<void> => {
+    await request('DELETE', `/api/memories/${id(memoryId)}`)
+  },
   /** 运行事件流的地址(给 EventSource) */
   runEventsUrl: (runId: string) => `/api/runs/${id(runId)}/events`,
   /** 全局事件流的地址 */

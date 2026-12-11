@@ -112,6 +112,7 @@ export const makeRun = (overrides: Partial<Run> = {}): Run => ({
   startedAt: '2026-03-02T09:20:05.000Z',
   finishedAt: null,
   error: null,
+  pendingApproval: null,
   ...overrides,
 })
 

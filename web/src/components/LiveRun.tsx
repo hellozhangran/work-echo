@@ -11,6 +11,8 @@ export interface LiveRunProps {
   onOpenActivity: (shortId: string) => void
   /** 运行是否在进行的变化(对话页据此切换「停止」按钮) */
   onRunningChange: (runId: string, running: boolean) => void
+  /** 运行是否停在等用户确认上的变化(对话页据此禁用输入框) */
+  onWaitingChange?: (runId: string, waiting: boolean) => void
   /** 运行结束(终止事件到达)时回调一次 */
   onFinished: (runId: string) => void
   /** 内容有更新(对话页据此贴底滚动) */
@@ -22,12 +24,22 @@ export function LiveRun({
   run,
   onOpenActivity,
   onRunningChange,
+  onWaitingChange,
   onFinished,
   onProgress,
 }: LiveRunProps): ReactNode {
-  const { state, resume, resuming, resumeError } = useRun(run.id, run)
+  const { state, resume, resuming, resumeError, decide, deciding, decideError } = useRun(
+    run.id,
+    run,
+  )
   const running = isRunning(state)
   const finished = isFinished(state.status)
+  const waiting = state.status === 'waiting_approval'
+
+  useEffect(() => {
+    onWaitingChange?.(run.id, waiting)
+    return () => onWaitingChange?.(run.id, false)
+  }, [run.id, waiting, onWaitingChange])
 
   useEffect(() => {
     onRunningChange(run.id, running)
@@ -47,8 +59,9 @@ export function LiveRun({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: state 变化即内容更新
   useEffect(() => {
-    if (running) onProgress()
-  }, [state, running, onProgress])
+    // 确认卡片出现时也要跟着滚到底
+    if (running || waiting) onProgress()
+  }, [state, running, waiting, onProgress])
 
   /** 展开工具卡片时取完整返回内容(trace 接口) */
   const loadStepContent = useCallback(
@@ -69,6 +82,9 @@ export function LiveRun({
       onResume={() => void resume()}
       resuming={resuming}
       resumeError={resumeError}
+      onDecide={(decision) => void decide(decision)}
+      deciding={deciding}
+      decideError={decideError}
     />
   )
 }

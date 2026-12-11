@@ -49,6 +49,8 @@ export function Chat(): ReactNode {
   const [listError, setListError] = useState<string | null>(null)
   /** 正在进行的运行(由各个 LiveRun 上报) */
   const [activeRuns, setActiveRuns] = useState<readonly string[]>([])
+  /** 停在等用户确认上的运行(由各个 LiveRun 上报):有的话不能再提问 */
+  const [waitingRuns, setWaitingRuns] = useState<readonly string[]>([])
   /** 刚发起、还没出现在列表里的运行:这段时间按钮也要是「停止」 */
   const [justStarted, setJustStarted] = useState<{ sessionId: string; runId: string } | undefined>(
     undefined,
@@ -104,7 +106,23 @@ export function Chat(): ReactNode {
     if (isRunning) setJustStarted((prev) => (prev?.runId === runId ? undefined : prev))
   }, [])
 
+  const onWaitingChange = useCallback((runId: string, isWaiting: boolean) => {
+    setWaitingRuns((prev) => {
+      const has = prev.includes(runId)
+      if (isWaiting === has) return prev
+      return isWaiting ? [...prev, runId] : prev.filter((id) => id !== runId)
+    })
+  }, [])
+
   const reloadSessions = sessions.reload
+  // 等待确认的运行多了或少了:会话列表上的「待确认」标记要跟着变
+  const waitingCount = waitingRuns.length
+  const seenWaiting = useRef(0)
+  useEffect(() => {
+    if (seenWaiting.current === waitingCount) return
+    seenWaiting.current = waitingCount
+    reloadSessions()
+  }, [waitingCount, reloadSessions])
   const onFinished = useCallback(
     (runId: string) => {
       setJustStarted((prev) => (prev?.runId === runId ? undefined : prev))
@@ -159,6 +177,7 @@ export function Chat(): ReactNode {
 
   const noModel = status !== undefined && status.models.chat === null
   const hint = unreachable ? t('composer.offline') : noModel ? t('composer.noModel') : undefined
+  const blocked = waitingCount > 0 ? t('composer.waitingApproval') : undefined
 
   return (
     <>
@@ -225,6 +244,7 @@ export function Chat(): ReactNode {
               run={run}
               onOpenActivity={setPanelId}
               onRunningChange={onRunningChange}
+              onWaitingChange={onWaitingChange}
               onFinished={onFinished}
               onProgress={onProgress}
             />
@@ -243,6 +263,7 @@ export function Chat(): ReactNode {
               running={running}
               disabled={sending || unreachable || noModel}
               hint={hint}
+              blocked={blocked}
             />
           </div>
         </main>
