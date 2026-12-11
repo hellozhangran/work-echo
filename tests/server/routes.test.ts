@@ -48,6 +48,7 @@ describe('查询路由', () => {
       expect(body.data).toEqual({
         version: '0.0.0-test',
         initialized: false,
+        llmRefineEnabled: true,
         ingest: {
           lastCollectAt: null,
           latestDataAt: null,

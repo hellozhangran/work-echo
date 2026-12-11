@@ -3,6 +3,7 @@ import { DEFAULT_INGEST } from '../../src/config/index.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
 import type { Collector, SourceFile } from '../../src/ingest/collectors/types.js'
 import {
+  META_LLM_REFINE_OFF,
   META_SETUP_DONE,
   type PipelineDeps,
   type SetupResult,
@@ -447,6 +448,82 @@ describe('createScheduler', () => {
       expect(
         (await store.listActivities({ limit: 10 })).every((a) => a.refinedBy.startsWith('rule')),
       ).toBe(true)
+    })
+
+    it('useLlm=false 持久化:meta 记下关闭标记,带着它重启的调度器仍然全程规则', async () => {
+      const llm = fakeLlm()
+      const first = gated(llm)
+      await first.s.start()
+      expect(first.s.llmRefineEnabled()).toBe(true)
+      await first.s.requestSetup({ ...request, useLlm: false })
+      await first.s.requestCollect()
+      await first.s.stop()
+      expect(await store.getMeta(META_LLM_REFINE_OFF)).toBe(NOW.toISOString())
+      expect(first.s.llmRefineEnabled()).toBe(false)
+
+      // 重启:有 LLM 提炼器、没带 --rule,但 meta 里有关闭标记
+      const ticks: unknown[] = []
+      const restarted = createScheduler({
+        deps: { ...deps(countingCollector(files()).collector), llmRefiner: llm.refiner },
+        watchDirs: [],
+        watch: fakeWatch([]).watch,
+        timers: fakeTimers().timers,
+        isInitialized: () => isInitialized(store),
+        onTick: (r) => ticks.push(r),
+        llmRefineOff: (await store.getMeta(META_LLM_REFINE_OFF)) !== undefined,
+      })
+      await restarted.start()
+      await restarted.requestRefine()
+      expect(restarted.llmRefineEnabled()).toBe(false)
+      expect(restarted.pipelineDeps().llmRefiner).toBeUndefined()
+      expect(llm.calls).toEqual([])
+      expect(
+        (await store.listActivities({ limit: 10 })).every((a) => a.refinedBy.startsWith('rule')),
+      ).toBe(true)
+
+      // 重新开启:清掉标记,下一次 tick 起把规则摘要升级成 LLM 摘要
+      await restarted.setLlmRefine(true)
+      expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeUndefined()
+      expect(restarted.llmRefineEnabled()).toBe(true)
+      await restarted.requestRefine()
+      await restarted.stop()
+      expect(llm.calls.length).toBe(2)
+    })
+
+    it('setLlmRefine(false):之后的 tick 不调 LLM;useLlm=true 的初始化会清掉之前的关闭标记', async () => {
+      const llm = fakeLlm()
+      const { s, setups } = gated(llm)
+      await s.start()
+      await s.setLlmRefine(false)
+      expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeDefined()
+      expect(s.pipelineDeps().llmRefiner).toBeUndefined()
+
+      await s.requestSetup(request)
+      await s.requestCollect()
+      await s.stop()
+      expect(setups[0]).toMatchObject({ usedLlm: true })
+      expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeUndefined()
+      expect(s.llmRefineEnabled()).toBe(true)
+      expect(llm.calls.length).toBe(2)
+    })
+
+    it('记不下关闭标记时初始化不开始,之后可以重新发起', async () => {
+      const llm = fakeLlm()
+      const { s, setups } = gated(llm)
+      await s.start()
+      const setMeta = store.setMeta.bind(store)
+      store.setMeta = async () => {
+        throw new Error('库写不进去')
+      }
+      await expect(s.requestSetup({ ...request, useLlm: false })).rejects.toThrow('库写不进去')
+      expect(s.llmRefineEnabled()).toBe(true)
+      store.setMeta = setMeta
+
+      await s.requestSetup({ ...request, useLlm: false })
+      await s.requestCollect()
+      await s.stop()
+      expect(setups).toHaveLength(1)
+      expect(llm.calls).toEqual([])
     })
 
     it('初始化中途 stop:等当前组完成后退出,不算初始化完成,不回调 onSetup', async () => {

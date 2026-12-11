@@ -6,6 +6,7 @@ import { existsSync, watch as fsWatch } from 'node:fs'
 import type { ModelPrice } from '../llm/index.js'
 import {
   type CollectResult,
+  META_LLM_REFINE_OFF,
   type PipelineDeps,
   type SetupResult,
   type TickResult,
@@ -53,6 +54,11 @@ export interface SchedulerOptions {
   isInitialized?: () => Promise<boolean>
   /** requestSetup 排入的初始化成功跑完时回调 */
   onSetup?: (result: SetupResult) => void
+  /**
+   * 启动时 LLM 提炼是否已被用户关闭(meta 里有 llm_refine_off):为 true 时全程按规则走,等同 --rule。
+   * 之后经 setLlmRefine 切换。
+   */
+  llmRefineOff?: boolean
 }
 
 /** 一次首次初始化请求 */
@@ -61,7 +67,10 @@ export interface SetupRequest {
   days: number
   /** recent 档天数 */
   refineDays: number
-  /** false 等同 --rule:本次初始化与此后本进程的提炼都不调 LLM、不补历史 */
+  /**
+   * false 等同 --rule:本次初始化与此后的提炼都不调 LLM、不补历史,并持久化(重启 serve 后依然有效);
+   * true 会清掉之前的关闭标记。
+   */
   useLlm: boolean
   /** batch 档模型单价,用于 setup job 里的预估 */
   price?: ModelPrice | undefined
@@ -87,8 +96,15 @@ export interface Scheduler {
    * 已初始化或已有初始化在排队 / 执行时抛 SetupConflictError。
    */
   requestSetup(request: SetupRequest): Promise<void>
-  /** 当前生效的管道依赖(初始化时选了不用 LLM 之后不再带 LLM 提炼器) */
+  /** 当前生效的管道依赖(LLM 提炼被关闭时不带 LLM 提炼器) */
   pipelineDeps(): PipelineDeps
+  /**
+   * 开关 LLM 提炼并持久化到 meta(重启后依然有效)。关闭后提炼与补历史都按规则走;
+   * 开启后从下一次提炼 tick 起恢复 LLM(前提是有可用的模型)。
+   */
+  setLlmRefine(enabled: boolean): Promise<void>
+  /** 用户是否启用了 LLM 提炼(不代表一定可用:没 key 或 --rule 时仍然用不了) */
+  llmRefineEnabled(): boolean
   /** 停止:不再接新任务、停监听与定时器,等当前操作(当前组)完成 */
   stop(): Promise<void>
 }
@@ -129,8 +145,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   let initialized = options.isInitialized === undefined
   /** 有一次初始化在排队或执行 */
   let setupPending = false
-  /** 初始化时选了不用 LLM:本进程此后等同 --rule */
-  let ruleOnly = false
+  /** LLM 提炼被用户关闭(初始化时选了只用规则,或之后手动关闭):等同 --rule */
+  let ruleOnly = options.llmRefineOff === true
 
   /** 当前生效的管道依赖 */
   const currentDeps = (): PipelineDeps => (ruleOnly ? { ...deps, llmRefiner: undefined } : deps)
@@ -179,6 +195,13 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     options.onTick?.(result)
   }
 
+  /** 开关 LLM 提炼:先落 meta 再改内存状态,落库失败时两边都不变 */
+  const setLlmRefine = async (enabled: boolean): Promise<void> => {
+    if (enabled) await deps.store.deleteMeta(META_LLM_REFINE_OFF)
+    else await deps.store.setMeta(META_LLM_REFINE_OFF, now().toISOString())
+    ruleOnly = !enabled
+  }
+
   /** 排入首次初始化:同步占位防并发,确认未初始化后挂到单飞链上 */
   const requestSetup = async (request: SetupRequest): Promise<void> => {
     if (stopping) throw new SetupConflictError('服务正在退出')
@@ -186,11 +209,12 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     setupPending = true
     try {
       if (await checkInitialized()) throw new SetupConflictError('已经初始化过了')
+      // 这次的选择要记住:只用规则 → 之后(含重启)都不调 LLM;用 LLM → 清掉之前的关闭标记
+      await setLlmRefine(request.useLlm)
     } catch (error) {
       setupPending = false
       throw error
     }
-    if (!request.useLlm) ruleOnly = true
     chain = chain.then(async () => {
       try {
         if (stopping) return
@@ -244,6 +268,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     requestRefine,
     requestSetup,
     pipelineDeps: currentDeps,
+    setLlmRefine,
+    llmRefineEnabled: () => !ruleOnly,
     async stop() {
       stopping = true
       for (const h of handles) timers.clearInterval(h)

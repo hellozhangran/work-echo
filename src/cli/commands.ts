@@ -5,6 +5,7 @@ import {
   type Estimate,
   type IngestEvent,
   type IngestStatus,
+  META_LLM_REFINE_OFF,
   type PipelineDeps,
   type SetupResult,
   type TickResult,
@@ -77,6 +78,7 @@ export interface SetupCommandOptions {
 
 /**
  * setup:回溯采集 + 提炼。费用确认规则:--yes 直接同意;非交互终端且未给 --yes 不调 LLM;否则询问。
+ * 确认用 LLM 时清掉 meta 里的「LLM 提炼已关闭」标记(spec 0011 实现期补充)。
  */
 export async function runSetup(
   deps: PipelineDeps,
@@ -91,12 +93,14 @@ export async function runSetup(
     price: opts.price,
     confirm: async (est) => {
       for (const line of formatEstimate(est, opts.modelLabel ?? '?')) io.log(line)
-      if (opts.yes) return true
-      if (!opts.interactive) {
+      if (!opts.yes && !opts.interactive) {
         io.log('非交互终端且未给 --yes:本次近期组只做规则提炼,不调 LLM')
         return false
       }
-      return opts.ask('确认开始 LLM 提炼?[y/N] ')
+      const confirmed = opts.yes || (await opts.ask('确认开始 LLM 提炼?[y/N] '))
+      // 确认用 LLM:清掉之前「只用规则」留下的关闭标记,之后 serve 也照常用 LLM
+      if (confirmed) await deps.store.deleteMeta(META_LLM_REFINE_OFF)
+      return confirmed
     },
   })
   const c = result.collect
@@ -148,8 +152,8 @@ export function formatTick(r: TickResult): string | undefined {
   return `提炼:${parts.join(',')}${lastError !== undefined ? `;最近失败: ${lastError}` : ''}`
 }
 
-/** status 输出行 */
-export function formatStatus(s: IngestStatus): string[] {
+/** status 输出行;llmRefineOff 表示用户关闭了 LLM 提炼(meta 标记),与「没配 key」分开说明 */
+export function formatStatus(s: IngestStatus, opts: { llmRefineOff?: boolean } = {}): string[] {
   const budget =
     s.backfillDailyTokens > 0
       ? `${fmtInt(s.todayBackfill.inputTokens + s.todayBackfill.outputTokens)} / ${fmtInt(s.backfillDailyTokens)} token`
@@ -159,14 +163,22 @@ export function formatStatus(s: IngestStatus): string[] {
     `最新数据时间:     ${s.latestDataAt !== undefined ? formatTime(s.latestDataAt) : '无'}`,
     `等待静置: ${s.waiting} 组 | 近期待提炼: ${s.recentPending} 组 | 待补历史: ${s.backfillPending} 组 | LLM 失败: ${s.llmFailed} 组 | 已完成: ${s.done} 组`,
     `今日用量: ${fmtUsage(s.today)} | 补历史预算: ${budget}`,
-    s.llmAvailable ? 'LLM: 可用' : 'LLM: 不可用(未配置 key),全部走规则提炼',
+    opts.llmRefineOff === true
+      ? 'LLM: 已关闭(之前选了只用规则),全部走规则提炼;运行 wecho setup 并确认使用 LLM,或在状态页开启'
+      : s.llmAvailable
+        ? 'LLM: 可用'
+        : 'LLM: 不可用(未配置 key),全部走规则提炼',
   ]
 }
 
-/** status:打印数据新鲜度、各档组数、今日用量 */
+/**
+ * status:打印数据新鲜度、各档组数、今日用量。
+ * LLM 提炼被用户关闭时按「没有 LLM」统计各档(与 serve 的实际行为一致)。
+ */
 export async function runStatus(deps: PipelineDeps, io: CommandIo): Promise<IngestStatus> {
-  const status = await getStatus(deps)
-  for (const line of formatStatus(status)) io.log(line)
+  const llmRefineOff = (await deps.store.getMeta(META_LLM_REFINE_OFF)) !== undefined
+  const status = await getStatus(llmRefineOff ? { ...deps, llmRefiner: undefined } : deps)
+  for (const line of formatStatus(status, { llmRefineOff })) io.log(line)
   return status
 }
 

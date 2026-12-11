@@ -24,6 +24,11 @@ export const META_LAST_COLLECT = 'last_collect_at'
 export const META_LLM_FAILED = 'llm_failed_groups'
 /** meta 键:首次初始化(setup)完成时间(spec 0010 §5) */
 export const META_SETUP_DONE = 'setup_done_at'
+/**
+ * 存在即表示用户关闭了 LLM 提炼(值是关闭时刻):初始化时选了「只用规则」,或之后手动关闭。
+ * serve 看到它就全程按规则走(等同 --rule),重启后依然有效;`wecho setup` 确认用 LLM 或接口重新开启时删除。
+ */
+export const META_LLM_REFINE_OFF = 'llm_refine_off'
 
 // ───────────────────────── 事件与 job ─────────────────────────
 

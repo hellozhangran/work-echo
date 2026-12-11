@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_INGEST } from '../../src/config/index.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
 import type { Collector } from '../../src/ingest/collectors/types.js'
-import { META_SETUP_DONE, isInitialized } from '../../src/ingest/pipeline.js'
+import { META_LLM_REFINE_OFF, META_SETUP_DONE, isInitialized } from '../../src/ingest/pipeline.js'
 import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import type { Refiner } from '../../src/ingest/refiner/types.js'
 import { type Scheduler, type Timers, createScheduler } from '../../src/ingest/scheduler.js'
@@ -269,6 +269,59 @@ describe('首次初始化:estimate / setup / 全局事件', () => {
     expect(status.data.ingest.llmAvailable).toBe(false)
   })
 
+  it('useLlm=false 的选择落库:status.llmRefineEnabled=false;useLlm=true 不留标记', async () => {
+    await scheduler.start()
+    type S = { llmRefineEnabled: boolean }
+    expect((await t.json<S>('/api/status')).data.llmRefineEnabled).toBe(true)
+    await t.post('/api/ingest/setup', { useLlm: false })
+    await settle()
+    expect(await store.getMeta(META_LLM_REFINE_OFF)).toBe(NOW.toISOString())
+    expect((await t.json<S>('/api/status')).data.llmRefineEnabled).toBe(false)
+  })
+
+  it('POST /api/ingest/llm:关闭后不调 LLM,重新开启后把规则摘要升级;开关状态反映在 status 里', async () => {
+    type S = { llmRefineEnabled: boolean; ingest: { llmAvailable: boolean; recentPending: number } }
+    await scheduler.start()
+    await t.post('/api/ingest/setup', { useLlm: false })
+    await settle()
+    expect(llm.calls).toEqual([])
+
+    // 规则初始化后:已关闭,近期组不算待提炼
+    let status = (await t.json<S>('/api/status')).data
+    expect(status).toMatchObject({ llmRefineEnabled: false, ingest: { llmAvailable: false } })
+    expect(status.ingest.recentPending).toBe(0)
+
+    const on = await t.post('/api/ingest/llm', { enabled: true })
+    expect(on.status).toBe(200)
+    expect(await on.json()).toEqual({ success: true, data: { llmRefineEnabled: true } })
+    expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeUndefined()
+    status = (await t.json<S>('/api/status')).data
+    expect(status).toMatchObject({ llmRefineEnabled: true, ingest: { llmAvailable: true } })
+    expect(status.ingest.recentPending).toBe(2)
+
+    await scheduler.requestRefine()
+    expect(llm.calls.sort()).toEqual(['r1', 'r2'])
+
+    const off = await t.post('/api/ingest/llm', { enabled: false })
+    expect(await off.json()).toEqual({ success: true, data: { llmRefineEnabled: false } })
+    expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeDefined()
+    expect((await t.json<S>('/api/status')).data.ingest.llmAvailable).toBe(false)
+  })
+
+  it('POST /api/ingest/llm:参数错误 400,缺 Content-Type 被守卫 403', async () => {
+    for (const body of [{}, { enabled: 'yes' }, { on: true }]) {
+      expect((await t.post('/api/ingest/llm', body)).status, JSON.stringify(body)).toBe(400)
+    }
+    expect((await t.post('/api/ingest/llm')).status).toBe(400)
+    const bare = await t.app.request('http://127.0.0.1:4319/api/ingest/llm', {
+      method: 'POST',
+      headers: { host: '127.0.0.1:4319' },
+      body: JSON.stringify({ enabled: false }),
+    })
+    expect(bare.status).toBe(403)
+    expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeUndefined()
+  })
+
   it('已有活动的库视为已初始化:启动即正常提炼,setup 直接 409', async () => {
     // M4 之前建的库:有活动,没有 setup_done_at
     const first = createScheduler({
@@ -309,6 +362,8 @@ describe('首次初始化:estimate / setup / 全局事件', () => {
           requestSetup: async () => {
             throw new Error('库坏了')
           },
+          setLlmRefine: async () => {},
+          llmRefineEnabled: () => true,
         },
       },
       { store },

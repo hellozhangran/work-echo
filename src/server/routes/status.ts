@@ -21,7 +21,7 @@ export function registerStatusRoutes(app: Hono, deps: ServerDeps): void {
 
   app.get('/api/health', (c) => ok(c, { version: deps.version }))
 
-  // ingest 状态 + 是否已初始化 + 两档模型 + 今日对话用量(按本地日汇总 runs)
+  // ingest 状态 + 是否已初始化 + LLM 提炼开关 + 两档模型 + 今日对话用量(按本地日汇总 runs)
   app.get('/api/status', async (c) => {
     const day = localDay(now())
     const ingest = await getStatus(deps.pipeline())
@@ -32,6 +32,8 @@ export function registerStatusRoutes(app: Hono, deps: ServerDeps): void {
     return ok(c, {
       version: deps.version,
       initialized: await isInitialized(deps.store),
+      // 用户的选择(持久化);实际能不能用 LLM 还要看 ingest.llmAvailable(有没有 key、是否 --rule)
+      llmRefineEnabled: deps.scheduler.llmRefineEnabled(),
       ingest: ingestStatusView(ingest),
       models: { chat: deps.models.chat ?? null, batch: deps.models.batch ?? null },
       chatToday,

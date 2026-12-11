@@ -6,7 +6,9 @@ import { type ServeListener, type ServeOptions, runServe } from '../../src/cli/s
 import { DEFAULT_INGEST, DEFAULT_SERVER } from '../../src/config/index.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
 import type { Collector } from '../../src/ingest/collectors/types.js'
-import { META_LLM_FAILED, META_SETUP_DONE } from '../../src/ingest/pipeline.js'
+import { META_LLM_FAILED, META_LLM_REFINE_OFF, META_SETUP_DONE } from '../../src/ingest/pipeline.js'
+import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
+import type { Refiner } from '../../src/ingest/refiner/types.js'
 import type { Timers } from '../../src/ingest/scheduler.js'
 import { META_SERVE_RUNS } from '../../src/server/run-manager.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
@@ -223,6 +225,63 @@ describe('runServe', () => {
     const events = (await stream.rest()).map((e) => e.event)
     expect(events).toContain('job.started')
     expect(events.at(-1)).toBe('status.changed')
+  })
+
+  it('「只用规则初始化」重启后依然有效:带 LLM 提炼器重启也不调 LLM,开启后才恢复', async () => {
+    let llmCalls = 0
+    const llmRefiner: Refiner = {
+      id: 'llm:fake/model',
+      async refine(raws) {
+        llmCalls += 1
+        const { activities } = await createRuleRefiner().refine(raws)
+        return {
+          activities: activities.map((a) => ({ ...a, refinedBy: 'llm:fake/model' })),
+          usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.01 },
+        }
+      },
+    }
+    const withLlm = () =>
+      options({
+        pipeline: {
+          store,
+          collectors: [source.collector],
+          settings: DEFAULT_INGEST,
+          llmRefiner,
+          now: () => NOW,
+        },
+        models: { chat: 'deepseek/fake-chat', batch: 'deepseek/fake-batch' },
+      })
+    type S = { llmRefineEnabled: boolean; ingest: { llmAvailable: boolean } }
+    const status = async () => ((await (await get('/api/status')).json()) as ApiBody<S>).data
+
+    // 第一次启动:在页面上选「只用规则初始化」
+    let serving = runServe(withLlm(), io)
+    await until(() => lines.some((l) => l.includes('采集:解析 1 个文件')))
+    expect(await status()).toMatchObject({ llmRefineEnabled: true, ingest: { llmAvailable: true } })
+    expect((await post('/api/ingest/setup', { useLlm: false })).status).toBe(200)
+    await until(() => lines.some((l) => l.includes('首次初始化完成')))
+    expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeDefined()
+    await exit(serving)
+    expect(llmCalls).toBe(0)
+
+    // 重启:同样带着 LLM 提炼器(有 key、没有 --rule),启动时的提炼 tick 不调 LLM
+    lines.length = 0
+    serving = runServe(withLlm(), io)
+    await until(() => lines.some((l) => l.includes('serve 已启动')))
+    expect(lines.some((l) => l.includes('LLM 提炼已关闭'))).toBe(true)
+    await until(() => source.listCalls() >= 2)
+    await tick()
+    expect(await status()).toMatchObject({
+      llmRefineEnabled: false,
+      ingest: { llmAvailable: false },
+    })
+    expect(llmCalls).toBe(0)
+
+    // 经接口开启:标记清掉,status 恢复
+    expect((await post('/api/ingest/llm', { enabled: true })).status).toBe(200)
+    expect(await store.getMeta(META_LLM_REFINE_OFF)).toBeUndefined()
+    expect(await status()).toMatchObject({ llmRefineEnabled: true, ingest: { llmAvailable: true } })
+    await exit(serving)
   })
 
   it('已初始化的库:不提示初始化,启动即提炼', async () => {

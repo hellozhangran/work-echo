@@ -15,7 +15,12 @@ import { DEFAULT_INGEST } from '../../src/config/index.js'
 import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { RawRecord } from '../../src/core/types.js'
 import type { Collector } from '../../src/ingest/collectors/types.js'
-import { META_SETUP_DONE, type PipelineDeps, isInitialized } from '../../src/ingest/pipeline.js'
+import {
+  META_LLM_REFINE_OFF,
+  META_SETUP_DONE,
+  type PipelineDeps,
+  isInitialized,
+} from '../../src/ingest/pipeline.js'
 import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import type { Refiner } from '../../src/ingest/refiner/types.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
@@ -235,6 +240,26 @@ describe('cli commands', () => {
       expect(llm.calls()).toBe(1)
     })
 
+    describe('「LLM 提炼已关闭」标记:确认用 LLM 时清掉,拒绝或非交互时保留', () => {
+      const cases = [
+        { name: '--yes', opts: { yes: true }, answer: false, cleared: true },
+        { name: '交互同意', opts: {}, answer: true, cleared: true },
+        { name: '交互拒绝', opts: {}, answer: false, cleared: false },
+        { name: '非交互终端', opts: { interactive: false }, answer: true, cleared: false },
+      ]
+      for (const c of cases) {
+        it(c.name, async () => {
+          await store.setMeta(META_LLM_REFINE_OFF, now.toISOString())
+          await runSetup(
+            deps(fakeLlm().refiner),
+            { ...base, ...c.opts, ask: async () => c.answer },
+            collectIo().io,
+          )
+          expect((await store.getMeta(META_LLM_REFINE_OFF)) === undefined).toBe(c.cleared)
+        })
+      }
+    })
+
     it('未静置的组提示交给 serve', async () => {
       const busy = new Date(now.getTime() - 5 * 60 * 1000)
       const d: PipelineDeps = {
@@ -253,6 +278,19 @@ describe('cli commands', () => {
     await runStatus({ store, collectors: [], settings: DEFAULT_INGEST }, io)
     expect(lines[0]).toContain('从未')
     expect(lines.some((l) => l.includes('LLM: 不可用'))).toBe(true)
+  })
+
+  it('runStatus:LLM 提炼被关闭时单独说明,并按没有 LLM 统计各档', async () => {
+    await store.setMeta(META_LLM_REFINE_OFF, new Date().toISOString())
+    const { io, lines } = collectIo()
+    const refiner: Refiner = { id: 'llm:fake/x', refine: async () => ({ activities: [] }) }
+    const status = await runStatus(
+      { store, collectors: [], settings: DEFAULT_INGEST, llmRefiner: refiner },
+      io,
+    )
+    expect(status.llmAvailable).toBe(false)
+    expect(lines.some((l) => l.includes('LLM: 已关闭'))).toBe(true)
+    expect(lines.some((l) => l.includes('未配置 key'))).toBe(false)
   })
 })
 

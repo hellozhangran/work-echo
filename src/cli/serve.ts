@@ -3,7 +3,12 @@
 import type { Hono } from 'hono'
 import { type AgentDeps, markStaleRuns } from '../agent/loop.js'
 import type { ServerSettings } from '../config/types.js'
-import { META_LLM_FAILED, type PipelineDeps, isInitialized } from '../ingest/pipeline.js'
+import {
+  META_LLM_FAILED,
+  META_LLM_REFINE_OFF,
+  type PipelineDeps,
+  isInitialized,
+} from '../ingest/pipeline.js'
 import { type Timers, type WatchFn, createScheduler } from '../ingest/scheduler.js'
 import type { ModelPrice } from '../llm/index.js'
 import { createKeywordRetriever } from '../retrieval/index.js'
@@ -74,9 +79,18 @@ export async function runServe(opts: ServeOptions, io: CommandIo): Promise<void>
     (await markStaleRuns(store, opts.processStartedAt, now()))
   if (interrupted > 0) log(`${interrupted} 次遗留的运行已标为 interrupted,可恢复`)
 
+  // 用户之前关掉了 LLM 提炼(初始化时选了只用规则,或在页面上关闭):重启后依然全程规则,不产生费用
+  const llmRefineOff = (await store.getMeta(META_LLM_REFINE_OFF)) !== undefined
+  if (llmRefineOff && opts.pipeline.llmRefiner !== undefined) {
+    log(
+      'LLM 提炼已关闭(之前选了只用规则):提炼与补历史都按规则走;可在状态页开启,或运行 wecho setup 并确认使用 LLM',
+    )
+  }
+
   // 2) 调度器:ingest 事件同时进全局事件流;未初始化时只采集不提炼
   const hub = createEventHub()
   const scheduler = createScheduler({
+    llmRefineOff,
     deps: {
       ...opts.pipeline,
       onEvent: (e) => {

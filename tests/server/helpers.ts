@@ -70,6 +70,8 @@ export function createTestApp(
       requestSetup: async () => {
         throw new SetupConflictError('已经初始化过了')
       },
+      setLlmRefine: async () => {},
+      llmRefineEnabled: () => true,
     },
     models: { chat: 'deepseek/fake-chat', batch: undefined },
     runs: createRunManager({

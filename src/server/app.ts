@@ -29,8 +29,8 @@ export interface ServerDeps {
   retriever: Retriever
   /** 当前生效的 ingest 管道依赖(状态与预估用;取函数是因为初始化时选了不用 LLM 后它会变) */
   pipeline: () => PipelineDeps
-  /** 首次初始化经调度器的单飞链排入 */
-  scheduler: Pick<Scheduler, 'requestSetup'>
+  /** 首次初始化经调度器的单飞链排入;LLM 提炼的开关也在调度器上 */
+  scheduler: Pick<Scheduler, 'requestSetup' | 'setLlmRefine' | 'llmRefineEnabled'>
   /** 两档当前模型 `provider/model`;没有可用模型为 undefined */
   models: { chat: string | undefined; batch: string | undefined }
   /** batch 档模型单价,预估用;目录里没有单价为 undefined */
