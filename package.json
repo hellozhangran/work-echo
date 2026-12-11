@@ -36,6 +36,7 @@
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/instrument-serif": "^5.3.1",
     "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "better-sqlite3": "^13.0.1",
     "hono": "^5.0.1",
     "react": "^19.3.1",
