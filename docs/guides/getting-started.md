@@ -46,6 +46,8 @@ wecho ask "上周我在登录上做了什么"   # 问工作记忆:Agent 自己�
 | `ask --resume <runId>` | 恢复一次中断的运行 | `--model <值>` `--json` |
 | `runs` | 列出最近的运行 | `--session <id>` `--limit <n>` |
 | `runs show <runId>` | 一次运行的逐步 trace | |
+| `demo init` | 把虚构的演示数据载入独立目录 | `--dir <路径>`(默认 `~/.wecho-demo`) |
+| `eval` | 评测检索与 Agent,写报告 | `--retrieval-only` `--dataset <路径>` `--limit <n>` `--max-cost <美元>` `--concurrency <n>` `--verbose` `--model <值>` |
 
 ## 4. 提问(ask)
 
@@ -130,7 +132,38 @@ curl -N http://127.0.0.1:4319/api/runs/<runId>/events
 - **退出**:Ctrl-C 后停止接新请求,进行中的提问标为 `aborted`,等正在提炼的那一组完成后退出。
   进程被强杀时,进行中的提问会在下次启动时标为 `interrupted`,可以 `POST /api/runs/<runId>/resume` 或 `wecho ask --resume <runId>` 接着跑。
 
-## 7. 工作原理(一句话)
+## 7. 演示数据
+
+没有自己的数据(或不想给别人看自己的数据)时,用仓库自带的虚构数据:
+
+```bash
+wecho demo init                          # 载入到 ~/.wecho-demo;--dir 换目录,目录非空会报错、不覆盖
+WECHO_DATA_DIR=~/.wecho-demo wecho serve
+WECHO_DATA_DIR=~/.wecho-demo wecho ask "上周我在退款上做了什么"
+```
+
+- 内容是一位虚构开发者三周的工作:4 个项目、26 个 session(中英都有),已经提炼好,载入不需要 key、不花钱。
+- 载入时所有时间整体平移,最新一条落在昨天,所以可以直接问「昨天」「上周」。
+- 演示目录自带 `config.json`,把采集源指向目录内的演示 session;用它起 `serve` 不会读本机的 `~/.claude`、`~/.codex`,和你自己的 `~/.wecho` 互不影响。
+- 想重新来过,删掉整个目录再 `demo init`。
+
+## 8. 评测(eval)
+
+```bash
+wecho eval --retrieval-only              # 只测检索:Recall@1/5/10、MRR;不调 LLM,结果确定
+wecho eval --max-cost 0.5                # 检索 + 端到端;端到端跑真实的 Agent,要 chat 档模型的 key
+wecho eval --limit 5 --verbose           # 两类各跑前 5 条,并打印每条的答案原文
+wecho eval --dataset ~/.wecho/evals/golden.jsonl   # 用自己写的评测集评测本机的真实数据
+```
+
+- 不给 `--dataset` 时评测的是演示数据:在临时目录建库,评测完删除,和你的数据无关。DeepSeek 跑完整演示集约 0.03 美元。
+- 给了 `--dataset` 时评测数据目录里的真实数据,但在库的副本上跑,真实库不会被写入(评测产生的会话不会出现在页面里)。
+- 端到端每条用例打印一行:是否通过、引用召回 / 精确、事实命中数、步数、费用、耗时;最后是汇总。
+  累计费用到 `--max-cost`(默认 1 美元)后不再发起新用例,并列出没跑的。
+- 报告写到 `<数据目录>/evals/<时间>-<评测集名>.md` 与同名 `.json`,带模型、提示词版本、git 提交、评测集指纹;不含问题与答案原文。
+- 评测集怎么写、各指标怎么算、已知局限,见 [evals/README.md](../../evals/README.md)。
+
+## 9. 工作原理(一句话)
 
 采集器把 session 按"你的一次提问"切段存进 raw 层(保真、去重),
 提炼器把每段送 LLM 得到标题/摘要/类型/标签存进 refined 层,`list`/`search` 只读 refined 层。

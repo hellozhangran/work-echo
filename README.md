@@ -5,6 +5,7 @@
 
 > 当前:`setup / serve / status` 采集提炼服务化完成,`list / search` 查阅,`ask` 对话式提问(手写 Agent Loop,带引用作答;CLI 名 `wecho`)。
 > `serve` 同时提供本机 HTTP + SSE 接口([接口清单](./docs/design/api.md))和 Web 页面:对话、时间线、活动详情、trace、状态与初始化,中英双语。
+> 自带一套虚构的演示数据(`demo init`)和评测(`eval`:检索 Recall@k / MRR,端到端引用与事实指标),见 [evals/README.md](./evals/README.md)。
 
 ## 快速开始
 
@@ -24,6 +25,17 @@ pnpm cli runs                # 最近的提问记录;runs show <runId> 看逐步
 
 也可以跳过 `setup` 直接 `serve`:页面会先显示费用预估,确认后才开始提炼。
 
+没有自己的数据、只想看看效果:
+
+```bash
+pnpm build
+pnpm cli demo init                                # 把虚构的演示数据载入 ~/.wecho-demo(26 个 session,时间平移到最近三周)
+WECHO_DATA_DIR=~/.wecho-demo pnpm cli serve       # 浏览、搜索不需要 key;提问需要
+
+pnpm cli eval --retrieval-only                    # 评测检索层:不调 LLM,不花钱
+pnpm cli eval --max-cost 0.5                      # 再跑端到端(真实 Agent Loop,需要 key),报告写到数据目录的 evals/
+```
+
 `wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
 
 ## 脚本
@@ -38,7 +50,8 @@ pnpm cli runs                # 最近的提问记录;runs show <runId> 看逐步
 | `pnpm typecheck` | tsc 类型检查(服务端 + 前端) |
 | `pnpm lint` / `pnpm lint:fix` | Biome 检查 / 自动修复 |
 | `pnpm test` / `pnpm test:cov` | Vitest 测试 / 带覆盖率 |
-| `pnpm check` | lint + typecheck + test 一键全检 |
+| `pnpm check` | lint + typecheck + test 一键全检(含演示集的检索评测门槛) |
+| `pnpm eval:refresh-demo` | 重新生成演示数据的活动快照(改了 `evals/demo/sessions` 才需要;要 key) |
 
 ## 工程标准（harness）
 
@@ -73,6 +86,8 @@ src/
 └── ipc/          # CLI <-> daemon(阶段二)
 
 web/              # Web 页面(React + Vite),构建到 web/dist 由 serve 托管
+
+evals/            # 虚构的演示数据与演示评测集(评测代码在 src/evals/)
 
 docs/             # 文档体系,见 docs/README.md
 ├── product/      # 愿景 / 需求 / 路线图

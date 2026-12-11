@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,M6 Evals 与演示数据 spec 0012)
+- 虚构的演示数据 `evals/demo/`:4 个虚构项目、26 个 session(Claude 18 + Codex 8,101 轮,中文 9 个、英文 17 个)和提炼后的活动快照(26 条)。
+  全部是编写出来的,不含任何真实项目、路径或人名;`evals/README.md` 有说明。`pnpm eval:refresh-demo` 重新生成快照(要 key)。
+- `wecho demo init [--dir <路径>]`:把演示数据载入一个独立的数据目录(默认 `~/.wecho-demo`,目录非空时报错不覆盖),
+  时间整体平移到「最新一条在昨天」。之后 `WECHO_DATA_DIR=<目录> wecho serve` 就能浏览、搜索、提问,不需要先有自己的数据。
+- `wecho eval`:评测。`--retrieval-only` 只测检索(Recall@1 / 5 / 10、MRR,不调 LLM);默认再跑端到端(真实的 Agent Loop):
+  完成率、非法引用率、引用召回 / 精确、事实覆盖、反例通过率、平均步数 / token / 费用 / 耗时。
+  `--limit`、`--max-cost`(累计费用上限,默认 1 美元)、`--concurrency`(默认 2)、`--verbose`(打印答案原文)、`--model`。
+- 评测集格式(JSONL,期望结果标在 session 上)与演示评测集(检索 32 条 + 端到端 21 条,中英都有,含 4 条「查不到」的反例);格式有误时报行号与原因。
+- `wecho eval --dataset <路径>`:用私有评测集评测本机的真实数据。评测在库的副本上跑(SQLite 备份接口复制到临时目录,用完删除),真实库不会被写入。
+- 评测报告:`<数据目录>/evals/<时间>-<评测集名>.json` 与同名 `.md`,带模型、提示词版本、git 提交、评测集 sha256、起止时间;不含问题与答案原文。
+- 检索评测进 `pnpm check`:演示集的 Recall@5 低于 0.887 或 MRR 低于 0.882 时测试失败(首次实测 0.9375 / 0.9323)。
+- `config.json` 新增可选的 `sources` 段(`claude` / `codex` 的 session 根目录)。演示目录用它把采集源指向目录内的演示 session,
+  所以用演示目录起 `serve` 不会读本机的 `~/.claude`、`~/.codex`。
+
+### Changed(2026-12-11,M6)
+- `package.json` 的 `files` 加入 `evals`;`tsconfig.json` 纳入 `scripts/*.ts`。
+
 ### Fixed(2026-12-11,M5 视觉验收)
 - 本机访问守卫把浏览器的同源请求 403 掉、页面空白:浏览器对同源请求发的 `Origin` 可能不带端口(`http://127.0.0.1`),和白名单对不上。
   守卫改为优先看 `Sec-Fetch-Site`(浏览器自己填、脚本改不了):`same-origin` / `none` 直接放行;`same-site` / `cross-site` 必须带白名单内的 `Origin`;

@@ -10,7 +10,7 @@
 愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md),
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
-当前状态:**M5 已完成,下一步 M6(Evals)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))、Web 界面(`web/`,构建后由 `serve` 托管)已就位;Evals 未开工。
+当前状态:**P0(M0~M6)已全部完成,下一步 P1**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))、Web 界面(`web/`,构建后由 `serve` 托管)、评测与虚构演示数据(`wecho eval` / `wecho demo init`,数据在 `evals/`,见 [evals/README.md](./evals/README.md))已就位。
 
 ## 开工前先读 docs（重要）
 
@@ -34,10 +34,11 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 | Lint + 格式 | `pnpm lint` / `pnpm lint:fix` |
 | 测试 | `pnpm test` / `pnpm test:cov` |
 | 构建 | `pnpm build`(服务端 `dist/` + 前端 `web/dist`);只构建前端用 `pnpm build:web` |
-| 一键全检 | `pnpm check` |
+| 一键全检 | `pnpm check`(含演示集的检索评测,指标低于门槛会失败) |
+| 重新生成演示活动快照 | `pnpm eval:refresh-demo`(改了 `evals/demo/sessions` 才需要;要 key,会调 LLM) |
 | 本地跑 CLI | `pnpm cli <command>`(等同 `wecho <command>`) |
 
-CLI 子命令(M5 现状;`list` / `search` 仍保留):
+CLI 子命令(M6 现状;`list` / `search` 仍保留):
 
 | 命令 | 作用 |
 | --- | --- |
@@ -51,10 +52,14 @@ CLI 子命令(M5 现状;`list` / `search` 仍保留):
 | `wecho ask --resume <runId>` | 恢复一次中断(被强杀)的运行,从最后一个已完成的步骤继续 |
 | `wecho runs [--session <id>] [--limit]` | 列出最近的运行(id、时间、状态、步数、费用、问题首行) |
 | `wecho runs show <runId>` | 一次运行的逐步 trace(每步类型、工具与参数、token、耗时、费用) |
+| `wecho eval [--retrieval-only] [--limit] [--max-cost] [--concurrency] [--verbose] [--model]` | 评测:默认用演示集评测演示数据(临时库,用完即删);检索层 Recall@k / MRR,端到端跑真实 Agent Loop;报告写到 `<数据目录>/evals/` |
+| `wecho eval --dataset <路径>` | 用私有评测集评测本机真实数据,在库的副本上跑,不写真实库 |
+| `wecho demo init [--dir <路径>]` | 把虚构演示数据载入独立目录(默认 `~/.wecho-demo`),时间平移到最新一条在昨天;之后 `WECHO_DATA_DIR=<目录> wecho serve` |
 
 ingest 参数在 `~/.wecho/config.json` 的 `ingest` 段(setupDays / refineDays / settleMinutes / concurrency / backfillDailyTokens),见 spec 0007。
 Agent 参数在 `agent` 段(maxSteps / maxTokens / maxCostUsd / toolTimeoutMs / historyMaxChars / runMaxChars),见 spec 0009。
 服务参数在 `server` 段(port / allowedOrigins / maxConcurrentRuns),见 spec 0010。
+采集源目录可用 `sources` 段(claude / codex)覆盖,默认 `~/.claude/projects`、`~/.codex/sessions`;演示目录靠它只读自己的演示 session,见 spec 0012。
 
 LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` 的 `llm.chat` / `llm.batch` > 默认(见 ADR 0007)。key 用 `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`。
 
@@ -91,6 +96,7 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | `retrieval/` | `Retriever` 接口;FTS5 关键词检索(CJK 二元切分);P1 向量 + RRF | 已有(M2) |
 | `agent/` | 手写 Loop(`runAgent` / `resumeRun`)、事件协议、系统提示、引用校验;`agent/tools/` 6 个工具 | 已有(M3) |
 | `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪 | 已有(M3) |
+| `evals/` | 评测集加载与校验、指标(纯函数)、检索评测、端到端评测、报告;演示数据的载入与时间平移(`demo.ts`) | 已有(M6) |
 | `server/` | Hono 应用(`createApp`)、按资源拆分的路由、本机访问守卫、RunManager(托管运行 + 快照)、SSE、静态托管 `web/dist`;路由不写业务逻辑、不写 SQL | 已有(M4) |
 
 仓库根的 `web/`(M5,已有;React + Vite + TS,依赖放在根 `package.json`):
@@ -103,6 +109,8 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | `web/src/styles/` | 纯 CSS + CSS 变量(暖纸色、衬线标题、等宽元信息),不用 CSS 框架与组件库 |
 
 前端只通过 `/api` 取数,不含业务逻辑;页面不向外网发请求(字体随包分发,Markdown 不渲染原始 HTML、不自动加载图片)。
-`evals/`(M6)未开工。测试目录镜像 `src/`,采集样本在 `tests/ingest/fixtures/`。
+仓库根的 `evals/`(M6,已有)只放数据:`evals/demo/` 是**完全虚构**的演示 session、活动快照与演示评测集,格式与口径见 [evals/README.md](./evals/README.md)。
+往里加内容时不得出现真实项目名、路径、人名;真实数据的评测集与评测报告只留本机。评测代码在 `src/evals/`。
+测试目录镜像 `src/`,采集样本在 `tests/ingest/fixtures/`。
 
 依赖只能自上而下;`agent/` 只认工具接口,不直接写 SQL。关键决策:采集与提炼解耦、raw 与 refined 都保留([ADR 0001](./docs/design/decisions/0001-keep-raw-and-refined.md));定位与架构见 ADR 0004~0008。

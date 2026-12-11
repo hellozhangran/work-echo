@@ -15,7 +15,7 @@
 - [x] **M3 Agent Loop(手写)**:只读工具;熔断(步数/token/成本);死循环检测;中断;每步落库可恢复;会话压缩;trace;`[[act:id]]` 引用;`wecho ask`
 - [x] **M4 Server**:Hono HTTP + SSE 统一事件协议;断线重连用「快照 + 增量」(不做事件编号回放);首次初始化先预估后确认;本机访问守卫
 - [x] **M5 Web**:React + Vite;Chat / Timeline / 详情 / Setup / Trace;中英双语;视觉沿用 作者自有文档站 风格
-- [ ] **M6 Evals**:虚构演示数据集 + Golden Dataset;Recall@k / MRR;确定性断言;报告
+- [x] **M6 Evals**:虚构演示数据集 + Golden Dataset;Recall@k / MRR;确定性断言;报告
 
 ## P1:补齐 Agent 能力
 
