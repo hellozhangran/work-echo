@@ -1,12 +1,8 @@
+import type { AssistantMessage, Context } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vitest'
 import { makeRawRecord } from '../../../src/core/normalize.js'
-import {
-  type LlmResponse,
-  buildGroupInput,
-  createLlmRefiner,
-  parseModelSpec,
-  resolveLlmProvider,
-} from '../../../src/ingest/refiner/llm.js'
+import { buildGroupInput, createLlmRefiner } from '../../../src/ingest/refiner/llm.js'
+import type { CompleteOptions, LlmModel, ProviderName } from '../../../src/llm/index.js'
 
 function makeRaw(turn: number, content: string) {
   return makeRawRecord({
@@ -26,28 +22,64 @@ const raws = [
   makeRaw(2, '用户: 继续构建优化,加缓存\n\n助手: 已加'),
 ]
 
-function toolResponse(activities: unknown): LlmResponse {
-  return { content: [{ type: 'toolCall', name: 'report_activities', arguments: { activities } }] }
+/** 构造一条完整的 pi-ai AssistantMessage */
+function reply(content: AssistantMessage['content']): AssistantMessage {
+  return {
+    role: 'assistant',
+    content,
+    api: 'anthropic-messages',
+    provider: 'anthropic',
+    model: 'fake',
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'stop',
+    timestamp: 0,
+  }
 }
 
-function fakeComplete(response: LlmResponse) {
-  const calls: string[] = []
-  const complete = async (userContent: string) => {
-    calls.push(userContent)
-    return response
+function toolResponse(activities: unknown): AssistantMessage {
+  return reply([
+    { type: 'toolCall', id: 'c1', name: 'report_activities', arguments: { activities } },
+  ])
+}
+
+function textResponse(text: string): AssistantMessage {
+  return reply([{ type: 'text', text }])
+}
+
+/** 假模型:记录每次调用的用户输入与选项,返回固定响应 */
+function fakeModel(
+  response: AssistantMessage,
+  provider: ProviderName = 'anthropic',
+  id = 'claude-haiku-4-5',
+) {
+  const calls: { input: string; options: CompleteOptions | undefined }[] = []
+  const model: LlmModel = {
+    provider,
+    id,
+    async complete(context: Context, options?: CompleteOptions) {
+      calls.push({ input: String(context.messages[0]?.content), options })
+      return response
+    },
   }
-  return { complete, calls }
+  return { model, calls }
 }
 
 describe('createLlmRefiner', () => {
   it('多活动输出:turns 映射回 rawIds,timestamp 取涉及轮次最早', async () => {
-    const { complete, calls } = fakeComplete(
+    const { model, calls } = fakeModel(
       toolResponse([
         { title: '优化构建', summary: 's1', type: 'coding', tags: ['build'], turns: [1, 3] },
         { title: '请教 css 权重', summary: 's2', type: 'research', tags: [], turns: [2] },
       ]),
     )
-    const acts = await createLlmRefiner({ complete }).refine(raws)
+    const acts = await createLlmRefiner({ model }).refine(raws)
 
     expect(acts).toHaveLength(2)
     expect(acts[0]?.id).toBe('act:claude:s1:0')
@@ -55,19 +87,20 @@ describe('createLlmRefiner', () => {
     expect(acts[0]?.timestamp).toEqual(raws[0]?.timestamp)
     expect(acts[1]?.rawIds).toEqual(['claude:s1:1'])
     expect(acts[1]?.type).toBe('research')
-    // 输入含轮次序号
-    expect(calls[0]).toContain('#1')
-    expect(calls[0]).toContain('#3')
+    // 输入含轮次序号,且强制走 report_activities 工具
+    expect(calls[0]?.input).toContain('#1')
+    expect(calls[0]?.input).toContain('#3')
+    expect(calls[0]?.options).toEqual({ forceTool: 'report_activities' })
   })
 
   it('非法 turns 丢弃,全非法时回退整组;缺 title 的条目跳过', async () => {
-    const { complete } = fakeComplete(
+    const { model } = fakeModel(
       toolResponse([
         { title: '主线', summary: 's', type: 'coding', tags: [], turns: [99, -1] },
         { summary: '没有标题,应被跳过', type: 'chat', tags: [], turns: [1] },
       ]),
     )
-    const acts = await createLlmRefiner({ complete }).refine(raws)
+    const acts = await createLlmRefiner({ model }).refine(raws)
     expect(acts).toHaveLength(1)
     expect(acts[0]?.rawIds).toEqual(raws.map((r) => r.id))
   })
@@ -80,44 +113,37 @@ describe('createLlmRefiner', () => {
       tags: ['a', 'b', 'c', 'd'],
       turns: [1],
     }))
-    const acts = await createLlmRefiner({
-      complete: fakeComplete(toolResponse(many)).complete,
-    }).refine(raws)
+    const acts = await createLlmRefiner({ model: fakeModel(toolResponse(many)).model }).refine(raws)
     expect(acts).toHaveLength(5)
     expect(acts[0]?.tags).toEqual(['a', 'b', 'c'])
   })
 
   it('无工具调用时退回解析文本 JSON;完全不合法则报错', async () => {
-    const textOk: LlmResponse = {
-      content: [
-        {
-          type: 'text',
-          text: '{"activities":[{"title":"t","summary":"s","type":"other","tags":[],"turns":[1]}]}',
-        },
-      ],
-    }
-    const acts = await createLlmRefiner({ complete: async () => textOk }).refine(raws)
+    const textOk = textResponse(
+      '{"activities":[{"title":"t","summary":"s","type":"other","tags":[],"turns":[1]}]}',
+    )
+    const acts = await createLlmRefiner({ model: fakeModel(textOk).model }).refine(raws)
     expect(acts[0]?.title).toBe('t')
 
-    const bad: LlmResponse = { content: [{ type: 'text', text: '抱歉做不到' }] }
-    await expect(createLlmRefiner({ complete: async () => bad }).refine(raws)).rejects.toThrow(
+    const bad = textResponse('抱歉做不到')
+    await expect(createLlmRefiner({ model: fakeModel(bad).model }).refine(raws)).rejects.toThrow(
       '结构化',
     )
     await expect(
-      createLlmRefiner({ complete: async () => toolResponse([]) }).refine(raws),
+      createLlmRefiner({ model: fakeModel(toolResponse([])).model }).refine(raws),
     ).rejects.toThrow('合法活动')
   })
 
   it('空组直接返回空,不调 LLM;refinedBy 反映 provider/模型', async () => {
-    let called = 0
-    const complete = async () => {
-      called += 1
-      return toolResponse([{ title: 't', summary: 's', type: 'chat', tags: [], turns: [] }])
-    }
-    expect(await createLlmRefiner({ complete }).refine([])).toEqual([])
-    expect(called).toBe(0)
+    const { model, calls } = fakeModel(
+      toolResponse([{ title: 't', summary: 's', type: 'chat', tags: [], turns: [] }]),
+      'deepseek',
+      'deepseek-v4-flash',
+    )
+    expect(await createLlmRefiner({ model }).refine([])).toEqual([])
+    expect(calls).toHaveLength(0)
 
-    const acts = await createLlmRefiner({ complete, provider: 'deepseek' }).refine(raws)
+    const acts = await createLlmRefiner({ model }).refine(raws)
     expect(acts[0]?.refinedBy).toBe('llm:deepseek/deepseek-v4-flash')
   })
 })
@@ -129,25 +155,5 @@ describe('buildGroupInput', () => {
     expect(input).toContain('#2')
     expect(input).toContain('截断')
     expect(input.length).toBeLessThan(2000)
-  })
-})
-
-describe('resolveLlmProvider', () => {
-  it('Anthropic 优先,其次 DeepSeek,都没有返回 undefined', () => {
-    expect(resolveLlmProvider({ ANTHROPIC_API_KEY: 'a', DEEPSEEK_API_KEY: 'd' })).toBe('anthropic')
-    expect(resolveLlmProvider({ DEEPSEEK_API_KEY: 'd' })).toBe('deepseek')
-    expect(resolveLlmProvider({})).toBeUndefined()
-  })
-})
-
-describe('parseModelSpec', () => {
-  it('provider/model、裸 provider、裸 model 三种形式;未知 provider 报错', () => {
-    expect(parseModelSpec('deepseek/deepseek-v4-pro')).toEqual({
-      provider: 'deepseek',
-      model: 'deepseek-v4-pro',
-    })
-    expect(parseModelSpec('deepseek')).toEqual({ provider: 'deepseek' })
-    expect(parseModelSpec('claude-haiku-4-5')).toEqual({ model: 'claude-haiku-4-5' })
-    expect(() => parseModelSpec('openai/gpt-5')).toThrow('未知 provider')
   })
 })

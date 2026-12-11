@@ -1,11 +1,10 @@
-// LLM 提炼器:经 pi-ai 调 LLM(Anthropic / DeepSeek),用强制工具调用拿结构化结果。
+// LLM 提炼器:经 LLM 配置层(src/llm)取 batch 档模型,用强制工具调用拿结构化结果。
 // 输入是一个 session 的完整流水,输出 1~5 条活动(ADR 0003)。
-// LLM 调用可注入(complete 参数),测试不打真实 API。
-import { Type, createModels } from '@earendil-works/pi-ai'
-import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
-import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek'
+// 模型对象可注入,测试不打真实 API。
+import { type AssistantMessage, type ToolCall, Type } from '@earendil-works/pi-ai'
 import { clip, truncate } from '../../core/normalize.js'
 import type { Activity, ActivityType, RawRecord } from '../../core/types.js'
+import type { LlmModel } from '../../llm/index.js'
 import { groupActivityId, majorityProject } from './group.js'
 import type { Refiner } from './types.js'
 
@@ -15,52 +14,6 @@ const MAX_TURN_CHARS = 1_500
 const MAX_LLM_INPUT_CHARS = 40_000
 /** 每组最多产出的活动条数 */
 const MAX_ACTIVITIES_PER_GROUP = 5
-
-export type LlmProvider = 'anthropic' | 'deepseek'
-
-/** 各 provider 的接入信息:工厂、默认模型、API key 环境变量 */
-const PROVIDERS: Record<
-  LlmProvider,
-  {
-    factory: () => Parameters<ReturnType<typeof createModels>['setProvider']>[0]
-    defaultModel: string
-    envKey: string
-  }
-> = {
-  anthropic: {
-    factory: anthropicProvider,
-    defaultModel: 'claude-haiku-4-5',
-    envKey: 'ANTHROPIC_API_KEY',
-  },
-  deepseek: {
-    factory: deepseekProvider,
-    defaultModel: 'deepseek-v4-flash',
-    envKey: 'DEEPSEEK_API_KEY',
-  },
-}
-
-/** 按环境变量自动挑可用的 provider(Anthropic 优先),都没配返回 undefined */
-export function resolveLlmProvider(env: NodeJS.ProcessEnv = process.env): LlmProvider | undefined {
-  for (const provider of Object.keys(PROVIDERS) as LlmProvider[]) {
-    const key = env[PROVIDERS[provider].envKey]
-    if (key !== undefined && key !== '') return provider
-  }
-  return undefined
-}
-
-/** 解析 --model:`provider/model`、裸 provider 名(用其默认模型)或裸 model id */
-export function parseModelSpec(spec: string): { provider?: LlmProvider; model?: string } {
-  const slash = spec.indexOf('/')
-  if (slash > 0) {
-    const provider = spec.slice(0, slash)
-    if (!(provider in PROVIDERS)) {
-      throw new Error(`未知 provider: ${provider},可选: ${Object.keys(PROVIDERS).join(' / ')}`)
-    }
-    return { provider: provider as LlmProvider, model: spec.slice(slash + 1) }
-  }
-  if (spec in PROVIDERS) return { provider: spec as LlmProvider }
-  return { model: spec }
-}
 
 const SYSTEM_PROMPT = `你是开发活动提炼器。输入是一个开发 session 的完整流水:若干轮"用户提问 + AI 助手响应",每轮有序号。
 把整个 session 归纳成 1~5 件事,调用 report_activities 工具提交,不要输出其他内容。要求:
@@ -104,13 +57,6 @@ const REPORT_TOOL = {
   }),
 }
 
-/** LLM 返回的最小结构形状(与 pi-ai 的 AssistantMessage 结构兼容) */
-export interface LlmResponse {
-  content: { type: string; text?: string; name?: string; arguments?: unknown }[]
-}
-
-export type CompleteFn = (userContent: string) => Promise<LlmResponse>
-
 const ACTIVITY_TYPES: ActivityType[] = ['coding', 'debugging', 'research', 'chat', 'other']
 
 function pad(n: number): string {
@@ -136,15 +82,16 @@ interface ParsedActivity {
 }
 
 /** 从 LLM 响应解析活动数组:优先工具调用,退回文本 JSON;非法条目丢弃 */
-function parseActivities(response: LlmResponse): ParsedActivity[] {
+function parseActivities(response: AssistantMessage): ParsedActivity[] {
   let args: unknown
   const toolCall = response.content.find(
-    (b) => b.type === 'toolCall' && b.name === 'report_activities',
+    (b): b is ToolCall => b.type === 'toolCall' && b.name === REPORT_TOOL.name,
   )
   if (toolCall !== undefined) {
     args = toolCall.arguments
   } else {
-    const text = response.content.find((b) => b.type === 'text')?.text ?? ''
+    const textBlock = response.content.find((b) => b.type === 'text')
+    const text = textBlock?.type === 'text' ? textBlock.text : ''
     try {
       args = JSON.parse(text)
     } catch {
@@ -180,56 +127,30 @@ function parseActivities(response: LlmResponse): ParsedActivity[] {
   return parsed.slice(0, MAX_ACTIVITIES_PER_GROUP)
 }
 
-/** 强制调用 report_activities 的 toolChoice,两家 API 形状不同 */
-const TOOL_CHOICE: Record<LlmProvider, unknown> = {
-  anthropic: { type: 'tool', name: 'report_activities' },
-  deepseek: { type: 'function', function: { name: 'report_activities' } },
-}
-
-/** 默认 LLM 调用:pi-ai,auth 走对应 provider 的 API key 环境变量 */
-function defaultComplete(provider: LlmProvider, modelId: string): CompleteFn {
-  const models = createModels()
-  models.setProvider(PROVIDERS[provider].factory())
-  return async (userContent: string) => {
-    const model = models.getModel(provider, modelId)
-    if (model === undefined) throw new Error(`未知模型: ${provider}/${modelId}`)
-    const context = {
-      systemPrompt: SYSTEM_PROMPT,
-      messages: [{ role: 'user' as const, content: userContent, timestamp: Date.now() }],
-      tools: [REPORT_TOOL],
-    }
-    // pi-ai 的 Context/Message 类型与此结构兼容;toolChoice 强制走工具调用,
-    // 否则 DeepSeek 时不时直接吐文本导致解析失败
-    return (await models.complete(
-      model,
-      context as never,
-      {
-        toolChoice: TOOL_CHOICE[provider],
-      } as never,
-    )) as LlmResponse
-  }
-}
-
 export interface LlmRefinerOptions {
-  /** LLM 提供方,默认 anthropic */
-  provider?: LlmProvider
-  /** 模型 id,默认取 provider 的默认模型 */
-  model?: string
-  /** 注入 LLM 调用(测试用),缺省走 pi-ai */
-  complete?: CompleteFn
+  /** batch 档模型(src/llm 的 getLlmModel('batch') 产出;测试可注入假模型) */
+  model: LlmModel
 }
 
-export function createLlmRefiner(options: LlmRefinerOptions = {}): Refiner {
-  const provider = options.provider ?? 'anthropic'
-  const modelId = options.model ?? PROVIDERS[provider].defaultModel
-  const complete = options.complete ?? defaultComplete(provider, modelId)
-  const refinedBy = `llm:${provider}/${modelId}`
+/** 创建 LLM 提炼器:每个 session 调一次模型,强制走 report_activities 工具 */
+export function createLlmRefiner(options: LlmRefinerOptions): Refiner {
+  const { model } = options
+  const refinedBy = `llm:${model.provider}/${model.id}`
   return {
     id: refinedBy,
     async refine(raws: RawRecord[]): Promise<Activity[]> {
       const first = raws[0]
       if (first === undefined) return []
-      const parsed = parseActivities(await complete(buildGroupInput(raws)))
+      const context = {
+        systemPrompt: SYSTEM_PROMPT,
+        messages: [
+          { role: 'user' as const, content: buildGroupInput(raws), timestamp: Date.now() },
+        ],
+        tools: [REPORT_TOOL],
+      }
+      // 强制走工具调用,否则 DeepSeek 时不时直接吐文本导致解析失败
+      const reply = await model.complete(context, { forceTool: REPORT_TOOL.name })
+      const parsed = parseActivities(reply)
       const now = new Date()
       return parsed.map((p, n) => {
         // turns 从 1 开始,映射回组内 raw;非法序号丢弃

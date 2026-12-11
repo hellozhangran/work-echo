@@ -6,8 +6,9 @@ import { runCollect, runList, runRefine, runSearch } from './cli/commands.js'
 import { loadConfig, loadDotEnv } from './config/index.js'
 import { createClaudeCollector } from './ingest/collectors/claude.js'
 import { createCodexCollector } from './ingest/collectors/codex.js'
-import { createLlmRefiner, parseModelSpec, resolveLlmProvider } from './ingest/refiner/llm.js'
+import { createLlmRefiner } from './ingest/refiner/llm.js'
 import { createRuleRefiner } from './ingest/refiner/rule.js'
+import { PROVIDERS, getLlmModel } from './llm/index.js'
 import { createSqliteStore } from './store/sqlite.js'
 
 const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
@@ -20,8 +21,9 @@ const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
     --since <值>        增量起点:YYYY-MM-DD 或天数(如 7 = 最近 7 天)
   refine              提炼 raw 层 → 活动摘要(自动选可用 LLM,无 key 退回规则)
     --rule              强制规则提炼(不调 LLM)
-    --model <值>        指定模型:provider/model、provider 或模型 id
-                        (如 deepseek、deepseek/deepseek-v4-pro、claude-haiku-4-5)
+    --model <值>        指定 batch 档模型:provider/model、provider 或模型 id
+                        (如 deepseek、deepseek/deepseek-v4-pro、claude-haiku-4-5;
+                        也可用环境变量 WECHO_BATCH_MODEL 或 config.json 的 llm.batch)
     --limit <n>         本次最多提炼条数
   list                按时间倒序列出活动
     --date YYYY-MM-DD   只看某天
@@ -61,21 +63,15 @@ async function main(argv: readonly string[]): Promise<void> {
         break
       }
       case 'refine': {
-        // provider 决定顺序:--model 显式指定 > 环境变量里有哪家 key 用哪家 > 规则兜底
-        const spec = args.model !== undefined ? parseModelSpec(args.model) : {}
-        const provider = spec.provider ?? resolveLlmProvider()
-        if (!args.rule && provider === undefined) {
-          io.log(
-            '未配置 ANTHROPIC_API_KEY / DEEPSEEK_API_KEY,本次退回规则提炼(配好 key 重跑即可用 LLM 覆盖)',
-          )
+        // batch 档模型:--model > WECHO_BATCH_MODEL > config.json llm.batch > 默认;全无 key 退回规则
+        const model = args.rule
+          ? undefined
+          : getLlmModel('batch', { config: config.llm, override: args.model })
+        if (!args.rule && model === undefined) {
+          const keys = Object.values(PROVIDERS).map((p) => p.envKey)
+          io.log(`未配置 ${keys.join(' / ')},本次退回规则提炼(配好 key 重跑即可用 LLM 覆盖)`)
         }
-        const refiner =
-          args.rule || provider === undefined
-            ? createRuleRefiner()
-            : createLlmRefiner({
-                provider,
-                ...(spec.model !== undefined ? { model: spec.model } : {}),
-              })
+        const refiner = model !== undefined ? createLlmRefiner({ model }) : createRuleRefiner()
         const refineOpts = args.limit !== undefined ? { limit: args.limit } : {}
         await runRefine(store, refiner, refineOpts, io)
         break

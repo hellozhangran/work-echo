@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig, loadDotEnv } from '../../src/config/index.js'
+import { loadConfig, loadDotEnv, loadLlmSettings } from '../../src/config/index.js'
 
 describe('loadConfig', () => {
   it('默认数据目录 ~/.wecho', () => {
@@ -49,5 +49,37 @@ describe('loadDotEnv', () => {
     const env: NodeJS.ProcessEnv = {}
     loadDotEnv('/nonexistent/.env', env)
     expect(env).toEqual({})
+  })
+})
+
+describe('loadLlmSettings / config.json', () => {
+  let dir: string | undefined
+
+  afterEach(() => {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('读 <数据目录>/config.json 的 llm 段,只保留字符串字段', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    writeFileSync(
+      join(dir, 'config.json'),
+      JSON.stringify({ llm: { chat: 'deepseek', batch: 'anthropic/claude-haiku-4-5', x: 1 } }),
+    )
+    const config = loadConfig({ WECHO_DATA_DIR: dir })
+    expect(config.paths.configFile).toBe(join(dir, 'config.json'))
+    expect(config.llm).toEqual({ chat: 'deepseek', batch: 'anthropic/claude-haiku-4-5' })
+
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ llm: { chat: 42 } }))
+    expect(loadLlmSettings(join(dir, 'config.json'))).toEqual({})
+  })
+
+  it('文件不存在或无 llm 段返回空;JSON 非法报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    const file = join(dir, 'config.json')
+    expect(loadLlmSettings(file)).toEqual({})
+    writeFileSync(file, '{}')
+    expect(loadLlmSettings(file)).toEqual({})
+    writeFileSync(file, '{oops')
+    expect(() => loadLlmSettings(file)).toThrow('不是合法 JSON')
   })
 })
