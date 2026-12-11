@@ -208,6 +208,40 @@ describe('确认请求(approvals)', () => {
     ).toBe(false)
   })
 
+  it('写入决定时可同时改所属运行的状态(同一事务);决定没生效时运行状态不动', async () => {
+    await store.createApproval(approval('ap1'))
+    await store.createApproval(approval('ap2'))
+    await store.updateRun('r1', { status: 'waiting_approval' })
+    expect(
+      await store.decideApproval(
+        'ap1',
+        { status: 'approved', decidedAt: new Date(5000) },
+        { runStatus: 'running' },
+      ),
+    ).toBe(true)
+    expect(await store.getRun('r1')).toMatchObject({ status: 'running', finishedAt: undefined })
+    // 已有决定:不生效,也不把运行改成 aborted
+    expect(
+      await store.decideApproval(
+        'ap1',
+        { status: 'rejected', decidedAt: new Date(6000) },
+        { runStatus: 'aborted' },
+      ),
+    ).toBe(false)
+    expect((await store.getRun('r1'))?.status).toBe('running')
+    // 中断等待中的运行:拒绝 + 运行置为 aborted(终态,写结束时间)
+    expect(
+      await store.decideApproval(
+        'ap2',
+        { status: 'rejected', reason: '运行被中断', decidedAt: new Date(7000) },
+        { runStatus: 'aborted' },
+      ),
+    ).toBe(true)
+    const run = await store.getRun('r1')
+    expect(run?.status).toBe('aborted')
+    expect(run?.finishedAt).toBeInstanceOf(Date)
+  })
+
   it('waiting_approval:不写结束时间,markInterruptedRuns 不动它', async () => {
     await store.updateRun('r1', { status: 'waiting_approval' })
     const run = await store.getRun('r1')

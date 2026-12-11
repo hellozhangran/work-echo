@@ -61,7 +61,7 @@ describe('runAgent', () => {
     ])
     const run = await store.getRun(r.runId)
     expect(run).toMatchObject({ status: 'completed', steps: 1, inputTokens: 100, outputTokens: 20 })
-    expect(run?.promptVersion).toBe('v1')
+    expect(run?.promptVersion).toBe('v2')
     expect(await store.listSteps(r.runId)).toHaveLength(1)
     expect((await store.getChatSession(r.sessionId))?.title).toBe('在吗')
   })

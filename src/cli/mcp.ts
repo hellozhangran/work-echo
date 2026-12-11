@@ -33,9 +33,13 @@ export async function runMcp(opts: McpOptions): Promise<void> {
   const { store, log } = opts
   try {
     const count = await store.countActivities()
-    // 只暴露 5 个只读工具:refine_on_demand 会调 LLM 花钱并写库,不给外部 Agent
+    // 只暴露 5 个只读工具:refine_on_demand 会调 LLM 花钱并写库,记忆的写操作要用户确认(spec 0015),都不给外部 Agent
     const server = createMcpServer({
-      tools: createDefaultTools({ refine: false, semantic: opts.retriever.mode === 'hybrid' }),
+      tools: createDefaultTools({
+        refine: false,
+        memory: false,
+        semantic: opts.retriever.mode === 'hybrid',
+      }),
       toolContext: { store, retriever: opts.retriever, now: () => new Date() },
       toolTimeoutMs: opts.toolTimeoutMs,
       version: opts.version,

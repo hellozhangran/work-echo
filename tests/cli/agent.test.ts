@@ -267,7 +267,7 @@ describe('runs / runs show', () => {
     const show = collectIo()
     await runRunShow(store, r.runId, show.io)
     const t = show.text()
-    expect(t).toContain('状态: completed | 模型 deepseek/fake-chat | 提示 v1')
+    expect(t).toContain('状态: completed | 模型 deepseek/fake-chat | 提示 v2')
     expect(t).toContain('#1 模型 → 调用 search_activities')
     expect(t).toMatch(/#2 工具 search_activities query=退款 ✓ \d+ 字符/)
     expect(t).toContain('#4 工具 get_activity id=nope ✗ 找不到')

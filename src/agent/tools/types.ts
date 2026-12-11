@@ -29,11 +29,25 @@ export interface ToolContext {
   refineGroup?: GroupRefiner | undefined
   now(): Date
   signal?: AbortSignal | undefined
+  /** 当前会话(写操作工具记来源用) */
+  sessionId?: string | undefined
+  /**
+   * 执行需确认的工具时由 Loop 传入:用户已同意的那次确认的 id(spec 0015)。
+   * 写操作工具用它做幂等键;没有它,注册表拒绝执行需确认的工具
+   */
+  approvalId?: string | undefined
 }
 
 export interface AgentTool<P extends TSchema = TSchema> {
   name: string
   description: string
   parameters: P
+  /** 写操作:Loop 不直接执行,先停下来等用户确认(spec 0015) */
+  requiresApproval?: boolean | undefined
+  /**
+   * 生成给用户看的一行确认说明(如「想记住:…」)。只读,不改数据;
+   * 在这里抛错表示这次调用不必请求确认(目标不存在等),错误会作为工具结果回给模型
+   */
+  describeApproval?(args: Static<P>, ctx: ToolContext): Promise<string>
   execute(args: Static<P>, ctx: ToolContext): Promise<ToolOutput>
 }

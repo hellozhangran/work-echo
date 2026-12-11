@@ -1444,21 +1444,38 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
       return rows.map(toApproval)
     },
 
-    async decideApproval(id: string, decision: ApprovalDecision): Promise<boolean> {
-      // 只改 pending 的:两个入口(页面 / CLI)同时做决定时只有一个生效
-      const info = db
-        .prepare(`
-          UPDATE approvals SET status = ?, final_args = ?, reason = ?, decided_at = ?
-          WHERE id = ? AND status = 'pending'
-        `)
-        .run(
-          decision.status,
-          decision.finalArgs !== undefined ? JSON.stringify(decision.finalArgs) : null,
-          decision.reason ?? null,
-          decision.decidedAt.getTime(),
-          id,
-        )
-      return info.changes > 0
+    async decideApproval(
+      id: string,
+      decision: ApprovalDecision,
+      opts: { runStatus?: RunStatus | undefined } = {},
+    ): Promise<boolean> {
+      return db
+        .transaction(() => {
+          // 只改 pending 的:两个入口(页面 / CLI)同时做决定时只有一个生效
+          const info = db
+            .prepare(`
+              UPDATE approvals SET status = ?, final_args = ?, reason = ?, decided_at = ?
+              WHERE id = ? AND status = 'pending'
+            `)
+            .run(
+              decision.status,
+              decision.finalArgs !== undefined ? JSON.stringify(decision.finalArgs) : null,
+              decision.reason ?? null,
+              decision.decidedAt.getTime(),
+              id,
+            )
+          if (info.changes === 0) return false
+          if (opts.runStatus !== undefined) {
+            // 同一事务里让运行离开 waiting_approval;结束时间的规则同 updateRun
+            const live = opts.runStatus === 'running' || opts.runStatus === 'waiting_approval'
+            db.prepare(`
+              UPDATE runs SET status = ?, finished_at = ?
+              WHERE id = (SELECT run_id FROM approvals WHERE id = ?)
+            `).run(opts.runStatus, live ? null : Date.now(), id)
+          }
+          return true
+        })
+        .immediate()
     },
 
     async close(): Promise<void> {

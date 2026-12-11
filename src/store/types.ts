@@ -428,7 +428,15 @@ export interface Store {
   getApproval(id: string): Promise<Approval | undefined>
   /** 运行的全部确认请求,按创建顺序 */
   listApprovals(runId: string): Promise<Approval[]>
-  /** 写入决定;只对 pending 的生效(原子),已有决定或不存在返回 false */
-  decideApproval(id: string, decision: ApprovalDecision): Promise<boolean>
+  /**
+   * 写入决定;只对 pending 的生效(原子),已有决定或不存在返回 false。
+   * 给了 runStatus 时在同一事务里把所属运行改成该状态(同意 / 拒绝后回到 running,中断时为 aborted):
+   * 「有了决定」与「运行离开 waiting_approval」之间不留能被强杀卡住的空档
+   */
+  decideApproval(
+    id: string,
+    decision: ApprovalDecision,
+    opts?: { runStatus?: RunStatus | undefined },
+  ): Promise<boolean>
   close(): Promise<void>
 }

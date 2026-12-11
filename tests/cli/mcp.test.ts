@@ -58,6 +58,12 @@ describe('runMcp', () => {
       'read_raw',
       'list_projects',
     ])
+    // 不注册写操作工具(spec 0015):外部 Agent 不能写长期记忆
+    expect(tools.map((t) => t.name)).not.toContain('save_memory')
+    expect(tools.map((t) => t.name)).not.toContain('delete_memory')
+    const write = await client.callTool({ name: 'save_memory', arguments: { content: '记住这条' } })
+    expect(write.isError).toBe(true)
+    expect(await store.countMemories()).toBe(0)
     const out = await client.callTool({ name: 'search_activities', arguments: { query: '退款' } })
     expect(out.isError).toBe(false)
     expect(close).not.toHaveBeenCalled()

@@ -89,6 +89,14 @@ describe('createMcpServer', () => {
     }
   })
 
+  it('即使误把写操作工具交给 MCP:没有用户确认,注册表拒绝执行,什么都不会写', async () => {
+    const client = await connect(createDefaultTools({ refine: false, memory: true }))
+    const out = await client.callTool({ name: 'save_memory', arguments: { content: '记住这条' } })
+    expect(out.isError).toBe(true)
+    expect(textOf(out)).toContain('需要用户确认')
+    expect(await store.countMemories()).toBe(0)
+  })
+
   it('tools/list 交出去的 inputSchema 就是工具的参数 schema 对象本身(不转换、不复制)', async () => {
     const tools = createDefaultTools({ refine: false })
     const server = createMcpServer({ tools, toolContext: ctx, toolTimeoutMs: 1000, version: '0' })

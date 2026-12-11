@@ -103,7 +103,7 @@ describe('runEval(演示集)', () => {
       dataset: 'demo',
       datasetSha256: demoDataset.sha256,
       target: 'demo',
-      promptVersion: 'v1',
+      promptVersion: 'v2',
       gitCommit: 'abc1234',
       options: { retrievalOnly: true, maxCostUsd: 1, concurrency: 2 },
     })
@@ -269,7 +269,7 @@ describe('runEval(演示集)', () => {
     expect(code).toBe(0)
     const text = out.join('\n')
     expect(text).toContain('检索(2 条): ')
-    expect(text).toContain('端到端(2 条;deepseek/fake-chat,提示词 v1,并发 1,费用上限 $0.5000):')
+    expect(text).toContain('端到端(2 条;deepseek/fake-chat,提示词 v2,并发 1,费用上限 $0.5000):')
     expect(text).toMatch(
       new RegExp(`✓ ${first.id} \\[time\\] 召回 100\\.0% 精确 100\\.0% 事实 2/2 \\| 2 步`),
     )
@@ -284,7 +284,7 @@ describe('runEval(演示集)', () => {
     const { report, text: json, files } = readReport(d.dataDir)
     expect(report.meta).toMatchObject({
       model: 'deepseek/fake-chat',
-      promptVersion: 'v1',
+      promptVersion: 'v2',
       gitCommit: 'abc1234',
       datasetSha256: demoDataset.sha256,
       options: { retrievalOnly: false, limit: 2, maxCostUsd: 0.5, concurrency: 1 },

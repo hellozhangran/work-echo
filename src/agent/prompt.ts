@@ -1,8 +1,11 @@
 // 系统提示(spec 0009 §5)。措辞改动要升 PROMPT_VERSION,便于在 runs 里区分。
-import type { ProjectInfo } from '../store/types.js'
+// v2(spec 0015):加「关于用户的长期记忆」与「记忆的使用与保存」两节。
+// 这两节只在 memory 打开时才有(ask / serve);MCP 没有系统提示,评测关着 memory,它们的提示词文本与 v1 相同。
+import { formatMemorySection } from '../memory/long-term.js'
+import type { Memory, ProjectInfo } from '../store/types.js'
 import { localDate, localDateTime, projectName } from './tools/format.js'
 
-export const PROMPT_VERSION = 'v1'
+export const PROMPT_VERSION = 'v2'
 
 /** 注入的项目清单上限 */
 const MAX_PROJECTS = 15
@@ -17,9 +20,22 @@ export interface PromptInput {
   projects: ProjectInfo[]
   /** 已压缩的早期对话摘要 */
   sessionSummary?: string | undefined
+  /**
+   * 长期记忆,按更新时间倒序。给了(哪怕是空数组)表示 memory 打开:注入记忆清单与保存准则;
+   * 不给表示关闭:这两节都没有,提示词里也不提写操作工具
+   */
+  memories?: readonly Memory[] | undefined
 }
 
-/** 组装系统提示:角色、时间与数据范围、检索策略、作答规则 */
+/** 记忆的使用与保存准则(只在注册了 save_memory / delete_memory 时给) */
+const MEMORY_RULES = `## 记忆的使用与保存
+- 回答时遵循上面记忆里的偏好(怎么组织答案、关注什么);记忆与工具查到的事实冲突时以工具结果为准,并向用户指出来。
+- 何时保存:用户陈述了关于自己的、之后还会用到的事实或偏好(负责什么、习惯怎么做、希望你怎么回答),或者明说要你记住,就用 save_memory 提出保存。一次性的问题内容、能从活动里查到的东西、密钥密码之类的敏感信息不要记。
+- 怎么写:内容写成一句自足的陈述,不依赖当前对话里的指代(不写「这个」「上面说的」)。已有相近的记忆时用 replaces 传它的短 id 去替换,不要再加一条;用户要你忘掉某条时用 delete_memory。
+- 先把用户的问题答完,再提出保存:在同一条消息里先写回答的文字,再调用工具。保存与删除都要用户确认,结果会回给你;被拒绝后不要再提同一条,接着把话说完即可。
+- [mem:短id] 只是记忆的编号,不是活动引用,不要当作 [[act:短id]] 来标注来源。`
+
+/** 组装系统提示:角色、时间与数据范围、检索策略、作答规则;memory 打开时加长期记忆与保存准则 */
 export function buildSystemPrompt(input: PromptInput): string {
   const projects = input.projects
     .slice(0, MAX_PROJECTS)
@@ -43,6 +59,12 @@ ${projects.length > 0 ? projects.join('\n') : '- (暂无)'}`,
 - 查不到就直接说查不到,并说明查过哪些关键词/时间范围。
 - 用用户提问的语言回答;引用原文时可保留原文语言。分点作答,简洁。`,
   ]
+  if (input.memories !== undefined) {
+    sections.push(
+      `## 关于用户的长期记忆\n以下是用户确认过的、跨会话有效的事实与偏好:\n${formatMemorySection(input.memories)}`,
+      MEMORY_RULES,
+    )
+  }
   if (input.sessionSummary !== undefined && input.sessionSummary !== '') {
     sections.push(`## 本会话早前对话的摘要\n${input.sessionSummary}`)
   }
