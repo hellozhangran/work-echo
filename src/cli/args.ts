@@ -2,7 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util'
 
 export interface CliArgs {
-  /** 子命令:setup / serve / status / ask / runs / list / search / eval / demo */
+  /** 子命令:setup / serve / status / ask / runs / list / search / eval / demo / mcp */
   command: string | undefined
   /** 子命令之后的位置参数 */
   positionals: string[]

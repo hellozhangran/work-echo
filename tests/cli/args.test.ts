@@ -132,4 +132,8 @@ describe('parseCliArgs', () => {
     })
     expect(parseCliArgs(['demo', 'init']).dir).toBeUndefined()
   })
+
+  it('mcp:没有自己的参数', () => {
+    expect(parseCliArgs(['mcp'])).toMatchObject({ command: 'mcp', positionals: [], help: false })
+  })
 })

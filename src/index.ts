@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { serve as serveHttp } from '@hono/node-server'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { Hono } from 'hono'
 import pkg from '../package.json' with { type: 'json' }
 import type { AgentDeps } from './agent/loop.js'
@@ -21,6 +22,7 @@ import {
 } from './cli/commands.js'
 import { DEMO_USAGE, runDemoInit } from './cli/demo.js'
 import { runEval } from './cli/eval.js'
+import { runMcp } from './cli/mcp.js'
 import { type ServeListener, runServe } from './cli/serve.js'
 import { assertPort, loadConfig, loadDotEnv } from './config/index.js'
 import type { EchoConfig } from './config/types.js'
@@ -80,6 +82,9 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
     --verbose           打印每条用例的答案原文(不进报告)
   demo init           把虚构演示数据载入一个独立的数据目录(时间平移到最近),之后用它跑 serve / ask
     --dir <路径>        目标目录(默认 ~/.wecho-demo;已存在且非空时报错)
+  mcp                 以 MCP server(stdio)运行,让 Claude Code / Cursor 等外部 Agent 查工作记忆;
+                      只提供 5 个只读工具,不采集、不提炼、不调 LLM,可与 serve 同时运行。
+                      由 MCP 客户端拉起(配置见 README),数据目录沿用 WECHO_DATA_DIR
 
 setup / serve 通用:
   --rule              强制规则提炼,不调 LLM、不补历史
@@ -265,6 +270,32 @@ async function serveCommand(
   )
 }
 
+/**
+ * mcp:接 stdio 传输与退出触发,其余交给 runMcp(库由它关闭)。
+ * 这条路径上 stdout 只给协议用,日志全部写 stderr;不拿 ingest 锁、不解析任何模型。
+ */
+async function mcpCommand(config: EchoConfig): Promise<void> {
+  // 兜底:万一哪个依赖往 console.log / info / debug 打日志,也改道 stderr,不污染协议流
+  console.log = console.error
+  console.info = console.error
+  console.debug = console.error
+  await runMcp({
+    store: createSqliteStore(config.paths.dbFile),
+    version: pkg.version,
+    dataDir: config.paths.dataDir,
+    toolTimeoutMs: config.agent.toolTimeoutMs,
+    transport: new StdioServerTransport(),
+    onExit: (handler) => {
+      process.once('SIGINT', handler)
+      process.once('SIGTERM', handler)
+      // SDK 的 stdio 传输不监听 stdin 结束,这里自己接:客户端关掉 stdin 即退出
+      process.stdin.once('end', handler)
+      process.stdin.once('close', handler)
+    },
+    log: (line) => console.error(line),
+  })
+}
+
 async function main(argv: readonly string[]): Promise<void> {
   const processStartedAt = new Date()
   const args = parseCliArgs(argv)
@@ -324,6 +355,12 @@ async function main(argv: readonly string[]): Promise<void> {
       io,
     )
     if (code !== 0) process.exitCode = code
+    return
+  }
+
+  // mcp 自己开库、自己关库,stdout 留给协议
+  if (args.command === 'mcp') {
+    await mcpCommand(config)
     return
   }
 
