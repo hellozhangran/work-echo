@@ -1,57 +1,28 @@
 // 检索层:Agent 与 CLI 共用的活动检索接口(spec 0008)。
-// 当前实现是 FTS5 关键词检索;P1 的向量 + RRF 混合检索是同一接口的另一个实现(ADR 0006)。
-import type { Activity } from '../core/types.js'
+// 两个实现:FTS5 关键词检索,以及关键词 + 向量按 RRF 融合的混合检索(spec 0014,ADR 0006);createRetriever 按配置选。
+import type { RetrievalSettings } from '../config/types.js'
 import type { Store } from '../store/types.js'
+import { localDayEnd, localDayStart } from './dates.js'
+import { type Embedder, createOllamaEmbedder } from './embedder.js'
+import { type HybridOptions, createHybridRetriever } from './hybrid.js'
 import { buildMatchQuery } from './segment.js'
+import {
+  DEFAULT_SEARCH_LIMIT,
+  MAX_SEARCH_LIMIT,
+  type Retriever,
+  type SearchHit,
+  type SearchQuery,
+} from './types.js'
 
+export { localDayEnd, localDayStart } from './dates.js'
 export { buildMatchQuery, segmentText } from './segment.js'
-
-/** 默认返回条数与上限 */
-export const DEFAULT_SEARCH_LIMIT = 10
-export const MAX_SEARCH_LIMIT = 50
-
-export interface SearchQuery {
-  /** 检索词,空白分隔多个词,词之间 OR */
-  query: string
-  /** 本地日期 YYYY-MM-DD,含当天 */
-  from?: string | undefined
-  /** 本地日期 YYYY-MM-DD,含当天 */
-  to?: string | undefined
-  /** 项目路径包含匹配 */
-  project?: string | undefined
-  /** 默认 10,上限 50 */
-  limit?: number | undefined
-}
-
-export interface SearchHit {
-  activity: Activity
-  /** 相关度,越大越相关 */
-  score: number
-}
-
-export interface Retriever {
-  search(query: SearchQuery): Promise<SearchHit[]>
-}
-
-/** 本地日期 YYYY-MM-DD → 当天 00:00 的 epoch 毫秒;格式不对报错 */
-export function localDayStart(date: string, label = '日期'): number {
-  const start = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00`) : undefined
-  if (start === undefined || Number.isNaN(start.getTime())) {
-    throw new Error(`无效${label}: ${date},应为 YYYY-MM-DD`)
-  }
-  return start.getTime()
-}
-
-/** 本地日期 YYYY-MM-DD → 次日 00:00 的 epoch 毫秒(用作不含上界,实现「含当天」) */
-export function localDayEnd(date: string, label = '日期'): number {
-  const start = new Date(localDayStart(date, label))
-  // 用日历加一天而不是 +24h,避开夏令时切换日
-  return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime()
-}
+export { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT } from './types.js'
+export type { Retriever, RetrieverMode, SearchHit, SearchQuery } from './types.js'
 
 /** 关键词检索:构造 FTS 查询,拆不出词直接返回空,不查库 */
 export function createKeywordRetriever(store: Store): Retriever {
   return {
+    mode: 'keyword',
     async search(q: SearchQuery): Promise<SearchHit[]> {
       const fromMs = q.from !== undefined ? localDayStart(q.from, ' from 日期') : undefined
       const toMs = q.to !== undefined ? localDayEnd(q.to, ' to 日期') : undefined
@@ -61,4 +32,41 @@ export function createKeywordRetriever(store: Store): Retriever {
       return store.searchActivitiesFts({ match, fromMs, toMs, project: q.project, limit })
     },
   }
+}
+
+/** 按 retrieval 配置建 Ollama Embedder */
+export function createConfiguredEmbedder(settings: RetrievalSettings): Embedder {
+  return createOllamaEmbedder({
+    baseUrl: settings.embedding.baseUrl,
+    model: settings.embedding.model,
+    queryTimeoutMs: settings.embedTimeoutMs,
+  })
+}
+
+export interface CreateRetrieverOptions {
+  /** 不给则按配置建 Ollama Embedder(测试注入假的) */
+  embedder?: Embedder | undefined
+  log?: HybridOptions['log']
+  now?: HybridOptions['now']
+}
+
+/**
+ * 按配置选检索实现:mode 为 keyword,或向量扩展不可用 → 关键词检索(不创建 Embedder、不请求 Ollama);
+ * 否则混合检索(Ollama 不可用时它自己退回关键词)。
+ */
+export function createRetriever(
+  store: Store,
+  settings: RetrievalSettings,
+  opts: CreateRetrieverOptions = {},
+): Retriever {
+  if (settings.mode === 'keyword' || !store.vectorSupport().available) {
+    return createKeywordRetriever(store)
+  }
+  return createHybridRetriever(store, opts.embedder ?? createConfiguredEmbedder(settings), {
+    candidates: settings.candidates,
+    rrfK: settings.rrfK,
+    minSimilarity: settings.minSimilarity,
+    log: opts.log,
+    now: opts.now,
+  })
 }

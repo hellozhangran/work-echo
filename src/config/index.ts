@@ -8,6 +8,7 @@ import type {
   IngestSettings,
   LlmSettings,
   LogLevel,
+  RetrievalSettings,
   ServerSettings,
   SourceRoots,
 } from './types.js'
@@ -205,6 +206,93 @@ function pickSources(parsed: unknown): SourceRoots {
   return result
 }
 
+export const DEFAULT_RETRIEVAL: RetrievalSettings = {
+  mode: 'auto',
+  embedding: { baseUrl: 'http://127.0.0.1:11434', model: 'qwen3-embedding:0.6b' },
+  embedTimeoutMs: 2000,
+  candidates: 50,
+  rrfK: 60,
+  minSimilarity: 0.35,
+}
+
+/** retrieval 段里数值键的取值范围;integer 为 true 的必须是整数 */
+const RETRIEVAL_NUMBERS: {
+  key: 'embedTimeoutMs' | 'candidates' | 'rrfK' | 'minSimilarity'
+  min: number
+  max: number
+  integer: boolean
+}[] = [
+  { key: 'embedTimeoutMs', min: 1, max: 600_000, integer: true },
+  { key: 'candidates', min: 1, max: 500, integer: true },
+  { key: 'rrfK', min: 1, max: 10_000, integer: true },
+  { key: 'minSimilarity', min: -1, max: 1, integer: false },
+]
+
+/** 是否 http(s) 地址 */
+function isHttpUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    const { protocol } = new URL(value)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/** retrieval 段:缺省取默认值;配了但不合法直接报错(同 ingest 段) */
+function pickRetrieval(parsed: unknown): RetrievalSettings {
+  const retrieval = section(parsed, 'retrieval')
+  const result: RetrievalSettings = {
+    ...DEFAULT_RETRIEVAL,
+    embedding: { ...DEFAULT_RETRIEVAL.embedding },
+  }
+  if (retrieval === undefined) return result
+  const { mode } = retrieval
+  if (mode !== undefined) {
+    if (mode !== 'auto' && mode !== 'keyword') {
+      throw new Error(
+        `config.json 的 retrieval.mode 必须是 auto 或 keyword,拿到: ${JSON.stringify(mode)}`,
+      )
+    }
+    result.mode = mode
+  }
+  const embedding = section(retrieval, 'embedding')
+  if (embedding?.baseUrl !== undefined) {
+    if (!isHttpUrl(embedding.baseUrl)) {
+      throw new Error(
+        `config.json 的 retrieval.embedding.baseUrl 必须是 http(s) 地址,拿到: ${JSON.stringify(embedding.baseUrl)}`,
+      )
+    }
+    result.embedding.baseUrl = embedding.baseUrl
+  }
+  if (embedding?.model !== undefined) {
+    if (typeof embedding.model !== 'string' || embedding.model.trim() === '') {
+      throw new Error(
+        `config.json 的 retrieval.embedding.model 必须是模型名,拿到: ${JSON.stringify(embedding.model)}`,
+      )
+    }
+    result.embedding.model = embedding.model
+  }
+  for (const { key, min, max, integer } of RETRIEVAL_NUMBERS) {
+    const value = retrieval[key]
+    if (value === undefined) continue
+    const valid =
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      value >= min &&
+      value <= max &&
+      (!integer || Number.isInteger(value))
+    if (!valid) {
+      const kind = integer ? '整数' : '数'
+      throw new Error(
+        `config.json 的 retrieval.${key} 必须是 ${min}~${max} 的${kind},拿到: ${String(value)}`,
+      )
+    }
+    result[key] = value
+  }
+  return result
+}
+
 /** 读 config.json 的 llm 段:文件不存在返回空;JSON 非法报错 */
 export function loadLlmSettings(file: string): LlmSettings {
   return pickLlm(readConfigFile(file))
@@ -215,7 +303,7 @@ export function loadIngestSettings(file: string): IngestSettings {
   return pickIngest(readConfigFile(file))
 }
 
-/** 汇总配置:数据目录、日志级别、config.json 里的 LLM 分档与 ingest / agent / server 参数 */
+/** 汇总配置:数据目录、日志级别、config.json 里的 LLM 分档与 ingest / agent / server / retrieval 参数 */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EchoConfig {
   const dataDir =
     env.WECHO_DATA_DIR ??
@@ -233,5 +321,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EchoConfig {
     agent: pickAgent(parsed),
     server: pickServer(parsed),
     sources: pickSources(parsed),
+    retrieval: pickRetrieval(parsed),
   }
 }

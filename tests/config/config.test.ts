@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_AGENT,
   DEFAULT_INGEST,
+  DEFAULT_RETRIEVAL,
   DEFAULT_SERVER,
   assertPort,
   loadConfig,
@@ -203,6 +204,68 @@ describe('loadIngestSettings', () => {
     for (const bad of [{ claude: 1 }, { codex: '' }]) {
       writeFileSync(file, JSON.stringify({ sources: bad }))
       expect(() => loadConfig(env), JSON.stringify(bad)).toThrow(/sources\./)
+    }
+  })
+
+  it('retrieval 段:默认值、部分覆盖、非法值报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    const file = join(dir, 'config.json')
+    const env = { WECHO_DATA_DIR: dir }
+    expect(loadConfig(env).retrieval).toEqual(DEFAULT_RETRIEVAL)
+    expect(DEFAULT_RETRIEVAL).toMatchObject({
+      mode: 'auto',
+      embedding: { baseUrl: 'http://127.0.0.1:11434', model: 'qwen3-embedding:0.6b' },
+      embedTimeoutMs: 2000,
+      candidates: 50,
+      rrfK: 60,
+      minSimilarity: 0.35,
+    })
+
+    writeFileSync(
+      file,
+      JSON.stringify({
+        retrieval: {
+          mode: 'keyword',
+          embedding: { model: 'other-embed' },
+          embedTimeoutMs: 500,
+          minSimilarity: 0.25,
+        },
+      }),
+    )
+    const picked = loadConfig(env).retrieval
+    expect(picked).toEqual({
+      ...DEFAULT_RETRIEVAL,
+      mode: 'keyword',
+      embedding: { baseUrl: 'http://127.0.0.1:11434', model: 'other-embed' },
+      embedTimeoutMs: 500,
+      minSimilarity: 0.25,
+    })
+    // 覆盖不会改到默认值对象
+    expect(DEFAULT_RETRIEVAL.embedding.model).toBe('qwen3-embedding:0.6b')
+
+    writeFileSync(
+      file,
+      JSON.stringify({ retrieval: { embedding: { baseUrl: 'http://10.0.0.5:11434' }, rrfK: 10 } }),
+    )
+    expect(loadConfig(env).retrieval.embedding.baseUrl).toBe('http://10.0.0.5:11434')
+    expect(loadConfig(env).retrieval.rrfK).toBe(10)
+
+    for (const bad of [
+      { mode: 'hybrid' },
+      { embedding: { baseUrl: 'localhost:11434' } },
+      { embedding: { baseUrl: 42 } },
+      { embedding: { model: '' } },
+      { embedding: { model: 3 } },
+      { embedTimeoutMs: 0 },
+      { embedTimeoutMs: 1.5 },
+      { candidates: 0 },
+      { candidates: 501 },
+      { rrfK: 0 },
+      { minSimilarity: 1.5 },
+      { minSimilarity: '0.3' },
+    ]) {
+      writeFileSync(file, JSON.stringify({ retrieval: bad }))
+      expect(() => loadConfig(env), JSON.stringify(bad)).toThrow(/retrieval\./)
     }
   })
 

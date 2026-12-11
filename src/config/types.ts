@@ -56,6 +56,29 @@ export interface ServerSettings {
   maxConcurrentRuns: number
 }
 
+/** 检索方式:auto = 能用向量就混合(关键词 + 向量),不能就只用关键词;keyword = 只用关键词,不碰向量 */
+export type RetrievalMode = 'auto' | 'keyword'
+
+/** config.json 的 retrieval 段(spec 0014),均有默认值 */
+export interface RetrievalSettings {
+  /** 默认 auto */
+  mode: RetrievalMode
+  embedding: {
+    /** Ollama 地址,默认 http://127.0.0.1:11434;改成非本机地址意味着活动文本会发到那台机器 */
+    baseUrl: string
+    /** embedding 模型,默认 qwen3-embedding:0.6b;换了之后向量会重新生成 */
+    model: string
+  }
+  /** 单次查询向量化的超时(毫秒),默认 2000 */
+  embedTimeoutMs: number
+  /** 关键词 / 向量两路各取的候选数,默认 50 */
+  candidates: number
+  /** RRF 融合的 k,默认 60 */
+  rrfK: number
+  /** 向量候选的余弦相似度下限(-1~1),低于它的不进融合;取值依据见 spec 0014 design「真机验收记录」 */
+  minSimilarity: number
+}
+
 /**
  * config.json 的 sources 段(spec 0012 实现期补充):采集源的根目录,不配则用各采集器的默认目录
  * (~/.claude/projects、~/.codex/sessions)。演示数据目录用它把采集源指向目录内的演示 session。
@@ -78,4 +101,6 @@ export interface EchoConfig {
   server: ServerSettings
   /** 采集源根目录(来自 config.json,未配为空对象 = 各采集器默认目录) */
   sources: SourceRoots
+  /** 检索参数(来自 config.json,未配取默认值) */
+  retrieval: RetrievalSettings
 }
