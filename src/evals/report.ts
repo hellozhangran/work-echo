@@ -80,7 +80,7 @@ function pad(n: number): string {
 }
 
 /** 本地时间 YYYY-MM-DD HH:mm:ss */
-function localTime(d: Date): string {
+export function localTime(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
@@ -124,7 +124,7 @@ const TYPE_LABEL: Record<E2eCaseType, string> = {
 }
 
 /** Markdown 表格 */
-function table(header: string[], rows: string[][]): string[] {
+export function table(header: string[], rows: string[][]): string[] {
   return [
     `| ${header.join(' | ')} |`,
     `| ${header.map(() => '---').join(' | ')} |`,
@@ -361,15 +361,25 @@ export function renderMarkdown(report: EvalReport): string {
   return `${lines.join('\n')}\n`
 }
 
-/** 把报告写到 dir(不存在则创建)下的 <时间>-<评测集名>.json 与同名 .md;同名已存在时加序号 */
-export function writeReport(dir: string, report: EvalReport): { jsonFile: string; mdFile: string } {
+/** 把一份报告的 JSON 与 Markdown 写到 dir(不存在则创建)下的 <base>.json 与同名 .md;同名已存在时加序号 */
+export function writeReportFiles(
+  dir: string,
+  base: string,
+  data: unknown,
+  markdown: string,
+): { jsonFile: string; mdFile: string } {
   mkdirSync(dir, { recursive: true })
-  const base = reportBaseName(new Date(report.meta.startedAt), report.meta.dataset)
   let name = base
   for (let n = 2; existsSync(join(dir, `${name}.json`)); n += 1) name = `${base}-${n}`
   const jsonFile = join(dir, `${name}.json`)
   const mdFile = join(dir, `${name}.md`)
-  writeFileSync(jsonFile, `${JSON.stringify(report, null, 2)}\n`)
-  writeFileSync(mdFile, renderMarkdown(report))
+  writeFileSync(jsonFile, `${JSON.stringify(data, null, 2)}\n`)
+  writeFileSync(mdFile, markdown)
   return { jsonFile, mdFile }
+}
+
+/** 把评测报告写到 dir 下的 <时间>-<评测集名>.json 与同名 .md */
+export function writeReport(dir: string, report: EvalReport): { jsonFile: string; mdFile: string } {
+  const base = reportBaseName(new Date(report.meta.startedAt), report.meta.dataset)
+  return writeReportFiles(dir, base, report, renderMarkdown(report))
 }

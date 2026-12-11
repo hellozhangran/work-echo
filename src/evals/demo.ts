@@ -30,6 +30,8 @@ export interface DemoPaths {
   snapshotFile: string
   /** 演示评测集 */
   datasetFile: string
+  /** 评审器校准集(spec 0016) */
+  calibrationFile: string
 }
 
 /** 由演示数据根目录得到各路径 */
@@ -39,6 +41,7 @@ export function demoPaths(root: string): DemoPaths {
     sessionsDir: join(root, 'sessions'),
     snapshotFile: join(root, 'activities.json'),
     datasetFile: join(root, 'dataset.jsonl'),
+    calibrationFile: join(root, 'judge-calibration.jsonl'),
   }
 }
 

@@ -24,6 +24,7 @@ import {
 } from './cli/commands.js'
 import { DEMO_USAGE, runDemoInit } from './cli/demo.js'
 import { runEval } from './cli/eval.js'
+import { runJudgeCheckCommand } from './cli/judge-check.js'
 import { runMcp } from './cli/mcp.js'
 import { runMemory } from './cli/memory.js'
 import { type ServeListener, runServe } from './cli/serve.js'
@@ -103,6 +104,11 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
                       附加指标,不影响「通过」
     --judge-model <值>  指定 judge 档模型(也可用 WECHO_JUDGE_MODEL 或 config.json 的 llm.judge;
                       不配则跟随 chat 档,建议配成与作答不同的模型)
+  eval judge-check    量评审器准不准:在仓库里人工标注的校准集(虚构)上跑评审,
+                      输出每个维度与标注的一致率和不一致的样本;报告写到数据目录的 evals/
+    --judge-model <值>  指定 judge 档模型
+    --limit <n>         只跑前 n 条样本
+    --verbose           逐条打印评审理由
   demo init           把虚构演示数据载入一个独立的数据目录(时间平移到最近),之后用它跑 serve / ask
     --dir <路径>        目标目录(默认 ~/.wecho-demo;已存在且非空时报错)
   mcp                 以 MCP server(stdio)运行,让 Claude Code / Cursor 等外部 Agent 查工作记忆;
@@ -440,6 +446,24 @@ async function main(argv: readonly string[]): Promise<void> {
       },
       io,
     )
+    return
+  }
+  if (args.command === 'eval' && args.positionals[0] === 'judge-check') {
+    const code = await runJudgeCheckCommand(
+      {
+        demoRoot: DEMO_ROOT,
+        dataDir: config.paths.dataDir,
+        judgeModel: getLlmModel('judge', {
+          config: config.llm,
+          override: args.judgeModel,
+          onNotice: io.log,
+        }),
+        gitCommit: gitCommit(REPO_ROOT),
+      },
+      { limit: args.limit, concurrency: args.concurrency, verbose: args.verbose },
+      io,
+    )
+    if (code !== 0) process.exitCode = code
     return
   }
   if (args.command === 'eval') {
