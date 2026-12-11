@@ -15,6 +15,7 @@ import {
   readRaw,
   searchActivities,
 } from './activities.js'
+import { ToolError } from './format.js'
 import { deleteMemory, saveMemory } from './memory.js'
 import { createRefineTool } from './refine.js'
 import type { AgentTool, ToolContext } from './types.js'
@@ -52,9 +53,15 @@ export interface ToolRegistry {
   validateArgs(name: string, args: unknown): unknown
 }
 
-/** 失败结果 */
-function failure(message: string): ToolExecution {
-  return { content: message, refs: [], summary: message.slice(0, 80), isError: true }
+/** 失败结果:摘要默认取错误信息的前 80 字符 */
+function failure(message: string, summary: string = message.slice(0, 80)): ToolExecution {
+  return { content: message, refs: [], summary, isError: true }
+}
+
+/** 工具抛出的错误 → 失败结果:工具自带摘要(ToolError,英文提问时是英文)就用它,否则按默认 */
+function thrownFailure(error: unknown): ToolExecution {
+  const message = error instanceof Error ? error.message : String(error)
+  return failure(message, error instanceof ToolError ? error.summary : undefined)
 }
 
 /** 超时竞速:到点 reject,不等工具本身结束 */
@@ -103,7 +110,7 @@ export function createToolRegistry(tools: AgentTool[]): ToolRegistry {
         const out = await withTimeout(tool.execute(args as never, ctx), timeoutMs)
         return { ...out, isError: false }
       } catch (error: unknown) {
-        return failure(error instanceof Error ? error.message : String(error))
+        return thrownFailure(error)
       }
     },
 
@@ -122,10 +129,7 @@ export function createToolRegistry(tools: AgentTool[]): ToolRegistry {
             : `${call.name} ${JSON.stringify(checked.args)}`
         return { ok: true, args: checked.args, summary }
       } catch (error: unknown) {
-        return {
-          ok: false,
-          failure: failure(error instanceof Error ? error.message : String(error)),
-        }
+        return { ok: false, failure: thrownFailure(error) }
       }
     },
 

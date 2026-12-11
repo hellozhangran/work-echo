@@ -9,11 +9,14 @@ import {
   activityLine,
   clipText,
   clipWithNotice,
+  countEn,
   joinLinesWithin,
   localDate,
   localDateTime,
   normalizeShortId,
   projectName,
+  summaryOf,
+  toolError,
 } from './format.js'
 import type { AgentTool, ToolContext } from './types.js'
 
@@ -25,7 +28,11 @@ async function mustGetActivity(ctx: ToolContext, id: string): Promise<Activity> 
   const shortId = normalizeShortId(id)
   const activity = await ctx.store.getActivityByShortId(shortId)
   if (activity === undefined) {
-    throw new Error(`找不到短 id 为 ${shortId} 的活动,请用检索结果里的短 id`)
+    throw toolError(
+      ctx.lang,
+      `找不到短 id 为 ${shortId} 的活动,请用检索结果里的短 id`,
+      `not found: [act:${shortId}]`,
+    )
   }
   return activity
 }
@@ -60,12 +67,15 @@ export const searchActivities: AgentTool<typeof searchParams> = {
       project: args.project,
       limit: args.limit ?? 8,
     })
-    if (hits.length === 0) return { content: '没有命中', refs: [], summary: '命中 0 条' }
+    // summary 跟随提问语言(下同);content 是回给模型的,不变
+    if (hits.length === 0) {
+      return { content: '没有命中', refs: [], summary: summaryOf(ctx.lang, '命中 0 条', '0 hits') }
+    }
     const { text, shown } = joinLinesWithin(hits.map((h) => activityLine(h.activity)))
     return {
       content: text,
       refs: hits.slice(0, shown).map((h) => h.activity.id),
-      summary: `命中 ${hits.length} 条`,
+      summary: summaryOf(ctx.lang, `命中 ${hits.length} 条`, countEn(hits.length, 'hit')),
     }
   },
 }
@@ -101,7 +111,11 @@ export const listActivities: AgentTool<typeof listParams> = {
     return {
       content: total === 0 ? '该范围内没有活动' : `${text}\n${footer}`,
       refs: activities.slice(0, shown).map((a) => a.id),
-      summary: `共 ${total} 条,显示 ${shown} 条`,
+      summary: summaryOf(
+        ctx.lang,
+        `共 ${total} 条,显示 ${shown} 条`,
+        `${total} total, showing ${shown}`,
+      ),
     }
   },
 }
@@ -162,22 +176,32 @@ export const readRaw: AgentTool<typeof readRawParams> = {
           ? `${actRef(a)} 共 ${raws.length} 个提交(turn 传序号可看该提交的说明与改动文件):\n${text}`
           : `${actRef(a)} 共 ${raws.length} 轮:\n${text}`,
         refs: [a.id],
-        summary: git ? `${raws.length} 个提交清单` : `${raws.length} 轮清单`,
+        summary: summaryOf(
+          ctx.lang,
+          git ? `${raws.length} 个提交清单` : `${raws.length} 轮清单`,
+          `${countEn(raws.length, git ? 'commit' : 'turn')} listed`,
+        ),
       }
     }
     const raw = raws[args.turn - 1]
     if (raw === undefined) {
-      throw new Error(
+      throw toolError(
+        ctx.lang,
         git
           ? `该活动只有 ${raws.length} 个提交,turn 超出范围`
           : `该活动只有 ${raws.length} 轮,turn 超出范围`,
+        `turn ${args.turn} out of range (${countEn(raws.length, git ? 'commit' : 'turn')})`,
       )
     }
     const heading = git ? `第 ${args.turn} 个提交` : `第 ${args.turn} 轮`
     return {
       content: `${actRef(a)} ${heading}(${localDateTime(raw.timestamp)}):\n${clipWithNotice(raw.content, args.maxChars ?? 3000)}`,
       refs: [a.id],
-      summary: git ? `第 ${args.turn} 个提交的原文` : `第 ${args.turn} 轮原文`,
+      summary: summaryOf(
+        ctx.lang,
+        git ? `第 ${args.turn} 个提交的原文` : `第 ${args.turn} 轮原文`,
+        `raw text of ${git ? 'commit' : 'turn'} ${args.turn}`,
+      ),
     }
   },
 }
@@ -190,8 +214,13 @@ export const listProjects: AgentTool<typeof noParams> = {
   parameters: noParams,
   async execute(_args, ctx) {
     const projects = await ctx.store.listProjects()
-    if (projects.length === 0)
-      return { content: '还没有任何项目的活动', refs: [], summary: '0 个项目' }
+    if (projects.length === 0) {
+      return {
+        content: '还没有任何项目的活动',
+        refs: [],
+        summary: summaryOf(ctx.lang, '0 个项目', '0 projects'),
+      }
+    }
     const lines = projects.map(
       (p) =>
         `${projectName(p.project)}  ${p.project}  ${p.activityCount} 条  最近 ${localDate(p.lastActivityAt)}`,
@@ -199,7 +228,11 @@ export const listProjects: AgentTool<typeof noParams> = {
     return {
       content: joinLinesWithin(lines).text,
       refs: [],
-      summary: `${projects.length} 个项目`,
+      summary: summaryOf(
+        ctx.lang,
+        `${projects.length} 个项目`,
+        countEn(projects.length, 'project'),
+      ),
     }
   },
 }

@@ -3,7 +3,14 @@ import { Type } from '@earendil-works/pi-ai'
 import { hashGroup } from '../../core/normalize.js'
 import type { Refiner } from '../../ingest/refiner/types.js'
 import type { Store } from '../../store/types.js'
-import { activityLine, joinLinesWithin, normalizeShortId } from './format.js'
+import {
+  activityLine,
+  countEn,
+  joinLinesWithin,
+  normalizeShortId,
+  summaryOf,
+  toolError,
+} from './format.js'
 import type { AgentTool, GroupRefiner } from './types.js'
 
 /** 每次运行最多按需提炼的次数 */
@@ -31,30 +38,53 @@ export function createRefineTool(used = 0): AgentTool<typeof params> {
     description: `把一条规则摘要的活动所在 session 用 LLM 重新提炼,得到更完整的标题/概要/经过。会产生费用,每次提问最多 ${MAX_REFINES_PER_RUN} 次;重提炼后短 id 会变,请使用返回的新短 id。`,
     parameters: params,
     async execute(args, ctx) {
-      if (ctx.refineGroup === undefined) throw new Error('没有可用的 batch 档模型,不能按需提炼')
+      // 各处的英文只是给人看的摘要(英文提问时);错误信息与 content 回给模型,保持中文
+      if (ctx.refineGroup === undefined) {
+        throw toolError(
+          ctx.lang,
+          '没有可用的 batch 档模型,不能按需提炼',
+          'no batch model available',
+        )
+      }
       const shortId = normalizeShortId(args.id)
       const activity = await ctx.store.getActivityByShortId(shortId)
-      if (activity === undefined) throw new Error(`找不到短 id 为 ${shortId} 的活动`)
+      if (activity === undefined) {
+        throw toolError(ctx.lang, `找不到短 id 为 ${shortId} 的活动`, `not found: [act:${shortId}]`)
+      }
       if (!activity.refinedBy.startsWith('rule')) {
         return {
           content: `[act:${shortId}] 已经是 LLM 摘要,无需重新提炼,用 get_activity 看详情即可`,
           refs: [activity.id],
-          summary: '已是 LLM 摘要',
+          summary: summaryOf(ctx.lang, '已是 LLM 摘要', 'already an LLM summary'),
         }
       }
       if (count >= MAX_REFINES_PER_RUN) {
-        throw new Error(`本次提问的按需提炼次数(${MAX_REFINES_PER_RUN})已用完,请基于现有信息作答`)
+        throw toolError(
+          ctx.lang,
+          `本次提问的按需提炼次数(${MAX_REFINES_PER_RUN})已用完,请基于现有信息作答`,
+          `refine limit reached (${MAX_REFINES_PER_RUN})`,
+        )
       }
       count += 1
       const raws = await ctx.store.getRawsByIds(activity.rawIds.slice(0, 1))
       const groupId = raws[0]?.groupId
-      if (groupId === undefined) throw new Error('该活动的原始记录已不存在,无法重新提炼')
+      if (groupId === undefined) {
+        throw toolError(
+          ctx.lang,
+          '该活动的原始记录已不存在,无法重新提炼',
+          'raw records no longer exist',
+        )
+      }
       const result = await ctx.refineGroup(activity.source, groupId)
       const { text, shown } = joinLinesWithin(result.activities.map(activityLine))
       return {
         content: `重新提炼完成,该 session 现有 ${result.activities.length} 条活动:\n${text}`,
         refs: result.activities.slice(0, shown).map((a) => a.id),
-        summary: `重提炼得到 ${result.activities.length} 条`,
+        summary: summaryOf(
+          ctx.lang,
+          `重提炼得到 ${result.activities.length} 条`,
+          `re-refined into ${countEn(result.activities.length, 'activity', 'activities')}`,
+        ),
         usage: result.usage,
       }
     },

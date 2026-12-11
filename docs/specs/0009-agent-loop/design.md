@@ -83,6 +83,8 @@ interface ToolContext { store; retriever; refineGroup?; now(); signal }
 - 日期参数是本地日期 `YYYY-MM-DD`,含端点。
 - 每个工具的 `content` 上限 6000 字符,超出截断并写明「已截断,还有 X 字符 / X 条」,让模型知道可以翻页或缩小范围。
 - `refs` 是本次结果里出现的活动 id,用于引用校验和事件。
+- `summary` 跟随提问语言(中 / 英):Loop 把 `detectQuestionLanguage` 的结果放进 `ToolContext.lang`,英文提问时各工具给英文摘要
+  (如 `3 hits`),其余保持中文;`content` 不随语言变。注册表生成的失败摘要(未知工具、参数不合法、超时)不变。(2026-12-12 补)
 - 入参校验用 pi-ai 的 `validateToolCall`;未知工具名、校验失败、执行抛错、超时(默认 30 秒)都变成 `isError: true` 的工具结果回给模型。
 - 同一条模型消息里的多个工具调用按顺序串行执行。
 

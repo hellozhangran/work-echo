@@ -169,6 +169,155 @@ describe('工具', () => {
     expect(capped.content).toContain('已用完')
   })
 
+  describe('summary 跟随提问语言(content 不变)', () => {
+    /** 同一个调用分别按英文 / 中文 / 判断不出 / 没传语言各执行一次 */
+    async function inEach(name: string, args: Record<string, unknown>, base: ToolContext = ctx) {
+      const en = await run(name, args, { ...base, lang: 'en' })
+      const zh = await run(name, args, { ...base, lang: 'zh' })
+      const other = await run(name, args, { ...base, lang: 'other' })
+      const none = await run(name, args, base)
+      // 回给模型的 content 与引用不随语言变;判断不出 / 没传时与中文一致
+      expect(en.content).toBe(zh.content)
+      expect(en.refs).toEqual(zh.refs)
+      expect(en.isError).toBe(zh.isError)
+      expect(other).toEqual(zh)
+      expect(none).toEqual(zh)
+      return { en: en.summary, zh: zh.summary }
+    }
+
+    it('search_activities:命中数(英文分单复数)', async () => {
+      await seedActivity(store, 'g1', { title: '修复退款' })
+      expect(await inEach('search_activities', { query: '退款' })).toEqual({
+        en: '1 hit',
+        zh: '命中 1 条',
+      })
+      await seedActivity(store, 'g2', { title: '退款对账' })
+      expect(await inEach('search_activities', { query: '退款' })).toEqual({
+        en: '2 hits',
+        zh: '命中 2 条',
+      })
+      expect(await inEach('search_activities', { query: '不存在' })).toEqual({
+        en: '0 hits',
+        zh: '命中 0 条',
+      })
+    })
+
+    it('list_activities:总数与显示数', async () => {
+      await seedActivity(store, 'd1', { timestamp: new Date('2026-07-20T00:00:00') })
+      await seedActivity(store, 'd2', { timestamp: new Date('2026-07-21T23:59:00') })
+      const args = { from: '2026-07-20', to: '2026-07-21', limit: 1 }
+      expect(await inEach('list_activities', args)).toEqual({
+        en: '2 total, showing 1',
+        zh: '共 2 条,显示 1 条',
+      })
+      expect(await inEach('list_activities', { from: '2026-01-01', to: '2026-01-02' })).toEqual({
+        en: '0 total, showing 0',
+        zh: '共 0 条,显示 0 条',
+      })
+    })
+
+    it('get_activity:摘要是活动标题(数据内容),两种语言一样;不存在时英文是 not found', async () => {
+      const a = await seedActivity(store, 'g1', { title: '修复退款' })
+      expect(await inEach('get_activity', { id: a.shortId })).toEqual({
+        en: '修复退款',
+        zh: '修复退款',
+      })
+      expect(await inEach('get_activity', { id: 'ffffffffff' })).toEqual({
+        en: 'not found: [act:ffffffffff]',
+        zh: '找不到短 id 为 ffffffffff 的活动,请用检索结果里的短 id',
+      })
+    })
+
+    it('read_raw:清单、指定轮原文、越界(会话与 git 各一套措辞)', async () => {
+      const a = await seedActivity(store, 'g1')
+      expect(await inEach('read_raw', { id: a.shortId })).toEqual({
+        en: '2 turns listed',
+        zh: '2 轮清单',
+      })
+      expect(await inEach('read_raw', { id: a.shortId, turn: 2 })).toEqual({
+        en: 'raw text of turn 2',
+        zh: '第 2 轮原文',
+      })
+      expect(await inEach('read_raw', { id: a.shortId, turn: 3 })).toEqual({
+        en: 'turn 3 out of range (2 turns)',
+        zh: '该活动只有 2 轮,turn 超出范围',
+      })
+      const g = await seedGitActivity(store, 'repo1:2026-07-22', {}, [
+        ['aaa11111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'feat: 对账任务支持按商户分片'],
+      ])
+      expect(await inEach('read_raw', { id: g.shortId })).toEqual({
+        en: '1 commit listed',
+        zh: '1 个提交清单',
+      })
+      expect(await inEach('read_raw', { id: g.shortId, turn: 1 })).toEqual({
+        en: 'raw text of commit 1',
+        zh: '第 1 个提交的原文',
+      })
+      expect(await inEach('read_raw', { id: g.shortId, turn: 2 })).toEqual({
+        en: 'turn 2 out of range (1 commit)',
+        zh: '该活动只有 1 个提交,turn 超出范围',
+      })
+    })
+
+    it('list_projects:项目数(英文分单复数)', async () => {
+      expect(await inEach('list_projects', {})).toEqual({ en: '0 projects', zh: '0 个项目' })
+      await seedActivity(store, 'g1')
+      expect(await inEach('list_projects', {})).toEqual({ en: '1 project', zh: '1 个项目' })
+      await seedActivity(store, 'g2', { project: '/Users/me/code/other' })
+      expect(await inEach('list_projects', {})).toEqual({ en: '2 projects', zh: '2 个项目' })
+    })
+
+    it('refine_on_demand:已是 LLM 摘要、无模型、找不到、次数用完、重提炼结果', async () => {
+      const llm = await seedActivity(store, 'g2')
+      const rule = await seedActivity(store, 'g1', { refinedBy: 'rule:v2' })
+      const withRefiner = {
+        ...ctx,
+        refineGroup: createGroupRefiner(store, createRuleRefiner()),
+      }
+      expect(await inEach('refine_on_demand', { id: llm.shortId }, withRefiner)).toEqual({
+        en: 'already an LLM summary',
+        zh: '已是 LLM 摘要',
+      })
+      expect(await inEach('refine_on_demand', { id: rule.shortId })).toEqual({
+        en: 'no batch model available',
+        zh: '没有可用的 batch 档模型,不能按需提炼',
+      })
+      expect(await inEach('refine_on_demand', { id: 'ffffffffff' }, withRefiner)).toEqual({
+        en: 'not found: [act:ffffffffff]',
+        zh: '找不到短 id 为 ffffffffff 的活动',
+      })
+      // 次数用完:同一注册表(一次运行)已用 3 次
+      const capped = createToolRegistry(createDefaultTools({ refine: true, refinesUsed: 3 }))
+      const call = {
+        type: 'toolCall',
+        id: 't',
+        name: 'refine_on_demand',
+        arguments: { id: rule.shortId },
+      } as const
+      const cappedEn = await capped.execute(call, { ...withRefiner, lang: 'en' }, 1000)
+      const cappedZh = await capped.execute(call, withRefiner, 1000)
+      expect(cappedEn.summary).toBe('refine limit reached (3)')
+      expect(cappedEn.content).toBe(cappedZh.content)
+      expect(cappedZh.summary).toBe(cappedZh.content.slice(0, 80))
+      // 真正重提炼(会改数据,只能各跑一次):规则提炼器对这一组给出 1 条
+      const en = await run('refine_on_demand', { id: rule.shortId }, { ...withRefiner, lang: 'en' })
+      expect(en.summary).toBe('re-refined into 1 activity')
+      expect(en.content).toContain('重新提炼完成')
+      const rule2 = await seedActivity(store, 'g3', { refinedBy: 'rule:v2' })
+      const zh = await run('refine_on_demand', { id: rule2.shortId }, withRefiner)
+      expect(zh.summary).toBe('重提炼得到 1 条')
+    })
+
+    it('框架生成的失败摘要(未知工具、参数不合法)不随语言变', async () => {
+      const unknown = await inEach('no_such_tool', {})
+      expect(unknown.en).toBe(unknown.zh)
+      expect(unknown.zh).toContain('未知工具')
+      const invalid = await inEach('search_activities', { query: 'x', limit: 21 })
+      expect(invalid.en).toBe(invalid.zh)
+      expect(invalid.zh).toContain('参数不合法')
+    })
+  })
+
   it('混合检索时 search_activities 的描述多一句「支持语义与跨语言」,关键词检索时描述不变', () => {
     const plain = createDefaultTools({ refine: false })[0]
     const semantic = createDefaultTools({ refine: false, semantic: true })[0]

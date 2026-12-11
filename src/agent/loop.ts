@@ -326,6 +326,8 @@ async function createRuntime(state: RunState, opts: RunOptions): Promise<Runtime
       now,
       signal: opts.signal,
       sessionId: state.sessionId,
+      // 工具的 summary(给人看的一行)跟随提问语言;恢复运行时 state.question 取自该 run,判断结果不变
+      lang: language,
     },
     systemPrompt,
     language,

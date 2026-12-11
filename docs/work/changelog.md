@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### Fixed(2026-12-12,英文界面里的中文残留)
+- 工具结果的一行摘要(对话页步骤卡片右侧、Trace 页工具步下面那行)跟随提问语言:英文提问时是英文
+  (`3 hits`、`12 total, showing 12`、`2 turns listed`、`raw text of turn 2`、`1 project`、`re-refined into 2 activities`、
+  `saved [mem:xxx]` / `deleted [mem:xxx]`;工具自己报的错是 `not found: [act:xxx]`、`turn 3 out of range (2 turns)`、
+  `refine limit reached (3)` 之类),中文与判断不出语言的提问保持原来的中文。`ToolContext` 多一个可选的 `lang`,
+  Loop 用 `detectQuestionLanguage` 的结果传入(恢复运行时按该 run 的提问重新判断);MCP 不传,保持中文。
+  **只改给人看的 `summary`,回给模型的 `content` 没动**,系统提示没动,提示词版本仍是 v3;只读基线快照没变。
+  没改的:`get_activity` 的摘要是活动标题(数据内容);注册表生成的失败摘要(未知工具、参数不合法、超时)、
+  Loop 生成的(重复调用、熔断、用户拒绝、确认次数用完)、记忆层的校验错误与确认说明(「想记住:…」)仍是中文。
+- 英文界面的计数文案分单复数:原来是「Today **1** questions」。字典加了「计数词条」(按 `count` 选文案的函数,
+  中文不分单复数、同样写成函数以保持两边类型一致),改了这些:今日提问数(对话页页头、状态页)、步数(运行用量、Trace)、
+  时间线页头的活动 / 结果 / 项目数与每天的条数、记忆数、状态页原始记录的轮数 / 提交数与「组」。只有单测,没有真机验证。
+
 ### Added(2026-12-12,P2 git 提交采集 spec 0017)
 - git 提交采集:把本人的 git 提交也采成工作记忆(覆盖没经过 AI 会话的工作,并给出提交哈希、改动文件这类硬证据)。
   只采本人(仓库的 `user.email`,加上配置的 `authors`)的非合并提交;只存说明全文与改动文件的增删行数,**不存 diff**。只读,不对仓库执行任何会写入的命令。

@@ -10,7 +10,7 @@ export interface ToolOutput {
   content: string
   /** 结果里出现的活动 id(引用校验用) */
   refs: string[]
-  /** 给人看的一行(如「命中 8 条」) */
+  /** 给人看的一行(如「命中 8 条」);跟随提问语言,英文提问时是英文(如「8 hits」) */
   summary: string
   /** 工具自身的 LLM 用量(按需提炼),计入运行预算 */
   usage?: TokenUsage | undefined
@@ -36,6 +36,11 @@ export interface ToolContext {
    * 写操作工具用它做幂等键;没有它,注册表拒绝执行需确认的工具
    */
   approvalId?: string | undefined
+  /**
+   * 本次提问的语言(Loop 按提问判断后传入,取值同 prompt.ts 的 QuestionLanguage)。
+   * 只决定 summary(给人看的一行)用哪种语言:en 用英文,其余(含没传:MCP)用中文;content 不受它影响
+   */
+  lang?: 'zh' | 'en' | 'other' | undefined
 }
 
 export interface AgentTool<P extends TSchema = TSchema> {

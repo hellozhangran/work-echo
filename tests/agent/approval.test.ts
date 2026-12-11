@@ -220,6 +220,30 @@ describe('需确认的工具调用', () => {
     expect(run?.answer).toBe('好的,以后周报按项目分组。\n\n已经记下了。')
   })
 
+  it('英文提问:同意后从断点恢复执行的写操作,工具摘要是英文,回给模型的 content 仍是中文', async () => {
+    const { result, pending, deps, events, onEvent } = await untilWaiting(
+      [SAVE, answer('Noted.')],
+      'From now on, group my weekly report by project',
+    )
+    events.length = 0
+    await resolveApproval({
+      deps,
+      runId: result.runId,
+      approvalId: pending.id,
+      decision: 'approved',
+      onEvent,
+    })
+    const [memory] = await store.listMemories()
+    expect(events.find((e) => e.type === 'tool.result')).toMatchObject({
+      summary: `saved [mem:${memory?.shortId}]`,
+    })
+    const [step] = await toolSteps(store, result.runId)
+    expect(step).toMatchObject({
+      summary: `saved [mem:${memory?.shortId}]`,
+      content: `已保存 [mem:${memory?.shortId}]:周报按项目分组`,
+    })
+  })
+
   it('修改后同意:落库的是修改后的内容,模型被告知实际保存的内容,工具步标记 edited', async () => {
     const { result, pending, deps, events, onEvent, seen } = await untilWaiting([
       SAVE,

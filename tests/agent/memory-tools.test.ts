@@ -93,6 +93,34 @@ describe('记忆工具(save_memory / delete_memory)', () => {
     expect(out.refs).toEqual([])
   })
 
+  it('summary 跟随提问语言:英文提问时是英文,content 不变;没传语言保持中文', async () => {
+    const en: ToolContext = { ...ctx, lang: 'en' }
+    const saved = await run('save_memory', { content: '周报按项目分组' }, en)
+    const [m] = await store.listMemories()
+    expect(saved.summary).toBe(`saved [mem:${m?.shortId}]`)
+    expect(saved.content).toBe(`已保存 [mem:${m?.shortId}]:周报按项目分组`)
+    // 幂等重放与替换走的是同一个出口
+    expect((await run('save_memory', { content: '周报按项目分组' }, en)).summary).toBe(
+      `saved [mem:${m?.shortId}]`,
+    )
+    const replaced = await run(
+      'save_memory',
+      { content: '周报按时间顺序写', replaces: m?.shortId },
+      { ...en, approvalId: 'ap2' },
+    )
+    expect(replaced.summary).toBe(`saved [mem:${m?.shortId}]`)
+
+    const deleted = await run('delete_memory', { id: m?.shortId }, en)
+    expect(deleted.summary).toBe(`deleted [mem:${m?.shortId}]`)
+    expect(deleted.content).toBe(`已删除 [mem:${m?.shortId}]:周报按时间顺序写`)
+    // 已经不在了(恢复时重放):英文 / 中文
+    const gone = await run('delete_memory', { id: m?.shortId }, en)
+    expect(gone.summary).toBe('deleted')
+    const goneZh = await run('delete_memory', { id: m?.shortId })
+    expect(goneZh.summary).toBe('已删除')
+    expect(gone.content).toBe(goneZh.content)
+  })
+
   it('save_memory 幂等重放:同一个确认 id 再执行一次不会多写,返回同一条', async () => {
     const first = await run('save_memory', { content: '周报按项目分组' })
     const again = await run('save_memory', { content: '周报按项目分组' })

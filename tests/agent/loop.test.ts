@@ -365,6 +365,42 @@ describe('runAgent', () => {
     expect(await run('2026-11-12 ???')).toContain('预算已用尽')
   })
 
+  it('工具摘要跟随提问语言:英文提问的 tool.result 与落库步骤是英文摘要,content 仍是中文;中文 / 判断不出保持中文', async () => {
+    await seedActivity(store, 'g1', { title: 'refund 退款' })
+    /** 用一条提问跑「检索 → 列项目 → 作答」,返回事件里与落库的摘要、以及回给模型的工具结果 */
+    const run = async (question: string) => {
+      const { model, seen } = scriptedModel([
+        calls(['search_activities', { query: 'refund' }, 'c1'], ['list_projects', {}, 'c2']),
+        answer('done'),
+      ])
+      const events: AgentEvent[] = []
+      const r = await runAgent({
+        deps: agentDeps(store, model),
+        question,
+        onEvent: (e) => events.push(e),
+      })
+      const steps = (await store.listSteps(r.runId))
+        .filter((s) => s.kind === 'tool')
+        .map((s) => (s.payload as { summary?: string }).summary)
+      const fromEvents = events.flatMap((e) => (e.type === 'tool.result' ? [e.summary] : []))
+      const toModel = (seen[1]?.context.messages ?? []).flatMap((m) =>
+        m.role === 'toolResult' ? m.content.map((c) => (c.type === 'text' ? c.text : '')) : [],
+      )
+      return { steps, fromEvents, toModel }
+    }
+    const en = await run('What did I do on refunds?')
+    expect(en.fromEvents).toEqual(['1 hit', '1 project'])
+    expect(en.steps).toEqual(['1 hit', '1 project'])
+    const zh = await run('退款做了什么')
+    expect(zh.fromEvents).toEqual(['命中 1 条', '1 个项目'])
+    expect(zh.steps).toEqual(['命中 1 条', '1 个项目'])
+    const other = await run('2026-07-22 ???')
+    expect(other.steps).toEqual(['命中 1 条', '1 个项目'])
+    // 回给模型的工具结果不随语言变
+    expect(en.toModel).toEqual(zh.toModel)
+    expect(en.toModel).toHaveLength(2)
+  })
+
   it('按需提炼的用量计入运行预算', async () => {
     const a = await seedActivity(store, 'g1', { refinedBy: 'rule:v2' })
     const { model } = scriptedModel([
@@ -719,6 +755,41 @@ describe('resumeRun', () => {
     expect(r.citations.map((c) => c.activityId)).toEqual([a.id])
     expect(r.usage).toMatchObject({ steps: 2, inputTokens: 200, outputTokens: 40 })
     expect((await store.listSteps('r1')).map((s) => s.kind)).toEqual(['model', 'tool', 'model'])
+  })
+
+  it('恢复时工具摘要的语言按该 run 的提问重新判断:英文提问补执行的工具是英文摘要,中文提问保持中文', async () => {
+    await seedActivity(store, 'g1', { title: '退款' })
+    /** 取补执行的那个工具步的摘要 */
+    const resumedSummary = async (runId: string) => {
+      await store.addStep({
+        runId,
+        seq: 1,
+        kind: 'model',
+        payload: calls(['search_activities', { query: '退款' }, 'c1']),
+        inputTokens: 100,
+        outputTokens: 20,
+        costUsd: 0.001,
+        durationMs: 5,
+        createdAt: new Date(),
+      })
+      await store.updateRun(runId, { status: 'interrupted' })
+      const { model } = scriptedModel([answer('done')])
+      const r = await resumeRun({ deps: agentDeps(store, model), runId })
+      expect(r.status).toBe('completed')
+      const tool = (await store.listSteps(runId)).find((s) => s.kind === 'tool')
+      return (tool?.payload as { summary?: string } | undefined)?.summary
+    }
+    await store.createRun({
+      id: 'r-en',
+      sessionId: 's',
+      question: 'How was the refund bug fixed?',
+      model: 'deepseek/fake-chat',
+      promptVersion: 'v1',
+      startedAt: new Date('2026-07-23T08:00:00'),
+    })
+    expect(await resumedSummary('r-en')).toBe('1 hit')
+    // r1 的提问是中文(见 beforeEach)
+    expect(await resumedSummary('r1')).toBe('命中 1 条')
   })
 
   it('停在部分工具步之后:只补缺的工具', async () => {

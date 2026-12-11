@@ -12,7 +12,8 @@ import {
   normalizeMemoryId,
 } from '../../memory/long-term.js'
 import type { Memory } from '../../store/types.js'
-import type { AgentTool, ToolOutput } from './types.js'
+import { summaryOf } from './format.js'
+import type { AgentTool, ToolContext, ToolOutput } from './types.js'
 
 const MEMORY_ID = '记忆的短 id(系统提示里 [mem:xxx] 中的 xxx)'
 
@@ -29,12 +30,12 @@ const saveParams = Type.Object({
   ),
 })
 
-/** save_memory 的返回:让模型知道实际存下的内容与它的短 id */
-function savedOutput(memory: Memory): ToolOutput {
+/** save_memory 的返回:让模型知道实际存下的内容与它的短 id;summary 跟随提问语言 */
+function savedOutput(memory: Memory, lang: ToolContext['lang']): ToolOutput {
   return {
     content: `已保存 ${memoryRef(memory)}:${memory.content}`,
     refs: [],
-    summary: `已保存 ${memoryRef(memory)}`,
+    summary: summaryOf(lang, `已保存 ${memoryRef(memory)}`, `saved ${memoryRef(memory)}`),
   }
 }
 
@@ -61,13 +62,13 @@ export const saveMemory: AgentTool<typeof saveParams> = {
     // 幂等:这次确认已经写过了(执行后、落工具步前进程被杀,恢复时重放)→ 直接返回那一条
     if (approvalId !== undefined) {
       const existing = await store.getMemoryByApprovalId(approvalId)
-      if (existing !== undefined) return savedOutput(existing)
+      if (existing !== undefined) return savedOutput(existing, ctx.lang)
     }
     if (args.replaces !== undefined) {
       const target = await store.getMemory(normalizeMemoryId(args.replaces))
       // 更新是天然幂等的(重放只是再写一次相同内容);目标在确认期间被用户删掉了,则按新增处理
       if (target !== undefined) {
-        return savedOutput(await editMemory(store, target.id, args.content, ctx.now()))
+        return savedOutput(await editMemory(store, target.id, args.content, ctx.now()), ctx.lang)
       }
     }
     try {
@@ -79,12 +80,13 @@ export const saveMemory: AgentTool<typeof saveParams> = {
           approvalId,
           now: ctx.now(),
         }),
+        ctx.lang,
       )
     } catch (error: unknown) {
       // 另一个进程刚用同一个确认 id 写入(唯一约束挡住了这次):返回已有的那条
       const raced =
         approvalId !== undefined ? await store.getMemoryByApprovalId(approvalId) : undefined
-      if (raced !== undefined) return savedOutput(raced)
+      if (raced !== undefined) return savedOutput(raced, ctx.lang)
       throw error
     }
   },
@@ -109,13 +111,17 @@ export const deleteMemory: AgentTool<typeof deleteParams> = {
     const memory = await ctx.store.getMemory(id)
     // 请求确认时已确认它存在;现在不在了,说明上次执行已经删掉(恢复时重放)或用户自己删了——结果一样
     if (memory === undefined) {
-      return { content: `已删除(记忆 [mem:${id}] 已不存在)`, refs: [], summary: '已删除' }
+      return {
+        content: `已删除(记忆 [mem:${id}] 已不存在)`,
+        refs: [],
+        summary: summaryOf(ctx.lang, '已删除', 'deleted'),
+      }
     }
     await ctx.store.deleteMemory(memory.id)
     return {
       content: `已删除 ${memoryRef(memory)}:${memory.content}`,
       refs: [],
-      summary: `已删除 ${memoryRef(memory)}`,
+      summary: summaryOf(ctx.lang, `已删除 ${memoryRef(memory)}`, `deleted ${memoryRef(memory)}`),
     }
   },
 }
