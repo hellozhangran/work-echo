@@ -5,7 +5,6 @@
 
 ## 待拆 spec(P0)
 
-- [ ] M2 FTS5 trigram 检索
 - [ ] M3 手写 Agent Loop + 只读工具 + `wecho ask`
 - [ ] M4 Hono HTTP + SSE 事件协议
 - [ ] M5 Web(React + Vite,中英双语)
@@ -25,6 +24,7 @@
 
 ## 已完成(归档)
 
+- [x] M2 关键词检索(spec 0008,2026-12-11):FTS5 + 应用侧 CJK 二元切分(ADR 0009)、bm25 排序、时间 / 项目过滤
 - [x] M1 Ingest 服务化(spec 0007,2026-12-11):setup / serve / status、文件级游标、分档降级、补历史预算、失败退避
 - [x] M0 基线与清理(2026-12-11):spec 0006 基线、删 TUI、目录迁入 ingest/、LLM 配置层、按新定位改写 docs
 

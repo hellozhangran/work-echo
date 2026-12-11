@@ -28,6 +28,12 @@ describe('parseCliArgs', () => {
     expect(r.project).toBe('/p/demo')
   })
 
+  it('search 的 --from / --to / --project', () => {
+    const r = parseCliArgs(['search', 'R2', '计费', '--from', '2026-07-01', '--to', '2026-07-22'])
+    expect(r).toMatchObject({ positionals: ['R2', '计费'], from: '2026-07-01', to: '2026-07-22' })
+    expect(parseCliArgs(['search', 'x'])).toMatchObject({ from: undefined, to: undefined })
+  })
+
   it('setup / serve 的 --rule 与 --model', () => {
     const r = parseCliArgs(['serve', '--rule', '--model', 'claude-sonnet-5'])
     expect(r.rule).toBe(true)

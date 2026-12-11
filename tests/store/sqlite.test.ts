@@ -271,24 +271,25 @@ describe('createSqliteStore', () => {
     await expect(store.listActivities({ date: 'not-a-date' })).rejects.toThrow('无效日期')
   })
 
-  it('searchActivities 命中标题/摘要/标签/项目,LIKE 特殊字符按字面匹配', async () => {
-    const r1 = makeRaw('a:0')
-    const r2 = makeRaw('b:0')
-    await store.saveRaw(r1)
-    await store.saveRaw(r2)
+  it('searchActivitiesFts:按 MATCH 命中,时间范围左闭右开', async () => {
+    const r1 = makeRaw('a:0', { timestamp: new Date('2026-07-22T10:00:00') })
+    const r2 = makeRaw('b:0', { timestamp: new Date('2026-07-23T10:00:00') })
     await store.replaceGroupActivities('claude', 'a', 'h1', [
-      makeActivity([r1], 0, { title: '修复 100% 进度条 bug' }),
+      makeActivity([r1], 0, { title: '修复 sqlite 驱动' }),
     ])
     await store.replaceGroupActivities('claude', 'b', 'h2', [
-      makeActivity([r2], 0, { summary: '调研 sqlite 驱动', tags: ['sqlite'] }),
+      makeActivity([r2], 0, { summary: '调研 sqlite 方案' }),
     ])
 
-    expect((await store.searchActivities({ keyword: '100%' })).map((a) => a.title)).toEqual([
-      '修复 100% 进度条 bug',
-    ])
-    expect(await store.searchActivities({ keyword: 'sqlite' })).toHaveLength(1)
-    expect(await store.searchActivities({ keyword: 'demo' })).toHaveLength(2)
-    expect(await store.searchActivities({ keyword: '无结果关键词' })).toEqual([])
+    const all = await store.searchActivitiesFts({ match: '"sqlite"', limit: 10 })
+    expect(all.map((h) => h.activity.title)).toEqual(['修复 sqlite 驱动', '标题 b:0'])
+    const day = await store.searchActivitiesFts({
+      match: '"sqlite"',
+      fromMs: new Date('2026-07-23T00:00:00').getTime(),
+      toMs: new Date('2026-07-24T00:00:00').getTime(),
+      limit: 10,
+    })
+    expect(day.map((h) => h.activity.title)).toEqual(['标题 b:0'])
   })
 })
 
@@ -362,7 +363,7 @@ describe('schema 迁移', () => {
     await again.close()
   })
 
-  it('v2 → v3:只加新表,raw 与 activities 原样保留', async () => {
+  it('v2 → 当前:只加新表,raw 与 activities 原样保留', async () => {
     const file = join(dir, 'v2.db')
     // 先用当前实现建库写数据,再把版本号回拨到 2 并删掉 v3 新表,模拟旧库
     const seed = createSqliteStore(file)
@@ -382,7 +383,7 @@ describe('schema 迁移', () => {
     expect(await store.getMeta('k')).toBe('v')
     await store.close()
     const check = new Database(file)
-    expect(check.pragma('user_version', { simple: true })).toBe(3)
+    expect(check.pragma('user_version', { simple: true })).toBe(4)
     check.close()
   })
 })

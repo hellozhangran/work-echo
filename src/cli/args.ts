@@ -10,8 +10,12 @@ export interface CliArgs {
   version: boolean
   /** list:按日 YYYY-MM-DD 过滤 */
   date: string | undefined
-  /** list:按项目路径过滤 */
+  /** list:按项目路径过滤;search:项目路径包含匹配 */
   project: string | undefined
+  /** search:起始本地日期 YYYY-MM-DD(含) */
+  from: string | undefined
+  /** search:结束本地日期 YYYY-MM-DD(含) */
+  to: string | undefined
   /** 各命令通用的数量上限 */
   limit: number | undefined
   /** setup:raw 回溯天数(覆盖 config 的 setupDays) */
@@ -52,6 +56,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       version: { type: 'boolean', short: 'v' },
       date: { type: 'string' },
       project: { type: 'string' },
+      from: { type: 'string' },
+      to: { type: 'string' },
       limit: { type: 'string' },
       days: { type: 'string' },
       'refine-days': { type: 'string' },
@@ -69,6 +75,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     version: values.version === true,
     date: asString(values.date),
     project: asString(values.project),
+    from: asString(values.from),
+    to: asString(values.to),
     limit: asInt(values.limit, '--limit', 1),
     days: asInt(values.days, '--days', 1),
     refineDays: asInt(values['refine-days'], '--refine-days', 0),

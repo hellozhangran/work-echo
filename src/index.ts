@@ -22,6 +22,7 @@ import { META_LLM_FAILED, type PipelineDeps, createFailureTracker } from './inge
 import { createLlmRefiner } from './ingest/refiner/llm.js'
 import { createScheduler } from './ingest/scheduler.js'
 import { type LlmModel, PROVIDERS, getLlmModel } from './llm/index.js'
+import { createKeywordRetriever } from './retrieval/index.js'
 import { createSqliteStore } from './store/sqlite.js'
 import type { Store } from './store/types.js'
 
@@ -41,8 +42,11 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 查阅
     --date YYYY-MM-DD   只看某天
     --project <路径>    只看某项目
     --limit <n>         条数上限(默认 50)
-  search <关键词>      搜索活动标题/摘要/标签/项目
-    --limit <n>         条数上限(默认 50)
+  search <关键词…>     全文检索活动,按相关度排序;多个词之间是「或」,命中越多越靠前
+    --from YYYY-MM-DD   起始日期(含)
+    --to YYYY-MM-DD     结束日期(含)
+    --project <片段>    项目路径包含该片段
+    --limit <n>         条数上限(默认 10,最多 50)
 
 setup / serve 通用:
   --rule              强制规则提炼,不调 LLM、不补历史
@@ -201,15 +205,16 @@ async function main(argv: readonly string[]): Promise<void> {
         break
       }
       case 'search': {
-        const keyword = args.positionals[0]
-        if (keyword === undefined || keyword === '') {
-          io.log('用法: wecho search <关键词>')
+        // 未加引号的多个词也按一次检索处理
+        const query = args.positionals.join(' ').trim()
+        if (query === '') {
+          io.log('用法: wecho search <关键词…> [--from] [--to] [--project] [--limit]')
           process.exitCode = 1
           break
         }
         await runSearch(
-          store,
-          { keyword, ...(args.limit !== undefined ? { limit: args.limit } : {}) },
+          createKeywordRetriever(store),
+          { query, from: args.from, to: args.to, project: args.project, limit: args.limit },
           io,
         )
         break

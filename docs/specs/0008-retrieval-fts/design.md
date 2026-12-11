@@ -21,6 +21,12 @@
 - 过滤:与 `activities` 表 join 后按 `timestamp` 范围(本地日期起止)和 `project LIKE` 过滤。
 - 返回 `SearchHit`:`{ activity: Activity, score: number }`,score 取 bm25 的相反数(越大越相关)。
 
+## 实现期补充(2026-12-11)
+
+- `segmentText` 放在 `src/retrieval/segment.ts`(纯函数,不依赖任何层),`store/sqlite.ts` 写索引时引用它;这是 store 对 retrieval 的唯一一处引用。
+- 索引行按 `activity_id` 删除(UNINDEXED 列,扫表);活动量在万级以内足够快,真到瓶颈再改用 rowid 对齐。
+- CLI `wecho search R2 计费`(不加引号的多个词)按一次检索处理,等同 `"R2 计费"`。
+
 ## 测试策略
 
 - segment:中文、单字、中英混合、标识符、符号、空串。

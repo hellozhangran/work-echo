@@ -1,4 +1,5 @@
-// 存储契约。SQLite:raw_records + activities 两层,另有采集游标 / 用量 / jobs / meta(spec 0007)。
+// 存储契约。SQLite:raw_records + activities 两层,另有采集游标 / 用量 / jobs / meta(spec 0007)、
+// 活动全文索引 activities_fts(spec 0008)。
 // 提炼按组进行,见 ADR 0003。
 import type { Activity, RawRecord, Source, TokenUsage } from '../core/types.js'
 
@@ -9,9 +10,22 @@ export interface ListQuery {
   limit?: number
 }
 
-export interface SearchQuery {
-  keyword: string
-  limit?: number
+/** 全文检索查询:match 为已构造好的 FTS5 表达式(见 retrieval/segment) */
+export interface FtsQuery {
+  match: string
+  /** 活动时间下界(含),epoch 毫秒 */
+  fromMs?: number | undefined
+  /** 活动时间上界(不含),epoch 毫秒 */
+  toMs?: number | undefined
+  /** 项目路径包含匹配 */
+  project?: string | undefined
+  limit: number
+}
+
+/** 全文检索命中:score 为 bm25 的相反数,越大越相关 */
+export interface FtsHit {
+  activity: Activity
+  score: number
 }
 
 /** saveRaw 结果:新插入 / 内容变化已更新 / 未变化 */
@@ -106,7 +120,7 @@ export interface Store {
   getRawsByIds(ids: string[]): Promise<RawRecord[]>
   /** 按日期/项目列出活动,时间倒序 */
   listActivities(query: ListQuery): Promise<Activity[]>
-  /** 关键词搜索活动(标题/摘要/标签/项目) */
-  searchActivities(query: SearchQuery): Promise<Activity[]>
+  /** 全文检索活动(FTS5 + bm25 排序,相同分按时间倒序) */
+  searchActivitiesFts(query: FtsQuery): Promise<FtsHit[]>
   close(): Promise<void>
 }

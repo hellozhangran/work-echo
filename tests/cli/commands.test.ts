@@ -18,6 +18,7 @@ import type { Collector } from '../../src/ingest/collectors/types.js'
 import type { PipelineDeps } from '../../src/ingest/pipeline.js'
 import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import type { Refiner } from '../../src/ingest/refiner/types.js'
+import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 
@@ -91,12 +92,12 @@ describe('cli commands', () => {
     expect(lines2[0]).toContain('(demo-app)')
   })
 
-  it('runSearch 按关键词过滤', async () => {
+  it('runSearch 经 Retriever 检索', async () => {
     await seed(store, [makeRaw('s1:0', '用户: 修复登录 bug')])
     await seed(store, [makeRaw('s2:0', '用户: 调研缓存方案')])
 
     const { io, lines } = collectIo()
-    await runSearch(store, { keyword: '缓存' }, io)
+    await runSearch(createKeywordRetriever(store), { query: '缓存' }, io)
     expect(lines.some((l) => l.includes('调研缓存方案'))).toBe(true)
     expect(lines.every((l) => !l.includes('登录'))).toBe(true)
   })

@@ -2,13 +2,17 @@
 // 两层:raw_records(保真层)+ activities(提炼层),时间统一存 epoch 毫秒。
 // 提炼按组(ADR 0003):activities 记录 group_id / group_hash,组合 hash 不符即待重提炼。
 // v3(spec 0007)加 file_cursors / usage_daily / jobs / meta,只加表,不动已有数据。
+// v4(spec 0008)加 activities_fts 全文索引,存应用侧切分后的文本(ADR 0009)。
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
 import { hashContent } from '../core/normalize.js'
 import type { Activity, ActivityType, RawRecord, Source } from '../core/types.js'
+import { segmentText } from '../retrieval/segment.js'
 import type {
   FileCursor,
+  FtsHit,
+  FtsQuery,
   GroupState,
   Job,
   JobKind,
@@ -16,14 +20,13 @@ import type {
   JobStatus,
   ListQuery,
   SaveRawResult,
-  SearchQuery,
   Store,
   Usage,
   UsagePurpose,
 } from './types.js'
 
 /** schema 版本,变更时在 migrate() 里加迁移路径 */
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 
 /** jobs 表只保留最近的条数 */
 const MAX_JOBS = 200
@@ -98,6 +101,11 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE VIRTUAL TABLE IF NOT EXISTS activities_fts USING fts5(
+  activity_id UNINDEXED, title, summary, detail, tags, project,
+  tokenize = 'unicode61'
+);
 `
 
 /**
@@ -105,6 +113,7 @@ CREATE TABLE IF NOT EXISTS meta (
  * v0→v1:raw 加 group_id 回填(轮次→session 粒度,ADR 0003)。
  * v1→v2:activities 增加 detail 列,旧活动无详情,重建。
  * v2→v3:只新增 file_cursors / usage_daily / jobs / meta 表,raw 与 activities 不动。
+ * v3→v4:新增 activities_fts,为现有活动回填索引。
  */
 function migrate(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number
@@ -133,7 +142,42 @@ function migrate(db: Database.Database): void {
     if (version < 2) db.exec('DROP TABLE IF EXISTS activities')
   }
   db.exec(SCHEMA)
+  if (version < 4) backfillFts(db)
   db.pragma(`user_version = ${SCHEMA_VERSION}`)
+}
+
+/** 一条活动的索引行参数:各列存切分后的文本 */
+function ftsValues(a: {
+  id: string
+  title: string
+  summary: string
+  detail: string
+  tags: string[]
+  project: string | undefined
+}): string[] {
+  return [
+    a.id,
+    segmentText(a.title),
+    segmentText(a.summary),
+    segmentText(a.detail),
+    segmentText(a.tags.join(' ')),
+    segmentText(a.project ?? ''),
+  ]
+}
+
+const INSERT_FTS = `
+  INSERT INTO activities_fts (activity_id, title, summary, detail, tags, project)
+  VALUES (?, ?, ?, ?, ?, ?)
+`
+
+/** 全量重建索引(v3→v4 迁移):清空后为全部现有活动写索引行 */
+function backfillFts(db: Database.Database): void {
+  const insert = db.prepare(INSERT_FTS)
+  const rows = db.prepare('SELECT * FROM activities').all() as ActivityRow[]
+  db.transaction(() => {
+    db.exec('DELETE FROM activities_fts')
+    for (const row of rows) insert.run(...ftsValues(toActivity(row)))
+  })()
 }
 
 interface RawRow {
@@ -301,16 +345,16 @@ export function createSqliteStore(dbFile: string): Store {
       (id, raw_ids, source, group_id, group_hash, timestamp, project, title, summary, detail, type, tags, refined_by, refined_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
-  const selectBySearch = db.prepare(`
-    SELECT * FROM activities
-    WHERE title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\'
-      OR tags LIKE ? ESCAPE '\\' OR project LIKE ? ESCAPE '\\'
-    ORDER BY timestamp DESC
-    LIMIT ?
+  const deleteGroupFts = db.prepare(`
+    DELETE FROM activities_fts WHERE activity_id IN
+      (SELECT id FROM activities WHERE source = ? AND group_id = ?)
   `)
+  const insertFts = db.prepare(INSERT_FTS)
 
   const replaceGroupTx = db.transaction(
     (source: Source, groupId: string, groupHash: string, activities: Activity[]) => {
+      // 先删旧活动的索引行,再删活动本身,保证索引不残留
+      deleteGroupFts.run(source, groupId)
       deleteGroupActivities.run(source, groupId)
       for (const a of activities) {
         insertActivity.run(
@@ -329,6 +373,7 @@ export function createSqliteStore(dbFile: string): Store {
           a.refinedBy,
           a.refinedAt.getTime(),
         )
+        insertFts.run(...ftsValues(a))
       }
     },
   )
@@ -578,17 +623,33 @@ export function createSqliteStore(dbFile: string): Store {
       return rows.map(toActivity)
     },
 
-    async searchActivities(query: SearchQuery): Promise<Activity[]> {
-      const pattern = likePattern(query.keyword)
-      const rows = selectBySearch.all(
-        pattern,
-        pattern,
-        pattern,
-        pattern,
-        pattern,
-        query.limit ?? 50,
-      ) as ActivityRow[]
-      return rows.map(toActivity)
+    async searchActivitiesFts(query: FtsQuery): Promise<FtsHit[]> {
+      const where = ['activities_fts MATCH ?']
+      const params: (string | number)[] = [query.match]
+      if (query.fromMs !== undefined) {
+        where.push('a.timestamp >= ?')
+        params.push(query.fromMs)
+      }
+      if (query.toMs !== undefined) {
+        where.push('a.timestamp < ?')
+        params.push(query.toMs)
+      }
+      if (query.project !== undefined) {
+        where.push("a.project LIKE ? ESCAPE '\\'")
+        params.push(likePattern(query.project))
+      }
+      params.push(query.limit)
+      // 列权重(ADR 0009):activity_id 0、title 5、summary 3、detail 1、tags 3、project 2;bm25 越小越相关
+      const rows = db
+        .prepare(`
+          SELECT a.*, bm25(activities_fts, 0, 5, 3, 1, 3, 2) AS rank
+          FROM activities_fts JOIN activities a ON a.id = activities_fts.activity_id
+          WHERE ${where.join(' AND ')}
+          ORDER BY rank ASC, a.timestamp DESC
+          LIMIT ?
+        `)
+        .all(...params) as (ActivityRow & { rank: number })[]
+      return rows.map((row) => ({ activity: toActivity(row), score: -row.rank }))
     },
 
     async close(): Promise<void> {

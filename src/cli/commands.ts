@@ -12,6 +12,7 @@ import {
   setup,
 } from '../ingest/pipeline.js'
 import type { ModelPrice } from '../llm/index.js'
+import type { Retriever, SearchQuery } from '../retrieval/index.js'
 import type { ListQuery, Store } from '../store/types.js'
 
 export interface CommandIo {
@@ -205,18 +206,14 @@ export async function runList(
   printActivities(await store.listActivities(query), io)
 }
 
-/** search:关键词搜索活动 */
+/** search:经 Retriever 全文检索活动,按相关度排序 */
 export async function runSearch(
-  store: Store,
-  opts: { keyword: string; limit?: number },
+  retriever: Retriever,
+  query: SearchQuery,
   io: CommandIo,
 ): Promise<void> {
   printActivities(
-    await store.searchActivities(
-      opts.limit !== undefined
-        ? { keyword: opts.keyword, limit: opts.limit }
-        : { keyword: opts.keyword },
-    ),
+    (await retriever.search(query)).map((h) => h.activity),
     io,
   )
 }

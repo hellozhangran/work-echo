@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,M2 关键词检索 spec 0008)
+- `src/retrieval/`:`Retriever` 接口 + `createKeywordRetriever`(FTS5 + bm25 列权重排序,同分按时间倒序);
+  应用侧 CJK 二元切分(ADR 0009),两字中文词、中英混合、英文标识符前缀都能搜。
+- 存储 schema v4:`activities_fts` 全文索引,`replaceGroupActivities` 同事务同步;升级时为已有活动回填。
+- `wecho search` 改走 Retriever,新增 `--from` / `--to`(本地日期,含端点)/ `--project`(路径包含),默认 10 条、上限 50。
+
+### Removed(2026-12-11,M2)
+- store 的 LIKE 版 `searchActivities`。
+
 ### Added(2026-12-11,M1 Ingest 服务化 spec 0007)
 - `wecho setup`:回溯 90 天 raw;近 7 天先预估 token / 费用、确认后用 batch 档 LLM 提炼(从新到旧、限并发);
   更早的组立即规则提炼保证可搜;未静置的组留给 serve;Ctrl-C 后重跑按组合 hash 续上。

@@ -27,7 +27,7 @@ wecho setup                  # 采集近 90 天 session;近 7 天先报预估费
 wecho serve                  # 常驻:新 session 静置 30 分钟后自动提炼,空闲时按预算补历史
 wecho status                 # 数据新鲜度、待提炼组数、今日用量
 wecho list --date 2026-07-22 # 看某天做了什么
-wecho search 登录            # 关键词搜标题/摘要/标签/项目
+wecho search 登录            # 全文检索标题/摘要/详情/标签/项目
 ```
 
 开发期用 `pnpm cli <命令>` 等价运行(注意别用 `pnpm dev`,那是 watch 模式,跑完不退出)。
@@ -40,7 +40,7 @@ wecho search 登录            # 关键词搜标题/摘要/标签/项目
 | `serve` | 常驻采集 + 静置后提炼 + 补历史 | `--rule` `--model <值>` |
 | `status` | 数据新鲜度、各档组数、今日用量 | |
 | `list` | 按时间倒序列活动 | `--date YYYY-MM-DD` `--project <路径>` `--limit <n>` |
-| `search <词>` | 搜活动 | `--limit <n>` |
+| `search <词…>` | 全文检索活动(相关度排序) | `--from` / `--to` / `--project` / `--limit <n>` |
 
 ## 4. 工作原理(一句话)
 
