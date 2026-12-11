@@ -30,6 +30,22 @@ export interface IngestSettings {
   backfillDailyTokens: number
 }
 
+/** config.json 的 agent 段(spec 0009 §9),均有默认值 */
+export interface AgentSettings {
+  /** 一次运行最多的模型调用次数,默认 12 */
+  maxSteps: number
+  /** 一次运行累计 token(输入 + 输出)上限,默认 300000 */
+  maxTokens: number
+  /** 一次运行累计费用上限(美元),默认 0.5 */
+  maxCostUsd: number
+  /** 单个工具执行超时(毫秒),默认 30000 */
+  toolTimeoutMs: number
+  /** 会话历史超过该字符数触发压缩,默认 16000 */
+  historyMaxChars: number
+  /** 本次运行消息超过该字符数时裁剪旧工具结果,默认 120000 */
+  runMaxChars: number
+}
+
 export interface EchoConfig {
   paths: EchoPaths
   logLevel: LogLevel
@@ -37,4 +53,6 @@ export interface EchoConfig {
   llm: LlmSettings
   /** ingest 参数(来自 config.json,未配取默认值) */
   ingest: IngestSettings
+  /** Agent 参数(来自 config.json,未配取默认值) */
+  agent: AgentSettings
 }

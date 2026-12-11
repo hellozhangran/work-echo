@@ -1,9 +1,18 @@
+import {
+  type Context,
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vitest'
 import {
   createLlmModel,
   getLlmModel,
   parseModelSpec,
   resolveModelChoice,
+  streamAssistant,
 } from '../../src/llm/index.js'
 import { PROVIDERS } from '../../src/llm/registry.js'
 
@@ -155,5 +164,56 @@ describe('registry forceTool', () => {
   it('各家 toolChoice 形状', () => {
     expect(PROVIDERS.anthropic.forceTool('t')).toEqual({ type: 'tool', name: 't' })
     expect(PROVIDERS.deepseek.forceTool('t')).toEqual({ type: 'function', function: { name: 't' } })
+  })
+})
+
+describe('streamAssistant(faux provider 走真实事件流)', () => {
+  const context: Context = {
+    systemPrompt: 's',
+    messages: [{ role: 'user', content: 'hi', timestamp: 0 }],
+  }
+
+  /** 装配 faux provider,返回 models 与其模型 */
+  function setup() {
+    const faux = fauxProvider()
+    const models = createModels()
+    models.setProvider(faux.provider)
+    return { faux, models, model: faux.getModel() }
+  }
+
+  it('文本增量逐段回调,拼起来等于最终文本;工具调用原样带回', async () => {
+    const { faux, models, model } = setup()
+    faux.setResponses([
+      fauxAssistantMessage(
+        [fauxText('你好,我查一下'), fauxToolCall('search_activities', { query: 'x' })],
+        { stopReason: 'toolUse' },
+      ),
+    ])
+    const deltas: string[] = []
+    const msg = await streamAssistant(models, model, context, {
+      onTextDelta: (d) => deltas.push(d),
+    })
+    expect(deltas.length).toBeGreaterThan(0)
+    expect(deltas.join('')).toBe('你好,我查一下')
+    expect(msg.stopReason).toBe('toolUse')
+    expect(msg.content.find((c) => c.type === 'toolCall')).toMatchObject({
+      name: 'search_activities',
+      arguments: { query: 'x' },
+    })
+  })
+
+  it('中断:返回 stopReason=aborted 而不是抛错', async () => {
+    const { faux, models, model } = setup()
+    faux.setResponses([fauxAssistantMessage('很长的回答'.repeat(50))])
+    const controller = new AbortController()
+    controller.abort()
+    const msg = await streamAssistant(models, model, context, { signal: controller.signal })
+    expect(msg.stopReason).toBe('aborted')
+  })
+
+  it('createLlmModel 带出 api 与 stream', () => {
+    const m = createLlmModel({ provider: 'deepseek', model: 'deepseek-v4-flash' })
+    expect(m.api).toBe('openai-completions')
+    expect(typeof m.stream).toBe('function')
   })
 })

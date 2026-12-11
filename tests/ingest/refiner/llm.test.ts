@@ -67,8 +67,12 @@ function fakeModel(
   const model: LlmModel = {
     provider,
     id,
+    api: 'faux',
     async complete(context: Context, options?: CompleteOptions) {
       calls.push({ input: String(context.messages[0]?.content), options })
+      return response
+    },
+    async stream() {
       return response
     },
   }

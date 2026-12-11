@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  DEFAULT_AGENT,
   DEFAULT_INGEST,
   loadConfig,
   loadDotEnv,
@@ -121,5 +122,29 @@ describe('loadIngestSettings', () => {
     expect(() => loadIngestSettings(file)).toThrow('ingest.concurrency')
     writeFileSync(file, JSON.stringify({ ingest: { refineDays: '7' } }))
     expect(() => loadIngestSettings(file)).toThrow('ingest.refineDays')
+  })
+
+  it('agent 段:默认值、部分覆盖、maxCostUsd 允许小数、非法值报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    const file = join(dir, 'config.json')
+    expect(loadConfig({ WECHO_DATA_DIR: dir }).agent).toEqual(DEFAULT_AGENT)
+    expect(DEFAULT_AGENT).toEqual({
+      maxSteps: 12,
+      maxTokens: 300_000,
+      maxCostUsd: 0.5,
+      toolTimeoutMs: 30_000,
+      historyMaxChars: 16_000,
+      runMaxChars: 120_000,
+    })
+    writeFileSync(file, JSON.stringify({ agent: { maxSteps: 2, maxCostUsd: 0.05 } }))
+    expect(loadConfig({ WECHO_DATA_DIR: dir }).agent).toEqual({
+      ...DEFAULT_AGENT,
+      maxSteps: 2,
+      maxCostUsd: 0.05,
+    })
+    writeFileSync(file, JSON.stringify({ agent: { maxSteps: 1.5 } }))
+    expect(() => loadConfig({ WECHO_DATA_DIR: dir })).toThrow('agent.maxSteps')
+    writeFileSync(file, JSON.stringify({ agent: { maxCostUsd: -1 } }))
+    expect(() => loadConfig({ WECHO_DATA_DIR: dir })).toThrow('agent.maxCostUsd')
   })
 })

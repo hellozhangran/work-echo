@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { EchoConfig, IngestSettings, LlmSettings, LogLevel } from './types.js'
+import type { AgentSettings, EchoConfig, IngestSettings, LlmSettings, LogLevel } from './types.js'
 
 /** 极简 .env 解析:KEY=VALUE 行;已存在的环境变量不覆盖 */
 export function loadDotEnv(
@@ -86,6 +86,49 @@ function pickIngest(parsed: unknown): IngestSettings {
   return result
 }
 
+export const DEFAULT_AGENT: AgentSettings = {
+  maxSteps: 12,
+  maxTokens: 300_000,
+  maxCostUsd: 0.5,
+  toolTimeoutMs: 30_000,
+  historyMaxChars: 16_000,
+  runMaxChars: 120_000,
+}
+
+/** agent 段各键的下限;maxCostUsd 允许小数,其余必须是整数 */
+const AGENT_FIELDS: { key: keyof AgentSettings; min: number; integer: boolean }[] = [
+  { key: 'maxSteps', min: 1, integer: true },
+  { key: 'maxTokens', min: 1, integer: true },
+  { key: 'maxCostUsd', min: 0, integer: false },
+  { key: 'toolTimeoutMs', min: 1, integer: true },
+  { key: 'historyMaxChars', min: 1, integer: true },
+  { key: 'runMaxChars', min: 1, integer: true },
+]
+
+/** agent 段:缺省取默认值;配了但不合法直接报错(同 ingest 段) */
+function pickAgent(parsed: unknown): AgentSettings {
+  const agent = section(parsed, 'agent')
+  const result: AgentSettings = { ...DEFAULT_AGENT }
+  if (agent === undefined) return result
+  for (const { key, min, integer } of AGENT_FIELDS) {
+    const value = agent[key]
+    if (value === undefined) continue
+    const valid =
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      value >= min &&
+      (!integer || Number.isInteger(value))
+    if (!valid) {
+      const kind = integer ? '整数' : '数'
+      throw new Error(
+        `config.json 的 agent.${key} 必须是 ≥ ${min} 的${kind},拿到: ${String(value)}`,
+      )
+    }
+    result[key] = value
+  }
+  return result
+}
+
 /** 读 config.json 的 llm 段:文件不存在返回空;JSON 非法报错 */
 export function loadLlmSettings(file: string): LlmSettings {
   return pickLlm(readConfigFile(file))
@@ -111,5 +154,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EchoConfig {
     logLevel,
     llm: pickLlm(parsed),
     ingest: pickIngest(parsed),
+    agent: pickAgent(parsed),
   }
 }

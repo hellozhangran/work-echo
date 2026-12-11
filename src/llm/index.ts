@@ -1,7 +1,14 @@
 // LLM 配置层:按用途(role)解析出 provider + 模型,并给出可调用的模型对象。
 // 解析优先级:显式 override(如 refine --model)> 环境变量 > ~/.wecho/config.json > 注册表默认值;
 // 所选 provider 无 key 时按注册表顺序回退到有 key 的,全无 key 返回 undefined。
-import { type AssistantMessage, type Context, createModels } from '@earendil-works/pi-ai'
+import {
+  type Api,
+  type AssistantMessage,
+  type Context,
+  type Model,
+  type Models,
+  createModels,
+} from '@earendil-works/pi-ai'
 import type { LlmSettings } from '../config/types.js'
 import {
   type LlmRole,
@@ -41,6 +48,19 @@ export interface CompleteOptions {
   forceTool?: string
 }
 
+export interface StreamCallOptions {
+  /** 中断信号,传给模型流 */
+  signal?: AbortSignal | undefined
+  /** 文本增量回调(流式打印用) */
+  onTextDelta?: ((delta: string) => void) | undefined
+  /** 本次输出 token 上限 */
+  maxTokens?: number | undefined
+  /** 'none':带着工具声明但禁止调用(收尾作答用;对话里有工具往来时部分 API 要求必须带 tools) */
+  toolChoice?: 'none' | undefined
+  /** 会话 id,支持的 provider 用它做缓存路由 */
+  sessionId?: string | undefined
+}
+
 /** 模型单价:美元 / 每百万 token */
 export interface ModelPrice {
   input: number
@@ -53,7 +73,39 @@ export interface LlmModel {
   readonly id: string
   /** 单价(取 pi-ai 模型目录);目录里没有单价时为 undefined,预估只显示 token */
   readonly cost?: ModelPrice | undefined
+  /** pi-ai 的 API 标识(构造历史消息时用) */
+  readonly api: string
   complete(context: Context, options?: CompleteOptions): Promise<AssistantMessage>
+  /**
+   * 流式调用,返回最终消息。失败不抛错:stopReason 为 error / aborted 且带 errorMessage(pi-ai 约定)。
+   * 不开扩展思考;开短期提示缓存;关掉 SDK 自带重试,重试统一由 Agent Loop 负责。
+   */
+  stream(context: Context, options?: StreamCallOptions): Promise<AssistantMessage>
+}
+
+/**
+ * 流式调用一个 pi-ai 模型:转发文本增量,返回最终 AssistantMessage。
+ * 单独导出便于用 faux provider 测真实事件流路径。
+ */
+export async function streamAssistant(
+  models: Models,
+  model: Model<Api>,
+  context: Context,
+  options: StreamCallOptions = {},
+): Promise<AssistantMessage> {
+  const events = models.stream(model, context, {
+    cacheRetention: 'short',
+    maxRetries: 0,
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
+    ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+    ...(options.toolChoice !== undefined ? { toolChoice: options.toolChoice } : {}),
+    // toolChoice 等字段是各 API 的扩展选项,泛型 options 无法静态收窄,这里断言
+  } as never)
+  for await (const event of events) {
+    if (event.type === 'text_delta') options.onTextDelta?.(event.delta)
+  }
+  return events.result()
 }
 
 /** 解析模型描述:`provider/model`、裸 provider 名或裸 model id;未知 provider 报错 */
@@ -152,6 +204,10 @@ export function createLlmModel(choice: ModelChoice): LlmModel {
     provider: choice.provider,
     id: choice.model,
     cost,
+    api: model.api,
+    stream(context, options) {
+      return streamAssistant(models, model, context, options)
+    },
     complete(context, options = {}) {
       const toolChoice =
         options.forceTool !== undefined ? entry.forceTool(options.forceTool) : undefined
