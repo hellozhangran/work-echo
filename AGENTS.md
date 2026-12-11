@@ -11,7 +11,8 @@
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
 当前状态:**P0(M0~M6)已全部完成,下一步 P1**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))、Web 界面(`web/`,构建后由 `serve` 托管)、评测与虚构演示数据(`wecho eval` / `wecho demo init`,数据在 `evals/`,见 [evals/README.md](./evals/README.md))已就位。
-P1 已完成:MCP server(`wecho mcp`,stdio,把只读工具暴露给外部 Agent,spec 0013);向量混合检索(本机 Ollama 向量 + sqlite-vec + RRF,Ollama 不可用时退回关键词,`wecho index`,spec 0014)。
+P1 已完成:MCP server(`wecho mcp`,stdio,把只读工具暴露给外部 Agent,spec 0013);向量混合检索(本机 Ollama 向量 + sqlite-vec + RRF,Ollama 不可用时退回关键词,`wecho index`,spec 0014);长期记忆与人工确认(Agent 提出保存 / 删除记忆 → 运行停在 `waiting_approval` → 用户同意、修改或拒绝后从断点继续,`wecho memory` / `approve` / `reject`,spec 0015,ADR 0010)。
+下一步:LLM-as-Judge 与回归对比。
 
 ## 开工前先读 docs（重要）
 
@@ -50,10 +51,13 @@ CLI 子命令(M6 现状;`list` / `search` 仍保留):
 | `wecho index [--rebuild]` | 为缺向量的活动生成向量(本机 Ollama);`--rebuild` 清空后全部重算(Ollama 不可用时不清空)。平时不用手动跑:`serve` 提炼后、`setup`、`demo init` 会自动补 |
 | `wecho list [--date] [--project] [--limit]` | 按时间倒序列活动 |
 | `wecho search <关键词…> [--from] [--to] [--project] [--limit]` | 全文检索活动,按相关度排序 |
-| `wecho ask "<问题>" [--session <id>] [--model] [--json]` | 问工作记忆:Agent 多步检索后流式给出带引用的答案;`--session` 追问,`--json` 逐行输出事件 |
+| `wecho ask "<问题>" [--session <id>] [--model] [--json]` | 问工作记忆:Agent 多步检索后流式给出带引用的答案;`--session` 追问,`--json` 逐行输出事件。Agent 提出保存 / 删除记忆时运行停下来等确认:终端里就地询问(y / n / e),管道或 `--json` 时打印请求与后续命令后退出(退出码 0) |
 | `wecho ask --resume <runId>` | 恢复一次中断(被强杀)的运行,从最后一个已完成的步骤继续 |
-| `wecho runs [--session <id>] [--limit]` | 列出最近的运行(id、时间、状态、步数、费用、问题首行) |
-| `wecho runs show <runId>` | 一次运行的逐步 trace(每步类型、工具与参数、token、耗时、费用) |
+| `wecho approve <runId> [--content "<修改后的内容>"]` | 同意一次运行当前待确认的请求(`--content` 改掉要保存的记忆内容),运行从断点继续并流式打印 |
+| `wecho reject <runId> [--reason "<原因>"]` | 拒绝待确认的请求,运行继续(模型会被告知被拒绝,不再提同一条) |
+| `wecho memory` / `memory add "<内容>"` / `memory rm <短id>` | 长期记忆(关于用户的、跨会话有效的事实与偏好,每次提问都带进系统提示):列出 / 手动添加 / 删除;自己增删不需要确认 |
+| `wecho runs [--session <id>] [--limit]` | 列出最近的运行(id、时间、状态、步数、费用、问题首行);等确认的显示 `waiting_approval` |
+| `wecho runs show <runId>` | 一次运行的逐步 trace(每步类型、工具与参数、token、耗时、费用、确认结果);等待中时列出待确认的请求 |
 | `wecho eval [--retrieval-only] [--retriever keyword\|hybrid] [--limit] [--max-cost] [--concurrency] [--verbose] [--model]` | 评测:默认用演示集评测演示数据(临时库,用完即删);检索层 Recall@k / MRR,端到端跑真实 Agent Loop;`--retriever` 指定检索方式(默认跟随配置;hybrid 要本机 Ollama,不可用时报错退出);报告写到 `<数据目录>/evals/` |
 | `wecho eval --dataset <路径>` | 用私有评测集评测本机真实数据,在库的副本上跑,不写真实库 |
 | `wecho demo init [--dir <路径>]` | 把虚构演示数据载入独立目录(默认 `~/.wecho-demo`),时间平移到最新一条在昨天;之后 `WECHO_DATA_DIR=<目录> wecho serve` |
@@ -91,27 +95,27 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | 层 | 职责 | 状态 |
 | --- | --- | --- |
 | `core/` | 领域模型 RawRecord / Activity + 归一化,不依赖任何层 | 已有 |
-| `store/` | SQLite:raw_records + activities(含短 id)+ 全文索引 + 活动向量(sqlite-vec 标量距离函数,加载失败则降级)+ 会话 / 运行 / 步骤 | 已有 |
+| `store/` | SQLite:raw_records + activities(含短 id)+ 全文索引 + 活动向量(sqlite-vec 标量距离函数,加载失败则降级)+ 会话 / 运行 / 步骤 + 长期记忆 / 确认请求(schema v7) | 已有 |
 | `config/` | 配置 + 数据目录 `~/.wecho/`(含 `config.json`) | 已有 |
 | `llm/` | provider 注册表 + chat / batch 分档,按 role 取模型;`complete` / `stream` | 已有(M0,M3 加流式) |
 | `ingest/collectors/` | 采集 Claude / Codex → RawRecord(listFiles + collectFile) | 已有 |
 | `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
 | `ingest/pipeline` `scheduler` `lock` | 采集游标 / 分档 / 提炼 / 预算 / 失败退避;serve 调度;setup·serve 互斥 | 已有(M1) |
-| `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `runs` 在 `cli/agent.ts`,`serve` 的启动与退出编排在 `cli/serve.ts`,`mcp` 的在 `cli/mcp.ts` | 已有 |
+| `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `approve` / `reject` / `runs` 在 `cli/agent.ts`,`memory` 在 `cli/memory.ts`,`serve` 的启动与退出编排在 `cli/serve.ts`,`mcp` 的在 `cli/mcp.ts` | 已有 |
 | `retrieval/` | `Retriever` 接口与 `createRetriever`(按配置选实现);FTS5 关键词检索(CJK 二元切分);`Embedder` 接口 + Ollama 实现、向量索引器、混合检索(RRF 融合、相似度下限、降级与冷却) | 已有(M2,P1 加向量) |
-| `agent/` | 手写 Loop(`runAgent` / `resumeRun`)、事件协议、系统提示、引用校验;`agent/tools/` 6 个工具 | 已有(M3) |
-| `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪 | 已有(M3) |
+| `agent/` | 手写 Loop(`runAgent` / `resumeRun` / `resolveApproval`)、事件协议、系统提示、引用校验;`agent/tools/` 6 个只读工具 + 2 个需确认的写操作工具(`save_memory` / `delete_memory`,只在 `AgentDeps.memory` 打开时注册:`ask` 与 `serve` 打开,评测与 MCP 不打开)。等待确认是落库的断点,`runAgent` 发出 `run.waiting` 后正常返回,决定后与 `resumeRun` 走同一条恢复流程(ADR 0010);新增写操作工具要声明 `requiresApproval` 并用 `approvalId` 保证幂等 | 已有(M3,P1 加确认) |
+| `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪;长期记忆的规则(`long-term.ts`:长度与条数上限、增删改、注入系统提示的文本),工具 / 接口 / CLI 共用 | 已有(M3,P1 加长期记忆) |
 | `evals/` | 评测集加载与校验、指标(纯函数)、检索评测、端到端评测、报告;演示数据的载入与时间平移(`demo.ts`) | 已有(M6) |
-| `server/` | Hono 应用(`createApp`)、按资源拆分的路由、本机访问守卫、RunManager(托管运行 + 快照)、SSE、静态托管 `web/dist`;路由不写业务逻辑、不写 SQL | 已有(M4) |
+| `server/` | Hono 应用(`createApp`)、按资源拆分的路由(含记忆与确认)、本机访问守卫、RunManager(托管运行 + 快照;等待确认的运行不算活跃,事件流以 `run.waiting` 结束)、SSE、静态托管 `web/dist`;路由不写业务逻辑、不写 SQL | 已有(M4) |
 | `mcp/` | MCP server 外壳(`createMcpServer`):把 `agent/tools` 的只读工具声明与执行原样接到 MCP 的 `tools/list` / `tools/call`;只做协议转换,不含检索逻辑、不写 SQL;与 `server/` 同级,不被其他层依赖 | 已有(P1) |
 
 仓库根的 `web/`(M5,已有;React + Vite + TS,依赖放在根 `package.json`):
 
 | 目录 | 职责 |
 | --- | --- |
-| `web/src/lib/` | 接口封装 `api.ts`、事件流 `sse.ts`、运行状态 reducer `run-reducer.ts`(纯函数)、引用解析 `citations.ts`、格式化、类型 |
+| `web/src/lib/` | 接口封装 `api.ts`、事件流 `sse.ts`(`run.waiting` 处关闭不重连)、运行状态 reducer `run-reducer.ts`(纯函数)、引用解析 `citations.ts`、确认相关的小工具 `approval.ts`、格式化、类型 |
 | `web/src/i18n/` | 中英字典(键由类型保证一致)与 `useT`;界面文案都走字典,不在组件里写死 |
-| `web/src/hooks/` `components/` `pages/` | 状态与订阅、展示组件、五个页面(对话 / 时间线 / 活动详情 / trace / 状态) |
+| `web/src/hooks/` `components/` `pages/` | 状态与订阅、展示组件(含确认卡片 `ApprovalCard`)、六个页面(对话 / 时间线 / 活动详情 / trace / 状态 / 记忆) |
 | `web/src/styles/` | 纯 CSS + CSS 变量(暖纸色、衬线标题、等宽元信息),不用 CSS 框架与组件库 |
 
 前端只通过 `/api` 取数,不含业务逻辑;页面不向外网发请求(字体随包分发,Markdown 不渲染原始 HTML、不自动加载图片)。

@@ -70,6 +70,9 @@ wecho ask "上周我在登录上做了什么"   # 问工作记忆:Agent 自己�
 | `search <词…>` | 检索活动(相关度排序;向量可用时是关键词 + 语义的混合检索) | `--from` / `--to` / `--project` / `--limit <n>` |
 | `ask "<问题>"` | Agent 多步检索后流式作答,结论带 `[[act:短id]]` 引用 | `--session <id>` `--model <值>` `--json` |
 | `ask --resume <runId>` | 恢复一次中断的运行 | `--model <值>` `--json` |
+| `approve <runId>` | 同意一次运行当前待确认的请求(保存 / 删除记忆),运行从断点继续 | `--content "<修改后的内容>"` `--json` |
+| `reject <runId>` | 拒绝待确认的请求,运行继续 | `--reason "<原因>"` `--json` |
+| `memory` | 列出长期记忆;`memory add "<内容>"` 手动添加,`memory rm <短id>` 删除 | |
 | `runs` | 列出最近的运行 | `--session <id>` `--limit <n>` |
 | `runs show <runId>` | 一次运行的逐步 trace | |
 | `demo init` | 把虚构的演示数据载入独立目录 | `--dir <路径>`(默认 `~/.wecho-demo`) |
@@ -95,6 +98,25 @@ wecho ask "…" --json                          # 逐行输出事件 JSON(提示
 - Ctrl-C 中断本次提问。进程被强杀的运行可以接着跑:`wecho runs` 找到 runId,再 `wecho ask --resume <runId>`。
 - `wecho runs show <runId>` 看这次提问每一步调了什么、花了多少。
 
+### 长期记忆与确认
+
+长期记忆是关于你的、跨会话有效的事实与偏好,每次提问都会整份带给 Agent(上限 200 条、每条 500 个字符)。
+
+```bash
+wecho ask "以后给我写周报的时候,都按项目分组"   # Agent 提出保存,终端里问:[y] 保存  [n] 不保存  [e] 修改后保存
+wecho memory                                  # 列出:短 id、时间、来源(对话 / 手动)、内容
+wecho memory add "我负责计费模块"               # 自己加一条(不需要确认)
+wecho memory rm <短id>                         # 删除一条
+```
+
+- Agent 想保存或删除记忆时,这次提问会停下来等你确认。在终端里直接回答 `y` / `n` / `e`(`e` 之后输入修改后的内容);
+  输入被管道接管或加了 `--json` 时不询问,打印请求内容和后续命令后退出(退出码 0)。
+- 之后随时可以处理:`wecho runs` 里状态是 `waiting_approval` 的就是在等确认的,`wecho runs show <runId>` 能看到请求内容;
+  `wecho approve <runId>`(`--content "<内容>"` 改了再存)或 `wecho reject <runId>`(`--reason "<原因>"` 可选)之后,回答从停下的地方继续。
+- 请求存在库里,不随进程消失:页面上提出的可以在终端里处理,反过来也行;`serve` 重启或被强杀后请求还在。
+- 有请求等着确认的会话不能继续提问(`ask --session` 会提示先处理)。一次提问里 Agent 最多请求 2 次确认。
+- 拒绝之后 Agent 会被告知不要再提同一条。经 MCP 接入的外部 Agent 没有这两个写操作,也看不到记忆。
+
 ## 5. Web 页面
 
 ```bash
@@ -111,12 +133,15 @@ wecho serve     # 启动后打印访问地址,浏览器打开 http://127.0.0.1:4
 | 活动详情 | `/activity/<短id>` | 完整经过、逐轮清单,点开某一轮看原始对话;标明是规则摘要还是 LLM 摘要 |
 | Trace | `/runs/<runId>` | 一次提问的逐步记录:工具与参数、token、耗时、费用(从对话页每次运行下面的「查看 trace」进来) |
 | 状态 | `/status` | 数据更新到几点、各档待处理数量、今日用量、当前模型、最近任务;首次初始化也在这里 |
+| 记忆 | `/memory` | 长期记忆的列表(内容、来源、时间、来源会话)、新增、修改、删除 |
 
 - **首次使用**:没跑过 `setup` 的新库,页面顶部会提示「尚未初始化」。到状态页看预估,选「用 LLM 初始化」或「只用规则初始化」。
   预估只覆盖最近 7 天的首次提炼;之后 `serve` 还会按每日预算(默认 50 万 token)补更早的历史。
 - **只用规则**:选了「只用规则初始化」后不再调 LLM 提炼,重启 `serve` 也一样;要用 LLM 时在状态页「LLM 提炼」处开启(会产生费用),
   或运行 `wecho setup` 并确认使用 LLM。
 - **中断的提问**:服务被强杀时没跑完的提问,重启后在对话页显示「已中断」,点「继续」接着跑。
+- **确认卡片**:Agent 想保存或删除一条记忆时,回答下面会出现一张卡片:保存前可以直接改内容,也可以点「不保存」(原因可不填)。
+  处理之前这个会话的输入框是禁用的,左侧会话列表里它带「待确认」标记;关掉页面再回来卡片还在。
 - **语言与外观**:默认跟随浏览器语言,顶栏可切换 中文 / EN;浅色 / 深色跟随系统。活动内容本身不翻译。
 - **提示条**:连不上服务、没有可用的对话模型(要配 `ANTHROPIC_API_KEY` 或 `DEEPSEEK_API_KEY`)、尚未初始化时,页面顶部会有说明。
 
@@ -158,6 +183,9 @@ curl -N http://127.0.0.1:4319/api/runs/<runId>/events
   没有可用的 key 时服务照常启动,只有提问接口返回 409。同时进行的提问数上限是 `server.maxConcurrentRuns`(默认 2)。
 - **退出**:Ctrl-C 后停止接新请求,进行中的提问标为 `aborted`,等正在提炼的那一组完成后退出。
   进程被强杀时,进行中的提问会在下次启动时标为 `interrupted`,可以 `POST /api/runs/<runId>/resume` 或 `wecho ask --resume <runId>` 接着跑。
+  等用户确认的提问(`waiting_approval`)不受退出与强杀影响,重启后照常确认。
+- **确认请求**:事件流收到 `run.waiting` 后会结束;用 `POST /api/runs/<runId>/approval`
+  (`{"approvalId":"…","decision":"approved"}`,或 `"rejected"`,可带 `args` / `reason`)做决定,再重新订阅事件流。记忆的接口是 `/api/memories`。
 
 ## 7. 演示数据
 

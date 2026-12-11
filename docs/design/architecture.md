@@ -39,8 +39,8 @@ src/
 │   ├── refiner/    # LlmRefiner(batch 档)/ RuleRefiner(兜底)
 │   └── pipeline    # M1:setup / 持续采集 / 按需提炼共用编排
 ├── retrieval/      # M2:FTS5;P1 向量 + RRF 混合检索(ADR 0006,spec 0014,已有)
-├── memory/         # M3:会话压缩;P1 长期事实
-├── agent/          # M3:手写 Loop + tools
+├── memory/         # M3:会话压缩;P1 长期记忆(全量注入系统提示,写入要用户确认,spec 0015,已有)
+├── agent/          # M3:手写 Loop + tools;P1 写操作的人工确认(持久化断点 + 恢复,ADR 0010)
 ├── server/         # M4:Hono HTTP + SSE(接口清单见 api.md)
 └── cli/            # 薄入口
 web/                # M5:React + Vite

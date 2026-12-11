@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Added(2026-12-12,P1 长期记忆与人工确认 spec 0015)
+- 长期记忆:关于你的、跨会话有效的事实与偏好(负责什么、习惯怎么做、希望怎么回答)。条数少(上限 200 条、每条 500 字符),每次提问全量带进系统提示,不做检索。
+  对话里说到这类内容时 Agent 会提出保存;也可以自己在记忆页或用 `wecho memory` 增删改。
+- 人工确认(HITL):Agent 的写操作(`save_memory` / `delete_memory`,目前只有这两个)必须先经你同意。运行停在 `waiting_approval`,
+  你可以同意、修改内容后同意、或拒绝(可带原因);决定之后运行从断点继续,模型拿到结果后如实说明。
+  等待是落库的断点,不在进程里挂着(ADR 0010):关掉页面、退出 CLI、重启甚至强杀 `serve` 之后请求都还在;页面上提出的可以在 CLI 里处理,反过来也行。
+  写操作用确认记录的 id 做幂等键,崩溃后恢复不会写两遍。有请求等着确认的会话不能继续提问;每次运行最多请求 2 次确认。
+- 页面:对话页的确认卡片(可改内容、保存 / 不保存)、等待时禁用输入框、会话列表的「待确认」标记;导航第四项「记忆」页(新增、修改、删除);trace 页显示确认结果。
+- CLI:`wecho memory`(list / `add` / `rm`);`wecho approve <runId> [--content]` / `wecho reject <runId> [--reason]`;
+  `wecho ask` 在终端里遇到确认请求时就地询问(y / n / e),管道或 `--json` 时打印请求与后续命令后退出;`wecho runs` / `runs show` 显示等待状态与确认结果。
+- 接口:`GET / POST / PATCH / DELETE /api/memories`、`POST /api/runs/:id/approval`;运行与会话多了 `pendingApproval` / `waitingApproval`;
+  事件流多了 `run.waiting`(发完即结束,决定后重新订阅)与 `approval.resolved`;新错误码 `approval_pending`(409)。见 `design/api.md`。
+- 存储 schema v7:新增 `memories`、`approvals` 两张表,运行状态多一个 `waiting_approval`;从旧版本自动迁移,不动已有数据。
+- 系统提示升到 v2(只在 `ask` / `serve` 里多出长期记忆与保存准则两段)。评测与 MCP 不带记忆、不注册写操作工具,这时提示文本与 v1 相同;
+  演示集端到端评测在 v2 下仍是 21 / 21(关键词检索)。真机验收的过程、提示词调了几次、还剩什么问题,见 spec 0015 的 design「真机验收记录」。
+
 ### Fixed(2026-12-12)
 - 时间线页搜索结果右侧的相关度数字在混合检索下没有意义(RRF 分保留两位小数几乎都是 0.02):
   检索接口的 `meta` 带上 `retriever`(`keyword` / `hybrid`),页面在混合检索时不显示这个数字,关键词检索时照旧。

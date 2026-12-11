@@ -21,8 +21,8 @@
 
 - [x] MCP server(stdio,复用只读工具)——`wecho mcp`(spec 0013)
 - [x] 向量混合检索:本地 Ollama `qwen3-embedding:0.6b` + sqlite-vec + RRF;Ollama 不可用退回纯 FTS(spec 0014)
-- [ ] 长期事实记忆(Agent 提议 → 用户确认 → 写入)
-- [ ] 写操作工具 + HITL(waiting_approval 断点恢复)
+- [x] 长期事实记忆(Agent 提议 → 用户确认 → 写入)——`save_memory` / `delete_memory`、记忆页、`wecho memory`(spec 0015)
+- [x] 写操作工具 + HITL(waiting_approval 断点恢复)——确认是落库的断点,决定后从断点继续(spec 0015,ADR 0010)
 - [ ] LLM-as-Judge 与回归对比(judge 档模型届时再定)
 - [x] 后台补历史(便宜模型 + 每日预算)——已随 M1 完成(spec 0007)
 

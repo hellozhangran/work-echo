@@ -8,6 +8,7 @@
 > 自带一套虚构的演示数据(`demo init`)和评测(`eval`:检索 Recall@k / MRR,端到端引用与事实指标),见 [evals/README.md](./evals/README.md)。
 > `mcp` 把同一套只读工具经 MCP(stdio)交给 Claude Code、Cursor 这类外部 Agent,见下面的「接入外部 Agent」。
 > 检索是关键词 + 本机向量的混合检索(换个说法、英文问中文记录也能找到);向量由本机 Ollama 生成,不装也能用,见下面的「语义检索」。
+> 长期记忆:对话里说到你的偏好或负责的事,Agent 会提出记下来,**你确认后才保存**,之后每次回答都带着,见下面的「长期记忆与确认」。
 
 ## 快速开始
 
@@ -23,6 +24,7 @@ pnpm cli list --limit 20     # 按时间倒序查阅
 pnpm cli search 关键词       # 搜标题/摘要/标签/项目(装了 Ollama 时同时按语义找)
 pnpm cli ask "上周我在计费上做了什么"   # 问工作记忆:Agent 多步检索,带引用作答
 pnpm cli runs                # 最近的提问记录;runs show <runId> 看逐步 trace
+pnpm cli memory              # 长期记忆:列出;memory add "<内容>" 手动加,memory rm <短id> 删
 ```
 
 也可以跳过 `setup` 直接 `serve`:页面会先显示费用预估,确认后才开始提炼。
@@ -57,6 +59,26 @@ pnpm cli status                        # 最后一行:向量索引 已覆盖 / �
   `embedTimeoutMs`、`minSimilarity`(向量结果的相似度下限,默认 0.35)等。换了模型后运行 `wecho index --rebuild`。
 - `embedding.baseUrl` 默认是本机 `http://127.0.0.1:11434`。**改成别的机器的地址,意味着活动的标题、概要和详情会发到那台机器。**
 - `pnpm cli eval --retrieval-only --retriever keyword` 与 `--retriever hybrid` 可以对比两种方式在演示集上的指标。
+
+## 长期记忆与确认
+
+长期记忆是关于你的、跨会话有效的事实与偏好(「周报按项目分组写」「我负责计费模块」)。条数不多,每次提问都会整份带给 Agent,不用再说一遍。
+
+- **写入要你点头**:对话里说到这类内容,或者直接说「记住:…」,Agent 会提出保存。这时回答停下来等你——
+  页面上是一张确认卡片(可以先改内容再保存,也可以不保存);终端里是一行 `[y] 保存  [n] 不保存  [e] 修改后保存`。
+  你决定之后回答接着往下走。让它忘掉某条(「把…那条记忆删掉」)也一样要确认。
+- **不用当场决定**:请求存在本机的库里。关掉页面、退出终端、重启 `serve` 之后它还在;页面上提出的可以在终端里处理,反过来也行:
+
+  ```bash
+  pnpm cli runs                                   # 状态是 waiting_approval 的就是在等确认的
+  pnpm cli approve <runId>                        # 同意;--content "<修改后的内容>" 改了再存
+  pnpm cli reject <runId> --reason "不用记"        # 拒绝,原因可不写
+  ```
+
+  有请求等着确认的会话暂时不能继续提问,先处理它。
+- **自己管理**:页面顶部导航的「记忆」页,或 `pnpm cli memory` / `memory add "<内容>"` / `memory rm <短id>`。自己增删改不需要确认。
+- 上限 200 条、每条 500 个字符。记忆只存在本机;提问时会作为系统提示的一部分发给你配置的对话模型。
+- 经 MCP 接入的外部 Agent 看不到也改不了这些记忆。
 
 ## 接入外部 Agent(MCP)
 
