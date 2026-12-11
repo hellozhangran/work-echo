@@ -1,0 +1,159 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { checkCitations, extractCitationIds } from '../../src/agent/citations.js'
+import { MAX_TOOL_CHARS, joinLinesWithin, normalizeShortId } from '../../src/agent/tools/format.js'
+import {
+  type ToolContext,
+  createDefaultTools,
+  createGroupRefiner,
+  createToolRegistry,
+} from '../../src/agent/tools/index.js'
+import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
+import { createKeywordRetriever } from '../../src/retrieval/index.js'
+import { createSqliteStore } from '../../src/store/sqlite.js'
+import type { Store } from '../../src/store/types.js'
+import { seedActivity } from './helpers.js'
+
+describe('工具', () => {
+  let store: Store
+  let ctx: ToolContext
+  beforeEach(() => {
+    store = createSqliteStore(':memory:')
+    ctx = { store, retriever: createKeywordRetriever(store), now: () => new Date() }
+  })
+  afterEach(async () => {
+    await store.close()
+  })
+
+  /** 用注册表执行一个工具调用 */
+  async function run(name: string, args: Record<string, unknown>, c: ToolContext = ctx) {
+    const registry = createToolRegistry(createDefaultTools({ refine: true }))
+    return registry.execute({ type: 'toolCall', id: 't', name, arguments: args }, c, 1000)
+  }
+
+  it('search_activities:单行格式、refs、无命中', async () => {
+    const a = await seedActivity(store, 'g1', { title: '修复退款', summary: '概要'.repeat(200) })
+    const out = await run('search_activities', { query: '退款' })
+    expect(out.isError).toBe(false)
+    expect(out.content).toMatch(
+      new RegExp(`^\\[act:${a.shortId}\\] 2026-07-22 demo 修复退款 — 概要`),
+    )
+    // 概要截 200 字
+    expect(out.content.length).toBeLessThan(260)
+    expect(out.refs).toEqual([a.id])
+    expect((await run('search_activities', { query: '不存在' })).summary).toBe('命中 0 条')
+    expect((await run('search_activities', { query: 'x', limit: 21 })).isError).toBe(true)
+  })
+
+  it('list_activities:时间正序、含起止日期、翻页提示', async () => {
+    await seedActivity(store, 'd1', { timestamp: new Date('2026-07-20T00:00:00') })
+    await seedActivity(store, 'd2', { timestamp: new Date('2026-07-21T23:59:00') })
+    await seedActivity(store, 'd3', { timestamp: new Date('2026-07-22T00:00:00') })
+    const out = await run('list_activities', { from: '2026-07-20', to: '2026-07-21', limit: 1 })
+    expect(out.content).toContain('标题 d1')
+    expect(out.content).toContain('共 2 条,还有 1 条未显示(可用 offset=1 翻页)')
+    const page2 = await run('list_activities', { from: '2026-07-20', to: '2026-07-21', offset: 1 })
+    expect(page2.content).toContain('标题 d2')
+    expect(page2.content).toContain('共 2 条')
+    expect(page2.content).not.toContain('未显示')
+    expect((await run('list_activities', { from: '2026-01-01', to: '2026-01-02' })).content).toBe(
+      '该范围内没有活动',
+    )
+    expect((await run('list_activities', { from: '2026/07/20', to: '2026-07-21' })).isError).toBe(
+      true,
+    )
+  })
+
+  it('get_activity:完整信息;短 id 容忍 [[act:]] 写法;不存在报错', async () => {
+    const a = await seedActivity(store, 'g1', { refinedBy: 'rule:v2', tags: ['sqlite'] })
+    const out = await run('get_activity', { id: `[[act:${a.shortId}]]` })
+    expect(out.content).toContain('轮次数: 2')
+    expect(out.content).toContain('规则摘要')
+    expect(out.content).toContain('标签: sqlite')
+    expect(out.content).toContain('经过 g1')
+    const missing = await run('get_activity', { id: 'ffffffffff' })
+    expect(missing).toMatchObject({ isError: true })
+    expect(missing.content).toContain('找不到')
+  })
+
+  it('read_raw:轮次清单、指定轮原文、截断提示、越界报错', async () => {
+    const a = await seedActivity(store, 'g1', {}, [
+      '用户: 第一轮\n更多',
+      `用户: ${'长'.repeat(5000)}`,
+    ])
+    const list = await run('read_raw', { id: a.shortId })
+    expect(list.content).toContain('共 2 轮')
+    expect(list.content).toContain('1. 2026-07-22 10:00 用户: 第一轮')
+    const turn = await run('read_raw', { id: a.shortId, turn: 2, maxChars: 100 })
+    expect(turn.content).toContain('已截断,还有')
+    expect((await run('read_raw', { id: a.shortId, turn: 3 })).content).toContain('只有 2 轮')
+  })
+
+  it('list_projects:项目名、路径、活动数、最近日期;无数据', async () => {
+    expect((await run('list_projects', {})).content).toContain('还没有')
+    await seedActivity(store, 'g1')
+    expect((await run('list_projects', {})).content).toBe(
+      'demo  /Users/me/code/demo  1 条  最近 2026-07-22',
+    )
+  })
+
+  it('refine_on_demand:规则摘要重提炼;已是 LLM 摘要提示无需;次数上限;无模型报错', async () => {
+    const rule = await seedActivity(store, 'g1', { refinedBy: 'rule:v2' })
+    const llm = await seedActivity(store, 'g2')
+    const withRefiner = {
+      ...ctx,
+      // 用规则提炼器充当「LLM」,验证落库与读回短 id 的链路
+      refineGroup: createGroupRefiner(store, createRuleRefiner()),
+    }
+    const out = await run('refine_on_demand', { id: rule.shortId }, withRefiner)
+    expect(out.isError).toBe(false)
+    expect(out.content).toContain('重新提炼完成')
+    expect(out.refs.length).toBeGreaterThan(0)
+    expect(out.content).toMatch(/\[act:[0-9a-f]{10}\]/)
+
+    expect((await run('refine_on_demand', { id: llm.shortId }, withRefiner)).summary).toBe(
+      '已是 LLM 摘要',
+    )
+    expect((await run('refine_on_demand', { id: rule.shortId }, ctx)).content).toContain('batch')
+
+    // 同一注册表(一次运行)最多 3 次
+    const fresh = await seedActivity(store, 'g3', { refinedBy: 'rule:v2' })
+    const registry = createToolRegistry(createDefaultTools({ refine: true, refinesUsed: 3 }))
+    const capped = await registry.execute(
+      { type: 'toolCall', id: 't', name: 'refine_on_demand', arguments: { id: fresh.shortId } },
+      withRefiner,
+      1000,
+    )
+    expect(capped.content).toContain('已用完')
+  })
+
+  it('无 batch 模型时不注册 refine_on_demand', () => {
+    expect(createDefaultTools({ refine: false }).map((t) => t.name)).not.toContain(
+      'refine_on_demand',
+    )
+  })
+})
+
+describe('格式化与引用', () => {
+  it('joinLinesWithin:超长时截断并注明剩余条数', () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `${i} ${'x'.repeat(80)}`)
+    const { text, shown } = joinLinesWithin(lines)
+    expect(text.length).toBeLessThanOrEqual(MAX_TOOL_CHARS)
+    expect(text).toContain(`还有 ${200 - shown} 条未显示`)
+  })
+
+  it('normalizeShortId', () => {
+    expect(normalizeShortId(' [[act:abc]] ')).toBe('abc')
+    expect(normalizeShortId('act:abc')).toBe('abc')
+    expect(normalizeShortId('abc')).toBe('abc')
+  })
+
+  it('extractCitationIds / checkCitations', async () => {
+    expect(extractCitationIds('a [[act:x1]] b [[act:y2]][[act:x1]] [act:z]')).toEqual([
+      'x1',
+      'y2',
+      'x1',
+    ])
+    const r = await checkCitations('无引用', async () => undefined, new Set())
+    expect(r).toEqual({ answer: '无引用', citations: [], invalid: [] })
+  })
+})
