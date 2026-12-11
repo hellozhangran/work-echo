@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,M4 本地服务 HTTP + SSE spec 0010)
+- `wecho serve` 同时在 `127.0.0.1:<端口>`(默认 4319)提供 HTTP + SSE 接口,启动日志打印访问地址;`--port <n>` 换端口,
+  `--no-http` 只做采集提炼;端口被占用时报错退出。接口清单与事件字段见 `docs/design/api.md`。
+- 查询接口:状态(含是否已初始化、当前模型、今日对话用量)、项目、活动列表 / 详情 / 原文、检索、会话列表 / 详情、运行 trace、任务列表;
+  统一响应 `{ success, data, meta? }` / `{ success: false, error: { code, message } }`,参数用 typebox 校验。
+- 提问闭环:`POST /api/sessions/:id/runs` 返回 runId,`GET /api/runs/:id/events` 以 SSE 推送。事件流是「快照 + 增量」:
+  每个连接先收到一条 `run.snapshot`(已完成的步骤、当前步已生成的文字、正在执行的工具调用),再收后续事件,终止事件后服务端关闭;
+  断线重连、运行结束后再连都靠快照,不需要事件编号回放。`POST /api/runs/:id/abort` 中断,`POST /api/runs/:id/resume` 恢复 `interrupted` 的运行。
+- RunManager:进程内托管运行;同一会话同时只允许一个运行(409),全局并发上限 `server.maxConcurrentRuns`(默认 2,超出 429);
+  没有订阅者运行也继续;收到 `model.retry` 清空当前步文字,保证之后的快照不带作废的半截文字。
+- 全局事件流 `GET /api/events`:ingest 的 `job.*` 进度事件与 `status.changed`。
+- 首次初始化闸门:没初始化过的库(没有活动、也没跑过 setup)在 serve 下只采集不提炼;`GET /api/ingest/estimate` 给预估,
+  `POST /api/ingest/setup` 确认后才开始提炼(可选只用规则),完成后恢复正常节奏。`wecho setup` 成功后写 `meta.setup_done_at`;已有活动的库视为已初始化。
+- 本机访问守卫:只监听 127.0.0.1;`Host` 不是 `127.0.0.1:<端口>` / `localhost:<端口>` 返回 403;带 `Origin` 且不是自身或不在
+  `server.allowedOrigins` 里返回 403,只对允许的源回显 CORS 头;写接口要求 `Content-Type: application/json`。
+- 静态托管:存在 `web/dist` 时托管并对未知的非 `/api` 路径回退 `index.html`;不存在时 `/` 返回说明文字。
+- `config.json` 新增 `server` 段(`port` / `allowedOrigins` / `maxConcurrentRuns`),非法值直接报错。
+- store 补读方法:活动总数、活动倒序分页、会话分页列表、会话改标题、删除会话(连同运行与步骤)、按时间段汇总运行用量。
+
+### Changed(2026-12-11,M4)
+- serve 退出顺序:停止接新连接 → 中断进行中的运行(落库为 `aborted`)→ 等 ingest 当前组完成 → 断开剩余连接 → 释放锁、关库。
+- serve 启动时,上一个 serve 进程托管的、仍是 `running` 的运行立即标为 `interrupted`(不必等 10 分钟);CLI `ask` 起的运行仍按 M3 的时间规则。
+- 工具步落库的内容多了一行结果摘要 `summary`(与 `tool.result` 事件一致),供快照与 trace 使用;更早的步骤没有该字段,读取时用返回内容首行顶替。
+- 新依赖:`hono`、`@hono/node-server`。
+
 ### Added(2026-12-11,M3 手写 Agent Loop spec 0009)
 - `wecho ask "<问题>"`:Agent 多步调用工具检索工作记忆,流式给出带 `[[act:短id]]` 引用的答案;每次工具调用打印一行,
   结束打印引用列表与用量(步数 / token / 费用 / 耗时)。`--session <id>` 追问,`--json` 逐行输出事件,`--model` 覆盖 chat 档。

@@ -8,7 +8,7 @@ agent 开工前先读相关目录,完工后回写——别让每次开发都失�
 | 目录 | 放什么 | 何时读 / 写 |
 | --- | --- | --- |
 | `product/` | 愿景、整体需求、路线图 | 想清楚「做什么/为什么」时读 |
-| `design/` | 总体架构、数据模型、ADR 决策记录 | 做技术设计时读;定下决策时写 ADR |
+| `design/` | 总体架构、数据模型、接口清单(`api.md`)、ADR 决策记录 | 做技术设计时读;定下决策时写 ADR |
 | `specs/` | 逐个功能的 `requirements → design → tasks` | 开发某功能前读对应 spec,完工后勾 tasks |
 | `work/` | backlog、changelog、按日期的开发日志 | 排期看 backlog;做完写 changelog + journal |
 | `guides/` | 面向使用者的教程 / 操作手册(Diátaxis) | 工具能用之后再补 |

@@ -13,7 +13,7 @@
 - [x] **M1 Ingest 服务化**:pipeline 下沉;文件游标增量;setup 采集 90 天 raw、只立即提炼最近 7 天;持续采集监听 + session 静置 30 分钟再提炼;分档降级与按需提炼;job 进度
 - [x] **M2 检索**:FTS5(应用侧 CJK 二元切分,ADR 0009)+ search 工具
 - [x] **M3 Agent Loop(手写)**:只读工具;熔断(步数/token/成本);死循环检测;中断;每步落库可恢复;会话压缩;trace;`[[act:id]]` 引用;`wecho ask`
-- [ ] **M4 Server**:Hono HTTP + SSE 统一事件协议,断线回放
+- [x] **M4 Server**:Hono HTTP + SSE 统一事件协议;断线重连用「快照 + 增量」(不做事件编号回放);首次初始化先预估后确认;本机访问守卫
 - [ ] **M5 Web**:React + Vite;Chat / Timeline / 详情 / Setup / Trace;中英双语;视觉沿用 作者自有文档站 风格
 - [ ] **M6 Evals**:虚构演示数据集 + Golden Dataset;Recall@k / MRR;确定性断言;报告
 

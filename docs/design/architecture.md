@@ -41,7 +41,7 @@ src/
 ├── retrieval/      # M2:FTS5;P1 加向量 + RRF(ADR 0006)
 ├── memory/         # M3:会话压缩;P1 长期事实
 ├── agent/          # M3:手写 Loop + tools
-├── server/         # M4:Hono HTTP + SSE
+├── server/         # M4:Hono HTTP + SSE(接口清单见 api.md)
 └── cli/            # 薄入口
 web/                # M5:React + Vite
 evals/              # M6:数据集 + runner + 报告(真实数据 gitignore,ADR 0008)

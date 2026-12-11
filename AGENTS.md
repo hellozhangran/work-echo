@@ -10,7 +10,7 @@
 愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md),
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
-当前状态:**M3 已完成,下一步 M4(Server:HTTP + SSE)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)已就位;Server / Web / Evals 未开工。
+当前状态:**M4 已完成,下一步 M5(Web)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))已就位;Web / Evals 未开工。
 
 ## 开工前先读 docs（重要）
 
@@ -36,13 +36,13 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 | 一键全检 | `pnpm check` |
 | 本地跑 CLI | `pnpm cli <command>`(等同 `wecho <command>`) |
 
-CLI 子命令(M3 现状;`list` / `search` 保留到 M5):
+CLI 子命令(M4 现状;`list` / `search` 保留到 M5):
 
 | 命令 | 作用 |
 | --- | --- |
 | `wecho` / `wecho -h` | 打印帮助 |
 | `wecho setup [--days] [--refine-days] [--yes] [--rule] [--model]` | 首次回溯:采集 raw,近期组预估费用后 LLM 提炼,更早的规则提炼 |
-| `wecho serve [--rule] [--model]` | 常驻:监听 + 定时采集,静置后提炼,空闲补历史 |
+| `wecho serve [--port <n>] [--no-http] [--rule] [--model]` | 常驻:监听 + 定时采集,静置后提炼,空闲补历史;同时在 `127.0.0.1:<端口>`(默认 4319)提供 HTTP + SSE 接口,`--no-http` 只做采集提炼 |
 | `wecho status` | 数据新鲜度、各档组数、今日用量与补历史预算 |
 | `wecho list [--date] [--project] [--limit]` | 按时间倒序列活动 |
 | `wecho search <关键词…> [--from] [--to] [--project] [--limit]` | 全文检索活动,按相关度排序 |
@@ -53,6 +53,7 @@ CLI 子命令(M3 现状;`list` / `search` 保留到 M5):
 
 ingest 参数在 `~/.wecho/config.json` 的 `ingest` 段(setupDays / refineDays / settleMinutes / concurrency / backfillDailyTokens),见 spec 0007。
 Agent 参数在 `agent` 段(maxSteps / maxTokens / maxCostUsd / toolTimeoutMs / historyMaxChars / runMaxChars),见 spec 0009。
+服务参数在 `server` 段(port / allowedOrigins / maxConcurrentRuns),见 spec 0010。
 
 LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` 的 `llm.chat` / `llm.batch` > 默认(见 ADR 0007)。key 用 `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`。
 
@@ -84,11 +85,11 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | `ingest/collectors/` | 采集 Claude / Codex → RawRecord(listFiles + collectFile) | 已有 |
 | `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
 | `ingest/pipeline` `scheduler` `lock` | 采集游标 / 分档 / 提炼 / 预算 / 失败退避;serve 调度;setup·serve 互斥 | 已有(M1) |
-| `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `runs` 在 `cli/agent.ts` | 已有 |
+| `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `runs` 在 `cli/agent.ts`,`serve` 的启动与退出编排在 `cli/serve.ts` | 已有 |
 | `retrieval/` | `Retriever` 接口;FTS5 关键词检索(CJK 二元切分);P1 向量 + RRF | 已有(M2) |
 | `agent/` | 手写 Loop(`runAgent` / `resumeRun`)、事件协议、系统提示、引用校验;`agent/tools/` 6 个工具 | 已有(M3) |
 | `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪 | 已有(M3) |
-| `server/` | Hono HTTP + SSE 统一事件协议 | M4 |
+| `server/` | Hono 应用(`createApp`)、按资源拆分的路由、本机访问守卫、RunManager(托管运行 + 快照)、SSE、静态托管 `web/dist`;路由不写业务逻辑、不写 SQL | 已有(M4) |
 
 仓库根另有 `web/`(M5,React + Vite)与 `evals/`(M6)。测试目录镜像 `src/`,采集样本在 `tests/ingest/fixtures/`。
 
