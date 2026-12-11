@@ -1,5 +1,5 @@
 // 存储契约。SQLite:raw_records + activities 两层,另有采集游标 / 用量 / jobs / meta(spec 0007)、
-// 活动全文索引 activities_fts(spec 0008)。
+// 活动全文索引 activities_fts(spec 0008)、Agent 的会话 / 运行 / 步骤(spec 0009)。
 // 提炼按组进行,见 ADR 0003。
 import type { Activity, RawRecord, Source, TokenUsage } from '../core/types.js'
 
@@ -84,6 +84,118 @@ export interface JobPatch {
   error?: string
 }
 
+/** 按时间范围列活动(Agent 的 list_activities 用),时间正序 */
+export interface ActivityRangeQuery {
+  /** 下界(含),epoch 毫秒 */
+  fromMs: number
+  /** 上界(不含),epoch 毫秒 */
+  toMs: number
+  /** 项目路径包含匹配 */
+  project?: string | undefined
+  limit: number
+  offset?: number | undefined
+}
+
+/** 项目概况:活动数与最近活动时间 */
+export interface ProjectInfo {
+  project: string
+  activityCount: number
+  lastActivityAt: Date
+}
+
+/** 对话会话;summary 是已压缩部分的摘要,覆盖到 summaryUptoRun(含)为止的运行 */
+export interface ChatSession {
+  id: string
+  title: string
+  summary: string | undefined
+  summaryUptoRun: string | undefined
+  createdAt: Date
+  updatedAt: Date
+}
+
+export type RunStatus =
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'aborted'
+  | 'budget_exceeded'
+  | 'interrupted'
+
+/** budget_exceeded 的原因 */
+export type RunStopReason = 'max_steps' | 'token_budget' | 'cost_budget' | 'loop'
+
+/** 答案里经校验的活动引用 */
+export interface Citation {
+  shortId: string
+  activityId: string
+  title: string
+  /** ISO 时间 */
+  timestamp: string
+  project: string | undefined
+}
+
+/** 一次提问的运行记录 */
+export interface Run {
+  id: string
+  sessionId: string
+  status: RunStatus
+  stopReason: RunStopReason | undefined
+  question: string
+  answer: string | undefined
+  citations: Citation[]
+  invalidCitations: string[]
+  /** provider/model */
+  model: string
+  promptVersion: string
+  /** 模型调用次数 */
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  startedAt: Date
+  finishedAt: Date | undefined
+  error: string | undefined
+}
+
+export interface NewRun {
+  id: string
+  sessionId: string
+  question: string
+  model: string
+  promptVersion: string
+  startedAt: Date
+}
+
+/** 更新运行的字段;status 变为非 running 时自动写 finishedAt */
+export interface RunPatch {
+  status?: RunStatus
+  stopReason?: RunStopReason | undefined
+  answer?: string
+  citations?: Citation[]
+  invalidCitations?: string[]
+  steps?: number
+  inputTokens?: number
+  outputTokens?: number
+  costUsd?: number
+  error?: string
+}
+
+export type StepKind = 'model' | 'tool'
+
+/** 运行的一步:model 步的 payload 是完整 AssistantMessage,tool 步是工具调用与结果 */
+export interface Step {
+  runId: string
+  /** 运行内从 1 开始的序号 */
+  seq: number
+  kind: StepKind
+  payload: unknown
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  durationMs: number
+  createdAt: Date
+}
+
 export interface Store {
   /** 写 raw,按 (source, sourceId) upsert:内容 hash 变化时更新正文 */
   saveRaw(record: RawRecord): Promise<SaveRawResult>
@@ -122,5 +234,30 @@ export interface Store {
   listActivities(query: ListQuery): Promise<Activity[]>
   /** 全文检索活动(FTS5 + bm25 排序,相同分按时间倒序) */
   searchActivitiesFts(query: FtsQuery): Promise<FtsHit[]>
+  /** 按活动 id 取活动(保持入参顺序,不存在的跳过) */
+  getActivitiesByIds(ids: string[]): Promise<Activity[]>
+  /** 按短 id 取活动 */
+  getActivityByShortId(shortId: string): Promise<Activity | undefined>
+  /** 按时间范围列活动(时间正序),total 为不分页的总数 */
+  queryActivities(query: ActivityRangeQuery): Promise<{ activities: Activity[]; total: number }>
+  /** 有活动的项目,按最近活动时间倒序 */
+  listProjects(): Promise<ProjectInfo[]>
+  createChatSession(session: { id: string; title: string; now: Date }): Promise<void>
+  getChatSession(id: string): Promise<ChatSession | undefined>
+  /** 写入压缩摘要并推进 summaryUptoRun */
+  updateChatSessionSummary(id: string, summary: string | undefined, uptoRun: string): Promise<void>
+  createRun(run: NewRun): Promise<void>
+  getRun(id: string): Promise<Run | undefined>
+  updateRun(id: string, patch: RunPatch): Promise<void>
+  /** 最近的运行,新到旧;给 sessionId 只看该会话 */
+  listRuns(query?: { sessionId?: string | undefined; limit?: number | undefined }): Promise<Run[]>
+  addStep(step: Step): Promise<void>
+  /** 运行的全部步骤,按 seq 正序 */
+  listSteps(runId: string): Promise<Step[]>
+  /**
+   * 把遗留的 running 运行标为 interrupted:开始时间早于 startedBefore,
+   * 且最后一步(无步骤则开始时间)早于 idleBefore。返回条数
+   */
+  markInterruptedRuns(opts: { startedBefore: Date; idleBefore: Date }): Promise<number>
   close(): Promise<void>
 }

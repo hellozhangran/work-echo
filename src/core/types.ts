@@ -51,6 +51,11 @@ export interface Activity {
   /** 提炼器标识 + 模型/版本,便于判断是否需重提炼 */
   refinedBy: string
   refinedAt: Date
+  /**
+   * 稳定短 id(活动 id 的 sha256 前 10 位十六进制,撞了加长),由存储层写入时生成、读取时带出;
+   * 提炼器产出的新活动没有。Agent 引用与 URL 用它(spec 0009)
+   */
+  shortId?: string | undefined
 }
 
 /** 一次或一段 LLM 调用的用量,供预算记账(提炼器产出、存储累加) */

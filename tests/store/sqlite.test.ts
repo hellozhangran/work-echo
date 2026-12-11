@@ -383,7 +383,7 @@ describe('schema 迁移', () => {
     expect(await store.getMeta('k')).toBe('v')
     await store.close()
     const check = new Database(file)
-    expect(check.pragma('user_version', { simple: true })).toBe(4)
+    expect(check.pragma('user_version', { simple: true })).toBe(5)
     check.close()
   })
 })

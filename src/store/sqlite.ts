@@ -3,6 +3,8 @@
 // 提炼按组(ADR 0003):activities 记录 group_id / group_hash,组合 hash 不符即待重提炼。
 // v3(spec 0007)加 file_cursors / usage_daily / jobs / meta,只加表,不动已有数据。
 // v4(spec 0008)加 activities_fts 全文索引,存应用侧切分后的文本(ADR 0009)。
+// v5(spec 0009)加 activities.short_id 与 chat_sessions / runs / steps(Agent 运行与 trace)。
+// 连接开 WAL + busy_timeout:ask 与 serve 会同时写同一个库,写锁冲突时等待而不是直接 SQLITE_BUSY。
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
@@ -10,6 +12,9 @@ import { hashContent } from '../core/normalize.js'
 import type { Activity, ActivityType, RawRecord, Source } from '../core/types.js'
 import { segmentText } from '../retrieval/segment.js'
 import type {
+  ActivityRangeQuery,
+  ChatSession,
+  Citation,
   FileCursor,
   FtsHit,
   FtsQuery,
@@ -19,17 +24,31 @@ import type {
   JobPatch,
   JobStatus,
   ListQuery,
+  NewRun,
+  ProjectInfo,
+  Run,
+  RunPatch,
+  RunStatus,
+  RunStopReason,
   SaveRawResult,
+  Step,
+  StepKind,
   Store,
   Usage,
   UsagePurpose,
 } from './types.js'
 
 /** schema 版本,变更时在 migrate() 里加迁移路径 */
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
 
 /** jobs 表只保留最近的条数 */
 const MAX_JOBS = 200
+
+/** 写锁冲突时的等待上限(毫秒) */
+export const BUSY_TIMEOUT_MS = 5000
+
+/** 短 id 的起始长度(十六进制位) */
+const SHORT_ID_LENGTH = 10
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS raw_records (
@@ -62,9 +81,11 @@ CREATE TABLE IF NOT EXISTS activities (
   type TEXT NOT NULL,
   tags TEXT NOT NULL,
   refined_by TEXT NOT NULL,
-  refined_at INTEGER NOT NULL
+  refined_at INTEGER NOT NULL,
+  short_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_act_timestamp ON activities (timestamp);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_act_short ON activities (short_id);
 CREATE INDEX IF NOT EXISTS idx_act_project ON activities (project);
 CREATE INDEX IF NOT EXISTS idx_act_group ON activities (source, group_id);
 
@@ -106,6 +127,50 @@ CREATE VIRTUAL TABLE IF NOT EXISTS activities_fts USING fts5(
   activity_id UNINDEXED, title, summary, detail, tags, project,
   tokenize = 'unicode61'
 );
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  summary TEXT,
+  summary_upto_run TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  stop_reason TEXT,
+  question TEXT NOT NULL,
+  answer TEXT,
+  citations TEXT NOT NULL DEFAULT '[]',
+  invalid_citations TEXT NOT NULL DEFAULT '[]',
+  model TEXT NOT NULL,
+  prompt_version TEXT NOT NULL,
+  steps INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_runs_session ON runs (session_id, started_at);
+
+CREATE TABLE IF NOT EXISTS steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE (run_id, seq)
+);
 `
 
 /**
@@ -114,6 +179,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS activities_fts USING fts5(
  * v1→v2:activities 增加 detail 列,旧活动无详情,重建。
  * v2→v3:只新增 file_cursors / usage_daily / jobs / meta 表,raw 与 activities 不动。
  * v3→v4:新增 activities_fts,为现有活动回填索引。
+ * v4→v5:activities 加 short_id 并回填;新增 chat_sessions / runs / steps。
  */
 function migrate(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number
@@ -141,9 +207,41 @@ function migrate(db: Database.Database): void {
     // v2 之前的旧契约活动作废;raw 完整保留,重新提炼即恢复
     if (version < 2) db.exec('DROP TABLE IF EXISTS activities')
   }
+  // SCHEMA 里有 short_id 的唯一索引,老 activities 表要先补列
+  const actColumns = db.prepare('PRAGMA table_info(activities)').all() as { name: string }[]
+  if (actColumns.length > 0 && !actColumns.some((c) => c.name === 'short_id')) {
+    db.exec('ALTER TABLE activities ADD COLUMN short_id TEXT')
+  }
   db.exec(SCHEMA)
   if (version < 4) backfillFts(db)
+  if (version < 5) backfillShortIds(db)
   db.pragma(`user_version = ${SCHEMA_VERSION}`)
+}
+
+/**
+ * 为活动分配短 id:sha256(活动 id) 前 10 位;与其他活动撞了就逐位加长到不撞为止,
+ * 避免唯一索引让写入失败。同一活动 id 重写时得到同一短 id(旧行已先删)。
+ */
+function allocShortId(db: Database.Database, activityId: string): string {
+  const full = hashContent(activityId)
+  const owner = db.prepare('SELECT id FROM activities WHERE short_id = ?')
+  for (let n = SHORT_ID_LENGTH; n < full.length; n += 1) {
+    const candidate = full.slice(0, n)
+    const row = owner.get(candidate) as { id: string } | undefined
+    if (row === undefined || row.id === activityId) return candidate
+  }
+  return full
+}
+
+/** 回填缺失的短 id(v4→v5 迁移) */
+function backfillShortIds(db: Database.Database): void {
+  const rows = db.prepare('SELECT id FROM activities WHERE short_id IS NULL ORDER BY id').all() as {
+    id: string
+  }[]
+  const update = db.prepare('UPDATE activities SET short_id = ? WHERE id = ?')
+  db.transaction(() => {
+    for (const row of rows) update.run(allocShortId(db, row.id), row.id)
+  })()
 }
 
 /** 一条活动的索引行参数:各列存切分后的文本 */
@@ -208,6 +306,7 @@ interface ActivityRow {
   tags: string
   refined_by: string
   refined_at: number
+  short_id: string | null
 }
 
 function toRawRecord(row: RawRow): RawRecord {
@@ -239,6 +338,7 @@ function toActivity(row: ActivityRow): Activity {
     tags: JSON.parse(row.tags) as string[],
     refinedBy: row.refined_by,
     refinedAt: new Date(row.refined_at),
+    shortId: row.short_id ?? undefined,
   }
 }
 
@@ -264,6 +364,94 @@ function toJob(row: JobRow): Job {
   }
 }
 
+interface SessionRow {
+  id: string
+  title: string
+  summary: string | null
+  summary_upto_run: string | null
+  created_at: number
+  updated_at: number
+}
+
+function toChatSession(row: SessionRow): ChatSession {
+  return {
+    id: row.id,
+    title: row.title,
+    summary: row.summary ?? undefined,
+    summaryUptoRun: row.summary_upto_run ?? undefined,
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+  }
+}
+
+interface RunRow {
+  id: string
+  session_id: string
+  status: string
+  stop_reason: string | null
+  question: string
+  answer: string | null
+  citations: string
+  invalid_citations: string
+  model: string
+  prompt_version: string
+  steps: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+  started_at: number
+  finished_at: number | null
+  error: string | null
+}
+
+function toRun(row: RunRow): Run {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    status: row.status as RunStatus,
+    stopReason: (row.stop_reason ?? undefined) as RunStopReason | undefined,
+    question: row.question,
+    answer: row.answer ?? undefined,
+    citations: JSON.parse(row.citations) as Citation[],
+    invalidCitations: JSON.parse(row.invalid_citations) as string[],
+    model: row.model,
+    promptVersion: row.prompt_version,
+    steps: row.steps,
+    inputTokens: row.input_tokens,
+    outputTokens: row.output_tokens,
+    costUsd: row.cost_usd,
+    startedAt: new Date(row.started_at),
+    finishedAt: row.finished_at !== null ? new Date(row.finished_at) : undefined,
+    error: row.error ?? undefined,
+  }
+}
+
+interface StepRow {
+  run_id: string
+  seq: number
+  kind: string
+  payload: string
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number
+  duration_ms: number
+  created_at: number
+}
+
+function toStep(row: StepRow): Step {
+  return {
+    runId: row.run_id,
+    seq: row.seq,
+    kind: row.kind as StepKind,
+    payload: JSON.parse(row.payload) as unknown,
+    inputTokens: row.input_tokens,
+    outputTokens: row.output_tokens,
+    costUsd: row.cost_usd,
+    durationMs: row.duration_ms,
+    createdAt: new Date(row.created_at),
+  }
+}
+
 /** 组合 hash:按 sourceId 排序拼接 contentHash 再 hash,与 core 的 hashGroup 同口径 */
 function groupHashOf(members: { sourceId: string; contentHash: string }[]): string {
   const joined = [...members]
@@ -284,6 +472,7 @@ export function createSqliteStore(dbFile: string): Store {
   }
   const db = new Database(dbFile)
   db.pragma('journal_mode = WAL')
+  db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`)
   migrate(db)
 
   const insertRaw = db.prepare(`
@@ -342,8 +531,8 @@ export function createSqliteStore(dbFile: string): Store {
   )
   const insertActivity = db.prepare(`
     INSERT INTO activities
-      (id, raw_ids, source, group_id, group_hash, timestamp, project, title, summary, detail, type, tags, refined_by, refined_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, raw_ids, source, group_id, group_hash, timestamp, project, title, summary, detail, type, tags, refined_by, refined_at, short_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const deleteGroupFts = db.prepare(`
     DELETE FROM activities_fts WHERE activity_id IN
@@ -372,6 +561,7 @@ export function createSqliteStore(dbFile: string): Store {
           JSON.stringify(a.tags),
           a.refinedBy,
           a.refinedAt.getTime(),
+          allocShortId(db, a.id),
         )
         insertFts.run(...ftsValues(a))
       }
@@ -650,6 +840,182 @@ export function createSqliteStore(dbFile: string): Store {
         `)
         .all(...params) as (ActivityRow & { rank: number })[]
       return rows.map((row) => ({ activity: toActivity(row), score: -row.rank }))
+    },
+
+    async getActivitiesByIds(ids: string[]): Promise<Activity[]> {
+      const select = db.prepare('SELECT * FROM activities WHERE id = ?')
+      return ids
+        .map((id) => select.get(id) as ActivityRow | undefined)
+        .filter((row): row is ActivityRow => row !== undefined)
+        .map(toActivity)
+    },
+
+    async getActivityByShortId(shortId: string): Promise<Activity | undefined> {
+      const row = db.prepare('SELECT * FROM activities WHERE short_id = ?').get(shortId) as
+        | ActivityRow
+        | undefined
+      return row !== undefined ? toActivity(row) : undefined
+    },
+
+    async queryActivities(
+      query: ActivityRangeQuery,
+    ): Promise<{ activities: Activity[]; total: number }> {
+      const where = ['timestamp >= ?', 'timestamp < ?']
+      const params: (string | number)[] = [query.fromMs, query.toMs]
+      if (query.project !== undefined) {
+        where.push("project LIKE ? ESCAPE '\\'")
+        params.push(likePattern(query.project))
+      }
+      const clause = where.join(' AND ')
+      const total = (
+        db.prepare(`SELECT COUNT(*) AS n FROM activities WHERE ${clause}`).get(...params) as {
+          n: number
+        }
+      ).n
+      const rows = db
+        .prepare(
+          `SELECT * FROM activities WHERE ${clause} ORDER BY timestamp ASC, id ASC LIMIT ? OFFSET ?`,
+        )
+        .all(...params, query.limit, query.offset ?? 0) as ActivityRow[]
+      return { activities: rows.map(toActivity), total }
+    },
+
+    async listProjects(): Promise<ProjectInfo[]> {
+      const rows = db
+        .prepare(`
+          SELECT project, COUNT(*) AS n, MAX(timestamp) AS last FROM activities
+          WHERE project IS NOT NULL GROUP BY project ORDER BY last DESC
+        `)
+        .all() as { project: string; n: number; last: number }[]
+      return rows.map((r) => ({
+        project: r.project,
+        activityCount: r.n,
+        lastActivityAt: new Date(r.last),
+      }))
+    },
+
+    async createChatSession(session: { id: string; title: string; now: Date }): Promise<void> {
+      db.prepare(
+        'INSERT INTO chat_sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      ).run(session.id, session.title, session.now.getTime(), session.now.getTime())
+    },
+
+    async getChatSession(id: string): Promise<ChatSession | undefined> {
+      const row = db.prepare('SELECT * FROM chat_sessions WHERE id = ?').get(id) as
+        | SessionRow
+        | undefined
+      return row !== undefined ? toChatSession(row) : undefined
+    },
+
+    async updateChatSessionSummary(
+      id: string,
+      summary: string | undefined,
+      uptoRun: string,
+    ): Promise<void> {
+      db.prepare(
+        'UPDATE chat_sessions SET summary = ?, summary_upto_run = ?, updated_at = ? WHERE id = ?',
+      ).run(summary ?? null, uptoRun, Date.now(), id)
+    },
+
+    async createRun(run: NewRun): Promise<void> {
+      db.transaction(() => {
+        db.prepare(`
+          INSERT INTO runs (id, session_id, status, question, model, prompt_version, started_at)
+          VALUES (?, ?, 'running', ?, ?, ?, ?)
+        `).run(
+          run.id,
+          run.sessionId,
+          run.question,
+          run.model,
+          run.promptVersion,
+          run.startedAt.getTime(),
+        )
+        db.prepare('UPDATE chat_sessions SET updated_at = ? WHERE id = ?').run(
+          run.startedAt.getTime(),
+          run.sessionId,
+        )
+      })()
+    },
+
+    async getRun(id: string): Promise<Run | undefined> {
+      const row = db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as RunRow | undefined
+      return row !== undefined ? toRun(row) : undefined
+    },
+
+    async updateRun(id: string, patch: RunPatch): Promise<void> {
+      const sets: string[] = []
+      const params: (string | number | null)[] = []
+      const set = (column: string, value: string | number | null) => {
+        sets.push(`${column} = ?`)
+        params.push(value)
+      }
+      if (patch.status !== undefined) {
+        set('status', patch.status)
+        // 离开 running 即记结束时间;恢复运行时回到 running 清掉
+        set('finished_at', patch.status === 'running' ? null : Date.now())
+      }
+      if ('stopReason' in patch) set('stop_reason', patch.stopReason ?? null)
+      if (patch.answer !== undefined) set('answer', patch.answer)
+      if (patch.citations !== undefined) set('citations', JSON.stringify(patch.citations))
+      if (patch.invalidCitations !== undefined) {
+        set('invalid_citations', JSON.stringify(patch.invalidCitations))
+      }
+      if (patch.steps !== undefined) set('steps', patch.steps)
+      if (patch.inputTokens !== undefined) set('input_tokens', patch.inputTokens)
+      if (patch.outputTokens !== undefined) set('output_tokens', patch.outputTokens)
+      if (patch.costUsd !== undefined) set('cost_usd', patch.costUsd)
+      if (patch.error !== undefined) set('error', patch.error)
+      if (sets.length === 0) return
+      db.prepare(`UPDATE runs SET ${sets.join(', ')} WHERE id = ?`).run(...params, id)
+    },
+
+    async listRuns(
+      query: { sessionId?: string | undefined; limit?: number | undefined } = {},
+    ): Promise<Run[]> {
+      const rows = (
+        query.sessionId !== undefined
+          ? db
+              .prepare('SELECT * FROM runs WHERE session_id = ? ORDER BY id DESC LIMIT ?')
+              .all(query.sessionId, query.limit ?? -1)
+          : db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT ?').all(query.limit ?? -1)
+      ) as RunRow[]
+      return rows.map(toRun)
+    },
+
+    async addStep(step: Step): Promise<void> {
+      db.prepare(`
+        INSERT INTO steps
+          (run_id, seq, kind, payload, input_tokens, output_tokens, cost_usd, duration_ms, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        step.runId,
+        step.seq,
+        step.kind,
+        JSON.stringify(step.payload),
+        step.inputTokens,
+        step.outputTokens,
+        step.costUsd,
+        Math.round(step.durationMs),
+        step.createdAt.getTime(),
+      )
+    },
+
+    async listSteps(runId: string): Promise<Step[]> {
+      const rows = db
+        .prepare('SELECT * FROM steps WHERE run_id = ? ORDER BY seq ASC')
+        .all(runId) as StepRow[]
+      return rows.map(toStep)
+    },
+
+    async markInterruptedRuns(opts: { startedBefore: Date; idleBefore: Date }): Promise<number> {
+      const info = db
+        .prepare(`
+          UPDATE runs SET status = 'interrupted', finished_at = ?
+          WHERE status = 'running' AND started_at < ?
+            AND COALESCE((SELECT MAX(created_at) FROM steps WHERE run_id = runs.id), started_at) < ?
+        `)
+        .run(Date.now(), opts.startedBefore.getTime(), opts.idleBefore.getTime())
+      return info.changes
     },
 
     async close(): Promise<void> {
