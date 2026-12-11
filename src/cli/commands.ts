@@ -1,3 +1,4 @@
+import type { RetrievalSettings } from '../config/types.js'
 // 子命令实现。依赖全部注入(pipeline 依赖 / 输出 / 确认交互),便于测试;编排在 ingest pipeline。
 import type { Activity, TokenUsage } from '../core/types.js'
 import {
@@ -13,7 +14,9 @@ import {
   setup,
 } from '../ingest/pipeline.js'
 import type { ModelPrice } from '../llm/index.js'
+import type { Embedder } from '../retrieval/embedder.js'
 import type { Retriever, SearchQuery } from '../retrieval/index.js'
+import { indexEmbeddings } from '../retrieval/indexer.js'
 import type { ListQuery, Store } from '../store/types.js'
 
 export interface CommandIo {
@@ -220,6 +223,81 @@ export async function runList(
   if (opts.project !== undefined) query.project = opts.project
   if (opts.limit !== undefined) query.limit = opts.limit
   printActivities(await store.listActivities(query), io)
+}
+
+/** 取错误信息 */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * setup / demo init 结束时补向量(spec 0014)。embedder 为 undefined(retrieval.mode 为 keyword)或向量扩展不可用时什么都不做;
+ * Embedder 不可用(没装 Ollama、没拉模型)不算失败:打印一行说明,检索只用关键词。返回生成的条数。
+ */
+export async function indexAfterIngest(
+  store: Store,
+  embedder: Embedder | undefined,
+  io: CommandIo,
+): Promise<number> {
+  if (embedder === undefined || !store.vectorSupport().available) return 0
+  try {
+    const done = await indexEmbeddings(store, embedder)
+    if (done > 0) io.log(`向量索引:生成 ${done} 条(${embedder.model})`)
+    return done
+  } catch (error: unknown) {
+    io.log(`未生成向量,检索将只用关键词;装好 Ollama 后运行 wecho index(原因: ${messageOf(error)})`)
+    return 0
+  }
+}
+
+/**
+ * index:手动补齐 / 重建活动向量,打印进度与耗时。返回进程退出码:
+ * 向量没启用(mode 为 keyword)、扩展不可用、Embedder 报错为 1,其余 0。
+ */
+export async function runIndex(
+  store: Store,
+  settings: RetrievalSettings,
+  embedder: Embedder,
+  opts: { rebuild: boolean; now?: (() => number) | undefined },
+  io: CommandIo,
+): Promise<number> {
+  const clock = opts.now ?? (() => Date.now())
+  if (settings.mode === 'keyword') {
+    io.log('config.json 的 retrieval.mode 为 keyword:没有启用向量检索,不建索引')
+    return 1
+  }
+  const support = store.vectorSupport()
+  if (!support.available) {
+    io.log(`向量检索不可用:${support.reason ?? '未知原因'}`)
+    return 1
+  }
+  if (opts.rebuild) io.log(`--rebuild:已清空 ${await store.clearEmbeddings()} 条向量,全部重新生成`)
+  const before = await store.embeddingStats(embedder.model)
+  const missing = before.total - before.embedded
+  if (missing === 0) {
+    io.log(`向量索引已是最新:${before.embedded} / ${before.total}(${embedder.model})`)
+    return 0
+  }
+  io.log(`为 ${missing} 条活动生成向量(${embedder.model})…`)
+  const startedAt = clock()
+  const elapsed = () => `${((clock() - startedAt) / 1000).toFixed(1)}s`
+  try {
+    const done = await indexEmbeddings(store, embedder, {
+      onProgress: (n, total) => io.log(`  ${n} / ${total}`),
+    })
+    const after = await store.embeddingStats(embedder.model)
+    io.log(
+      `向量索引完成:新生成 ${done} 条,共 ${after.embedded} / ${after.total}(${embedder.model}),耗时 ${elapsed()}`,
+    )
+    return 0
+  } catch (error: unknown) {
+    const after = await store.embeddingStats(embedder.model)
+    io.log(`向量化失败: ${messageOf(error)}`)
+    io.log(
+      `已有 ${after.embedded} / ${after.total} 条(已生成的保留);确认 Ollama 在运行、模型已拉取后重新运行 wecho index`,
+    )
+    return 1
+  }
 }
 
 /** search:经 Retriever 全文检索活动,按相关度排序 */

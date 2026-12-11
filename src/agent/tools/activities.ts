@@ -42,6 +42,10 @@ const searchParams = Type.Object({
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: '默认 8' })),
 })
 
+/** 混合检索(spec 0014)时在工具描述后面加的一句:告诉模型不必只用原词去试 */
+export const SEMANTIC_SEARCH_NOTE =
+  '支持语义相近的说法与跨语言(中文问英文记录、英文问中文记录都可以)。'
+
 export const searchActivities: AgentTool<typeof searchParams> = {
   name: 'search_activities',
   description:

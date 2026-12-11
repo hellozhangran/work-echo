@@ -11,7 +11,9 @@ import {
 } from '../ingest/pipeline.js'
 import { type Timers, type WatchFn, createScheduler } from '../ingest/scheduler.js'
 import type { ModelPrice } from '../llm/index.js'
-import { createKeywordRetriever } from '../retrieval/index.js'
+import type { Embedder } from '../retrieval/embedder.js'
+import type { Retriever } from '../retrieval/index.js'
+import { createAutoIndexer } from '../retrieval/indexer.js'
 import { createApp } from '../server/app.js'
 import { createEventHub } from '../server/hub.js'
 import { createRunManager, markServeRunsInterrupted } from '../server/run-manager.js'
@@ -35,6 +37,10 @@ export interface ServeOptions {
   agent: AgentDeps | undefined
   /** 没有 chat 档模型时的说明(缺哪个 key) */
   unavailableReason?: string | undefined
+  /** 检索实现(HTTP 的活动搜索用;Agent 的在 agent 依赖里) */
+  retriever: Retriever
+  /** 生成活动向量用的 Embedder;不给表示不建向量(retrieval.mode 为 keyword,或向量扩展不可用) */
+  embedder?: Embedder | undefined
   /** 两档当前模型 `provider/model` */
   models: { chat: string | undefined; batch: string | undefined }
   /** batch 档单价(初始化预估用) */
@@ -87,6 +93,13 @@ export async function runServe(opts: ServeOptions, io: CommandIo): Promise<void>
     )
   }
 
+  // 提炼之后顺手补向量:有缺才会请求 Embedder;失败只记一条日志并进入冷却,不影响采集提炼
+  const indexAbort = new AbortController()
+  const autoIndexer =
+    opts.embedder !== undefined
+      ? createAutoIndexer({ store, embedder: opts.embedder, now, log })
+      : undefined
+
   // 2) 调度器:ingest 事件同时进全局事件流;未初始化时只采集不提炼
   const hub = createEventHub()
   const scheduler = createScheduler({
@@ -103,6 +116,13 @@ export async function runServe(opts: ServeOptions, io: CommandIo): Promise<void>
     onTick: (r) => log(formatTick(r)),
     onError: (e) => log(`出错: ${e instanceof Error ? e.message : String(e)}`),
     isInitialized: () => isInitialized(store),
+    ...(autoIndexer !== undefined
+      ? {
+          afterRefine: async () => {
+            await autoIndexer.run(indexAbort.signal)
+          },
+        }
+      : {}),
     onSetup: () => {
       log('首次初始化完成,之后按正常节奏提炼')
       hub.publish({ type: 'status.changed', initialized: true })
@@ -124,7 +144,7 @@ export async function runServe(opts: ServeOptions, io: CommandIo): Promise<void>
       version: opts.version,
       server: opts.server,
       store,
-      retriever: createKeywordRetriever(store),
+      retriever: opts.retriever,
       pipeline: () => scheduler.pipelineDeps(),
       scheduler,
       models: opts.models,
@@ -148,6 +168,8 @@ export async function runServe(opts: ServeOptions, io: CommandIo): Promise<void>
       if (exiting) return
       exiting = true
       log('收到退出信号:中断进行中的运行,等当前组完成…')
+      // 正在补向量的话到此为止(已落库的批次保留,下次启动接着补)
+      indexAbort.abort()
       const closed = listener?.close()
       // 全局事件流是长连接,主动结束,不让它卡住退出
       hub.close()

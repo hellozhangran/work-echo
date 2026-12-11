@@ -10,10 +10,12 @@ import { META_LLM_FAILED, META_LLM_REFINE_OFF, META_SETUP_DONE } from '../../src
 import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import type { Refiner } from '../../src/ingest/refiner/types.js'
 import type { Timers } from '../../src/ingest/scheduler.js'
+import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { META_SERVE_RUNS } from '../../src/server/run-manager.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 import { agentDeps, answer } from '../agent/helpers.js'
+import { fakeEmbedder } from '../retrieval/helpers.js'
 import { type ApiBody, controlledModel, sseReader, tick } from '../server/helpers.js'
 
 const NOW = new Date('2026-07-23T09:00:00')
@@ -149,6 +151,7 @@ describe('runServe', () => {
       pipeline: { store, collectors: [source.collector], settings: DEFAULT_INGEST, now: () => NOW },
       agent: agentDeps(store, model.model),
       unavailableReason: '没有可用的 chat 档模型:请配置 DEEPSEEK_API_KEY',
+      retriever: createKeywordRetriever(store),
       models: { chat: 'deepseek/fake-chat', batch: undefined },
       server: DEFAULT_SERVER,
       http: true,
@@ -291,6 +294,39 @@ describe('runServe', () => {
     expect(lines.some((l) => l.includes('尚未初始化'))).toBe(false)
     expect(await store.countActivities()).toBe(1)
     await exit(serving)
+  })
+
+  it('提炼之后自动补向量:有 Embedder 时新活动的向量随提炼生成并记一行日志', async () => {
+    await store.setMeta(META_SETUP_DONE, NOW.toISOString())
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    const serving = runServe(options({ embedder }), io)
+    await until(() => lines.some((l) => l.includes('向量索引:补了 1 条(fake-embed)')))
+    expect(await store.embeddingStats('fake-embed')).toEqual({ total: 1, embedded: 1 })
+    expect(embedder.calls).toHaveLength(1)
+    expect(embedder.calls[0]?.kind).toBe('document')
+    await exit(serving)
+  })
+
+  it('补向量失败(Ollama 不可用):只记一条日志,采集提炼照常', async () => {
+    await store.setMeta(META_SETUP_DONE, NOW.toISOString())
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    embedder.failWith = new Error('连不上 Ollama(http://127.0.0.1:11434): fetch failed')
+    const serving = runServe(options({ embedder }), io)
+    await until(() => lines.some((l) => l.includes('向量索引暂不可用,检索只用关键词')))
+    expect(await store.countActivities()).toBe(1)
+    expect(await store.embeddingStats('fake-embed')).toEqual({ total: 1, embedded: 0 })
+    expect(lines.some((l) => l.includes('出错'))).toBe(false)
+    await exit(serving)
+    expect(lines.filter((l) => l.includes('向量索引暂不可用'))).toHaveLength(1)
+  })
+
+  it('没有 Embedder(retrieval.mode 为 keyword):不建向量', async () => {
+    await store.setMeta(META_SETUP_DONE, NOW.toISOString())
+    const serving = runServe(options(), io)
+    await until(() => lines.some((l) => l.includes('提炼:')))
+    await exit(serving)
+    expect(lines.some((l) => l.includes('向量索引'))).toBe(false)
+    expect(await store.embeddingStats('fake-embed')).toEqual({ total: 1, embedded: 0 })
   })
 
   it('端口被占用:报错退出,首轮采集没有开始,定时器与监听都没挂上', async () => {

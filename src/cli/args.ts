@@ -2,7 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util'
 
 export interface CliArgs {
-  /** 子命令:setup / serve / status / ask / runs / list / search / eval / demo / mcp */
+  /** 子命令:setup / serve / status / ask / runs / list / search / index / eval / demo / mcp */
   command: string | undefined
   /** 子命令之后的位置参数 */
   positionals: string[]
@@ -50,6 +50,8 @@ export interface CliArgs {
   verbose: boolean
   /** demo init:目标数据目录 */
   dir: string | undefined
+  /** index:清空已有向量后全部重新生成 */
+  rebuild: boolean
 }
 
 function asString(value: unknown): string | undefined {
@@ -108,6 +110,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       concurrency: { type: 'string' },
       verbose: { type: 'boolean' },
       dir: { type: 'string' },
+      rebuild: { type: 'boolean' },
     },
   })
 
@@ -138,5 +141,6 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     concurrency: asInt(values.concurrency, '--concurrency', 1),
     verbose: values.verbose === true,
     dir: asString(values.dir),
+    rebuild: values.rebuild === true,
   }
 }

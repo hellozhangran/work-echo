@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { checkCitations, extractCitationIds } from '../../src/agent/citations.js'
+import { SEMANTIC_SEARCH_NOTE } from '../../src/agent/tools/activities.js'
 import { MAX_TOOL_CHARS, joinLinesWithin, normalizeShortId } from '../../src/agent/tools/format.js'
 import {
   type ToolContext,
@@ -124,6 +125,21 @@ describe('工具', () => {
       1000,
     )
     expect(capped.content).toContain('已用完')
+  })
+
+  it('混合检索时 search_activities 的描述多一句「支持语义与跨语言」,关键词检索时描述不变', () => {
+    const plain = createDefaultTools({ refine: false })[0]
+    const semantic = createDefaultTools({ refine: false, semantic: true })[0]
+    expect(plain?.name).toBe('search_activities')
+    expect(plain?.description).not.toContain('语义')
+    expect(createDefaultTools({ refine: false, semantic: false })[0]?.description).toBe(
+      plain?.description,
+    )
+    expect(semantic?.description).toBe(`${plain?.description}${SEMANTIC_SEARCH_NOTE}`)
+    expect(semantic?.description).toContain('跨语言')
+    // 只换描述:参数与执行逻辑是同一个
+    expect(semantic?.parameters).toBe(plain?.parameters)
+    expect(semantic?.execute).toBe(plain?.execute)
   })
 
   it('无 batch 模型时不注册 refine_on_demand', () => {

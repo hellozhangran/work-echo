@@ -98,6 +98,8 @@ describe('runAgent', () => {
       'read_raw',
       'list_projects',
     ])
+    // 关键词检索:工具描述里没有「语义」的说法
+    expect(seen[0]?.context.tools?.[0]?.description).not.toContain('语义')
     const types = events.map((e) => e.type).filter((t) => t !== 'text.delta')
     expect(types).toEqual([
       'run.started',
@@ -806,5 +808,23 @@ describe('stableStringify', () => {
       '{"a":{"d":[1,{"x":1,"y":2}]},"b":1}',
     )
     expect(stableStringify(undefined)).toBe('null')
+  })
+})
+
+describe('混合检索时的工具声明', () => {
+  it('Retriever.mode 为 hybrid:给模型的 search_activities 描述说明支持语义与跨语言', async () => {
+    const store = createSqliteStore(':memory:')
+    try {
+      const { model, seen } = scriptedModel([answer('没有查到相关记录')])
+      const keyword = agentDeps(store, model).retriever
+      await runAgent({
+        deps: agentDeps(store, model, { retriever: { mode: 'hybrid', search: keyword.search } }),
+        question: '有没有做过任务队列选型',
+      })
+      const search = seen[0]?.context.tools?.find((t) => t.name === 'search_activities')
+      expect(search?.description).toContain('支持语义相近的说法与跨语言')
+    } finally {
+      await store.close()
+    }
   })
 })

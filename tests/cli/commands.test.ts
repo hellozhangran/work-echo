@@ -6,12 +6,14 @@ import {
   formatEstimate,
   formatStatus,
   formatTick,
+  indexAfterIngest,
+  runIndex,
   runList,
   runSearch,
   runSetup,
   runStatus,
 } from '../../src/cli/commands.js'
-import { DEFAULT_INGEST } from '../../src/config/index.js'
+import { DEFAULT_INGEST, DEFAULT_RETRIEVAL } from '../../src/config/index.js'
 import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { RawRecord } from '../../src/core/types.js'
 import type { Collector } from '../../src/ingest/collectors/types.js'
@@ -26,6 +28,7 @@ import type { Refiner } from '../../src/ingest/refiner/types.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
+import { fakeEmbedder } from '../retrieval/helpers.js'
 
 function makeRaw(
   sourceId: string,
@@ -385,6 +388,141 @@ describe('格式化', () => {
       '[setup] collect 10/30,1,000 token',
       '[setup] collect 30/30,3,000 token',
       '[setup] 失败: 炸了',
+    ])
+  })
+})
+
+describe('向量索引命令', () => {
+  let store: Store
+
+  beforeEach(async () => {
+    store = createSqliteStore(':memory:')
+    await seed(store, [makeRaw('s1:0', '用户: 修复登录 bug')])
+    await seed(store, [makeRaw('s2:0', '用户: 调研缓存方案')])
+  })
+
+  afterEach(async () => {
+    await store.close()
+  })
+
+  /** 每次调用前进 500ms 的假时钟 */
+  function steppingClock() {
+    let ms = 0
+    return () => {
+      ms += 500
+      return ms
+    }
+  }
+
+  it('runIndex:为缺向量的活动生成向量,打印进度、总数与耗时;重复运行不再请求', async () => {
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    const { io, lines } = collectIo()
+    const code = await runIndex(
+      store,
+      DEFAULT_RETRIEVAL,
+      embedder,
+      { rebuild: false, now: steppingClock() },
+      io,
+    )
+    expect(code).toBe(0)
+    expect(lines).toEqual([
+      '为 2 条活动生成向量(fake-embed)…',
+      '  2 / 2',
+      '向量索引完成:新生成 2 条,共 2 / 2(fake-embed),耗时 0.5s',
+    ])
+    expect(embedder.calls).toHaveLength(1)
+
+    const again = collectIo()
+    expect(await runIndex(store, DEFAULT_RETRIEVAL, embedder, { rebuild: false }, again.io)).toBe(0)
+    expect(again.lines).toEqual(['向量索引已是最新:2 / 2(fake-embed)'])
+    expect(embedder.calls).toHaveLength(1)
+  })
+
+  it('runIndex --rebuild:先清空再全部重新生成', async () => {
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    await runIndex(store, DEFAULT_RETRIEVAL, embedder, { rebuild: false }, collectIo().io)
+    const { io, lines } = collectIo()
+    expect(await runIndex(store, DEFAULT_RETRIEVAL, embedder, { rebuild: true }, io)).toBe(0)
+    expect(lines[0]).toBe('--rebuild:已清空 2 条向量,全部重新生成')
+    expect(lines[1]).toBe('为 2 条活动生成向量(fake-embed)…')
+    expect(lines.at(-1)).toMatch(/^向量索引完成:新生成 2 条,共 2 \/ 2\(fake-embed\),耗时 /)
+    expect(embedder.calls).toHaveLength(2)
+  })
+
+  it('runIndex:Embedder 报错时退出码 1,说明原因与已有进度', async () => {
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    embedder.failWith = new Error('连不上 Ollama(http://127.0.0.1:11434): fetch failed')
+    const { io, lines } = collectIo()
+    expect(await runIndex(store, DEFAULT_RETRIEVAL, embedder, { rebuild: false }, io)).toBe(1)
+    expect(lines).toEqual([
+      '为 2 条活动生成向量(fake-embed)…',
+      '向量化失败: 连不上 Ollama(http://127.0.0.1:11434): fetch failed',
+      '已有 0 / 2 条(已生成的保留);确认 Ollama 在运行、模型已拉取后重新运行 wecho index',
+    ])
+  })
+
+  it('runIndex:mode 为 keyword 或向量扩展不可用时不建索引,退出码 1,不请求 Embedder', async () => {
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    const off = collectIo()
+    expect(
+      await runIndex(
+        store,
+        { ...DEFAULT_RETRIEVAL, mode: 'keyword' },
+        embedder,
+        { rebuild: true },
+        off.io,
+      ),
+    ).toBe(1)
+    expect(off.lines).toEqual([
+      'config.json 的 retrieval.mode 为 keyword:没有启用向量检索,不建索引',
+    ])
+
+    const broken = createSqliteStore(':memory:', {
+      loadVector: () => {
+        throw new Error('Unsupported platform')
+      },
+    })
+    const bad = collectIo()
+    expect(await runIndex(broken, DEFAULT_RETRIEVAL, embedder, { rebuild: false }, bad.io)).toBe(1)
+    expect(bad.lines).toEqual(['向量检索不可用:sqlite-vec 扩展加载失败: Unsupported platform'])
+    await broken.close()
+    expect(embedder.calls).toHaveLength(0)
+  })
+
+  it('indexAfterIngest:生成后打印一行;没有缺的不打印;没有 Embedder 或扩展不可用时什么都不做', async () => {
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    const first = collectIo()
+    expect(await indexAfterIngest(store, embedder, first.io)).toBe(2)
+    expect(first.lines).toEqual(['向量索引:生成 2 条(fake-embed)'])
+
+    const second = collectIo()
+    expect(await indexAfterIngest(store, embedder, second.io)).toBe(0)
+    expect(second.lines).toEqual([])
+
+    await store.clearEmbeddings()
+    const none = collectIo()
+    expect(await indexAfterIngest(store, undefined, none.io)).toBe(0)
+    expect(none.lines).toEqual([])
+
+    const broken = createSqliteStore(':memory:', {
+      loadVector: () => {
+        throw new Error('x')
+      },
+    })
+    expect(await indexAfterIngest(broken, embedder, none.io)).toBe(0)
+    await broken.close()
+    expect(embedder.calls).toHaveLength(1)
+  })
+
+  it('indexAfterIngest:Embedder 不可用不算失败,打印一行说明', async () => {
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    embedder.embed = async () => {
+      throw 'Ollama 没启动'
+    }
+    const { io, lines } = collectIo()
+    expect(await indexAfterIngest(store, embedder, io)).toBe(0)
+    expect(lines).toEqual([
+      '未生成向量,检索将只用关键词;装好 Ollama 后运行 wecho index(原因: Ollama 没启动)',
     ])
   })
 })

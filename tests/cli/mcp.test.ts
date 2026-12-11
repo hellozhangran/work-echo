@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { type McpOptions, runMcp } from '../../src/cli/mcp.js'
+import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 import { seedActivity } from '../agent/helpers.js'
@@ -27,6 +28,7 @@ describe('runMcp', () => {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
     const done = runMcp({
       store,
+      retriever: createKeywordRetriever(store),
       version: '9.9.9',
       dataDir: '/tmp/wecho-data',
       toolTimeoutMs: 1000,
@@ -77,6 +79,36 @@ describe('runMcp', () => {
     await done
   })
 
+  it('检索实现是注入的:混合检索时工具描述说明支持语义,调用走的也是它', async () => {
+    await seedActivity(store, 'g1', { title: '修复退款回调' })
+    const queries: string[] = []
+    const keyword = createKeywordRetriever(store)
+    const { done } = await start({
+      retriever: {
+        mode: 'hybrid',
+        search: async (q) => {
+          queries.push(q.query)
+          return keyword.search({ ...q, query: '退款' })
+        },
+      },
+    })
+    const { tools } = await client.listTools()
+    expect(tools[0]?.description).toContain('支持语义相近的说法与跨语言')
+    const out = await client.callTool({ name: 'search_activities', arguments: { query: 'refund' } })
+    expect(queries).toEqual(['refund'])
+    expect(JSON.stringify(out.content)).toContain('修复退款回调')
+    exit()
+    await done
+  })
+
+  it('关键词检索:工具描述与原来一致,不提语义', async () => {
+    const { done } = await start()
+    const { tools } = await client.listTools()
+    expect(tools[0]?.description).not.toContain('语义')
+    exit()
+    await done
+  })
+
   it('退出触发(信号 / stdin 结束)重复到来:连接被关掉,库只关一次', async () => {
     const close = vi.spyOn(store, 'close')
     const { done } = await start()
@@ -102,6 +134,7 @@ describe('runMcp', () => {
     await expect(
       runMcp({
         store,
+        retriever: createKeywordRetriever(store),
         version: '0',
         dataDir: '/tmp/x',
         toolTimeoutMs: 1000,

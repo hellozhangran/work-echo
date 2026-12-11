@@ -55,6 +55,11 @@ export interface SchedulerOptions {
   /** requestSetup 排入的初始化成功跑完时回调 */
   onSetup?: (result: SetupResult) => void
   /**
+   * 每次提炼 tick、以及首次初始化跑完之后调用(在单飞链上,下一个操作等它结束):serve 用它补向量(spec 0014)。
+   * 未初始化被闸门拦下的 tick 不调。抛错走 onError,不中断 serve。
+   */
+  afterRefine?: () => Promise<void>
+  /**
    * 启动时 LLM 提炼是否已被用户关闭(meta 里有 llm_refine_off):为 true 时全程按规则走,等同 --rule。
    * 之后经 setLlmRefine 切换。
    */
@@ -193,6 +198,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     if (!(await checkInitialized())) return
     const result = await refineTick(currentDeps(), { shouldStop: () => stopping })
     options.onTick?.(result)
+    await options.afterRefine?.()
   }
 
   /** 开关 LLM 提炼:先落 meta 再改内存状态,落库失败时两边都不变 */
@@ -230,6 +236,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
         if (stopping) return
         initialized = true
         options.onSetup?.(result)
+        await options.afterRefine?.()
       } catch (error) {
         options.onError?.(error)
       } finally {

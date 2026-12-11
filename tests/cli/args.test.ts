@@ -133,6 +133,11 @@ describe('parseCliArgs', () => {
     expect(parseCliArgs(['demo', 'init']).dir).toBeUndefined()
   })
 
+  it('index 的 --rebuild', () => {
+    expect(parseCliArgs(['index', '--rebuild'])).toMatchObject({ command: 'index', rebuild: true })
+    expect(parseCliArgs(['index']).rebuild).toBe(false)
+  })
+
   it('mcp:没有自己的参数', () => {
     expect(parseCliArgs(['mcp'])).toMatchObject({ command: 'mcp', positionals: [], help: false })
   })

@@ -4,12 +4,14 @@
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { createDefaultTools } from '../agent/tools/index.js'
 import { createMcpServer } from '../mcp/index.js'
-import { createKeywordRetriever } from '../retrieval/index.js'
+import type { Retriever } from '../retrieval/index.js'
 import type { Store } from '../store/types.js'
 
 export interface McpOptions {
   /** 已打开的库;runMcp 退出时负责关闭 */
   store: Store
+  /** 检索实现(按 retrieval 配置选;混合检索时 Ollama 不可用会自己退回关键词) */
+  retriever: Retriever
   version: string
   /** 数据目录(只用于启动日志) */
   dataDir: string
@@ -33,8 +35,8 @@ export async function runMcp(opts: McpOptions): Promise<void> {
     const count = await store.countActivities()
     // 只暴露 5 个只读工具:refine_on_demand 会调 LLM 花钱并写库,不给外部 Agent
     const server = createMcpServer({
-      tools: createDefaultTools({ refine: false }),
-      toolContext: { store, retriever: createKeywordRetriever(store), now: () => new Date() },
+      tools: createDefaultTools({ refine: false, semantic: opts.retriever.mode === 'hybrid' }),
+      toolContext: { store, retriever: opts.retriever, now: () => new Date() },
       toolTimeoutMs: opts.toolTimeoutMs,
       version: opts.version,
     })

@@ -232,7 +232,11 @@ async function createRuntime(state: RunState, opts: RunOptions): Promise<Runtime
     sessionSummary: session?.summary,
   })
   const registry = createToolRegistry(
-    createDefaultTools({ refine: deps.refineGroup !== undefined, refinesUsed: state.refinesUsed }),
+    createDefaultTools({
+      refine: deps.refineGroup !== undefined,
+      refinesUsed: state.refinesUsed,
+      semantic: deps.retriever.mode === 'hybrid',
+    }),
   )
   return {
     deps,

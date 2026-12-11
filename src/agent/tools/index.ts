@@ -2,6 +2,7 @@
 import { type Tool, type ToolCall, validateToolCall } from '@earendil-works/pi-ai'
 import type { TokenUsage } from '../../core/types.js'
 import {
+  SEMANTIC_SEARCH_NOTE,
   getActivity,
   listActivities,
   listProjects,
@@ -76,9 +77,25 @@ export function createToolRegistry(tools: AgentTool[]): ToolRegistry {
   }
 }
 
-/** 默认工具集:5 个只读工具,有 batch 档模型时加按需提炼(refinesUsed 为已用次数) */
-export function createDefaultTools(opts: { refine: boolean; refinesUsed?: number }): AgentTool[] {
-  const tools: AgentTool[] = [searchActivities, listActivities, getActivity, readRaw, listProjects]
+export interface DefaultToolsOptions {
+  /** 有 batch 档模型时注册按需提炼 */
+  refine: boolean
+  /** 按需提炼已用次数 */
+  refinesUsed?: number | undefined
+  /** 检索是否混合检索(Retriever.mode 为 hybrid):是则在 search_activities 的描述里说明支持语义与跨语言 */
+  semantic?: boolean | undefined
+}
+
+/** 默认工具集:5 个只读工具,有 batch 档模型时加按需提炼;关键词检索时工具描述与原来完全一致 */
+export function createDefaultTools(opts: DefaultToolsOptions): AgentTool[] {
+  const search: AgentTool =
+    opts.semantic === true
+      ? {
+          ...searchActivities,
+          description: `${searchActivities.description}${SEMANTIC_SEARCH_NOTE}`,
+        }
+      : searchActivities
+  const tools: AgentTool[] = [search, listActivities, getActivity, readRaw, listProjects]
   if (opts.refine) tools.push(createRefineTool(opts.refinesUsed ?? 0))
   return tools
 }

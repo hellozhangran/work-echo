@@ -153,6 +153,39 @@ describe('createScheduler', () => {
     expect(ticks).toHaveLength(2)
   })
 
+  it('afterRefine:每次提炼 tick 之后调一次,排在单飞链上;抛错交给 onError', async () => {
+    const c = countingCollector()
+    const t = fakeTimers()
+    const order: string[] = []
+    const errors: unknown[] = []
+    let fail = false
+    const s = createScheduler({
+      deps: deps(c.collector),
+      watchDirs: [],
+      watch: fakeWatch([]).watch,
+      timers: t.timers,
+      onTick: () => order.push('tick'),
+      afterRefine: async () => {
+        order.push('after')
+        if (fail) throw new Error('补向量出错')
+      },
+      onError: (e) => errors.push(e),
+    })
+    await s.start()
+    expect(order).toEqual(['tick', 'after'])
+
+    fail = true
+    await s.requestRefine()
+    expect(order).toEqual(['tick', 'after', 'tick', 'after'])
+    expect(errors.map(String)).toEqual(['Error: 补向量出错'])
+
+    // 出错不影响下一次
+    fail = false
+    await s.requestRefine()
+    expect(order).toHaveLength(6)
+    await s.stop()
+  })
+
   it('文件事件去抖:连续事件只在最后一次后 5 秒采集一次', async () => {
     const c = countingCollector()
     const t = fakeTimers()
@@ -339,6 +372,7 @@ describe('createScheduler', () => {
       const ticks: unknown[] = []
       const setups: SetupResult[] = []
       const errors: unknown[] = []
+      const afters: number[] = []
       const s = createScheduler({
         deps: { ...deps(c.collector), llmRefiner: llm?.refiner },
         watchDirs: [],
@@ -348,15 +382,18 @@ describe('createScheduler', () => {
         onTick: (r) => ticks.push(r),
         onSetup: (r) => setups.push(r),
         onError: (e) => errors.push(e),
+        afterRefine: async () => {
+          afters.push(await store.countActivities())
+        },
       })
-      return { s, c, t, ticks, setups, errors }
+      return { s, c, t, ticks, setups, errors, afters }
     }
 
     const request = { days: 90, refineDays: 7, useLlm: true, price: undefined }
 
     it('未初始化:照常采集,但跳过提炼 tick,不调 LLM', async () => {
       const llm = fakeLlm()
-      const { s, c, t, ticks } = gated(llm)
+      const { s, c, t, ticks, afters } = gated(llm)
       await s.start()
       expect(c.stats().listCalls).toBe(1)
       expect((await store.listGroupStates()).length).toBe(2)
@@ -369,16 +406,20 @@ describe('createScheduler', () => {
       expect(ticks).toEqual([])
       expect(llm.calls).toEqual([])
       expect(await store.countActivities()).toBe(0)
+      // 被闸门拦下的 tick 不调 afterRefine
+      expect(afters).toEqual([])
     })
 
     it('requestSetup:经单飞链跑一次 setup,完成后写 setup_done_at、回调 onSetup,提炼 tick 恢复', async () => {
       const llm = fakeLlm()
-      const { s, t, ticks, setups } = gated(llm)
+      const { s, t, ticks, setups, afters } = gated(llm)
       await s.start()
 
       await s.requestSetup(request)
       await s.requestCollect()
       expect(setups).toHaveLength(1)
+      // 初始化跑完后调一次 afterRefine,此时活动已经落库(补向量用)
+      expect(afters).toEqual([2])
       expect(setups[0]).toMatchObject({ recent: 2, usedLlm: true })
       expect(llm.calls.sort()).toEqual(['/watch/claude/a.jsonl', '/watch/claude/b.jsonl'])
       expect(await store.getMeta(META_SETUP_DONE)).toBeDefined()

@@ -15,6 +15,8 @@ import { type CliArgs, parseCliArgs } from './cli/args.js'
 import {
   type CommandIo,
   createEventPrinter,
+  indexAfterIngest,
+  runIndex,
   runList,
   runSearch,
   runSetup,
@@ -24,7 +26,7 @@ import { DEMO_USAGE, runDemoInit } from './cli/demo.js'
 import { runEval } from './cli/eval.js'
 import { runMcp } from './cli/mcp.js'
 import { type ServeListener, runServe } from './cli/serve.js'
-import { assertPort, loadConfig, loadDotEnv } from './config/index.js'
+import { DEFAULT_RETRIEVAL, assertPort, loadConfig, loadDotEnv } from './config/index.js'
 import type { EchoConfig } from './config/types.js'
 import { gitCommit } from './evals/report.js'
 import { createClaudeCollector } from './ingest/collectors/claude.js'
@@ -33,7 +35,8 @@ import { acquireIngestLock } from './ingest/lock.js'
 import { type PipelineDeps, createFailureTracker } from './ingest/pipeline.js'
 import { createLlmRefiner } from './ingest/refiner/llm.js'
 import { type LlmModel, PROVIDERS, getLlmModel } from './llm/index.js'
-import { createKeywordRetriever } from './retrieval/index.js'
+import type { Embedder } from './retrieval/embedder.js'
+import { type Retriever, createConfiguredEmbedder, createRetriever } from './retrieval/index.js'
 import { createSqliteStore } from './store/sqlite.js'
 import type { Store } from './store/types.js'
 
@@ -66,11 +69,15 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
     --date YYYY-MM-DD   只看某天
     --project <路径>    只看某项目
     --limit <n>         条数上限(默认 50)
-  search <关键词…>     全文检索活动,按相关度排序;多个词之间是「或」,命中越多越靠前
+  search <关键词…>     检索活动,按相关度排序;多个词之间是「或」,命中越多越靠前
+                      (本机 Ollama 可用且已建向量索引时,同时按语义相近匹配)
     --from YYYY-MM-DD   起始日期(含)
     --to YYYY-MM-DD     结束日期(含)
     --project <片段>    项目路径包含该片段
     --limit <n>         条数上限(默认 10,最多 50)
+  index               为活动生成向量(本机 Ollama,默认模型 qwen3-embedding:0.6b),只处理还没有向量的;
+                      setup / serve 会自动补,这条命令用于手动补齐或重建
+    --rebuild           清空已有向量后全部重新生成
   eval                评测:检索层(Recall@k / MRR,不调 LLM)+ 端到端(逐条跑 Agent,确定性打分);
                       默认用仓库里的虚构演示数据与演示评测集,报告写到数据目录的 evals/
     --dataset <路径>    用本机私有评测集评测真实数据(在库的副本上跑,不改真实库)
@@ -134,17 +141,41 @@ function pipelineDeps(store: Store, config: EchoConfig, model: LlmModel | undefi
   }
 }
 
+/** 打开数据目录里的库;retrieval.mode 为 keyword 时不加载向量扩展 */
+function openStore(config: EchoConfig): Store {
+  return createSqliteStore(config.paths.dbFile, {
+    loadVector: config.retrieval.mode === 'keyword' ? false : undefined,
+  })
+}
+
+/**
+ * 按配置建检索实现(spec 0014):能用向量就是混合检索,否则关键词。
+ * 降级 / 恢复的提示写 stderr——stdout 可能正被 ask --json 或 MCP 协议占用。
+ */
+function retrieverOf(store: Store, config: EchoConfig): Retriever {
+  return createRetriever(store, config.retrieval, {
+    log: (_level, line) => console.error(line),
+  })
+}
+
+/** 生成活动向量用的 Embedder;retrieval.mode 为 keyword 或向量扩展不可用时为 undefined(不建向量) */
+function indexEmbedder(store: Store, config: EchoConfig): Embedder | undefined {
+  if (config.retrieval.mode === 'keyword' || !store.vectorSupport().available) return undefined
+  return createConfiguredEmbedder(config.retrieval)
+}
+
 /** 组装 Agent 依赖:chat 档答题,batch 档做会话压缩与按需提炼(batchOverride 即 serve 的 --model) */
 function agentDeps(
   store: Store,
   config: EchoConfig,
   model: LlmModel,
+  retriever: Retriever,
   batchOverride?: string,
 ): AgentDeps {
   const batch = getLlmModel('batch', { config: config.llm, override: batchOverride })
   return {
     store,
-    retriever: createKeywordRetriever(store),
+    retriever,
     model,
     batchModel: batch,
     refineGroup:
@@ -172,7 +203,7 @@ async function askCommand(
   try {
     const code = await runAsk(
       store,
-      model !== undefined ? agentDeps(store, config, model) : undefined,
+      model !== undefined ? agentDeps(store, config, model, retrieverOf(store, config)) : undefined,
       {
         question: args.positionals.join(' ').trim(),
         sessionId: args.session,
@@ -244,13 +275,17 @@ async function serveCommand(
     ? undefined
     : getLlmModel('chat', { config: config.llm, onNotice: io.log })
   const keys = Object.values(PROVIDERS).map((p) => p.envKey)
+  // Agent 与 HTTP 的活动搜索共用一个检索实例(降级冷却的状态也就只有一份)
+  const retriever = retrieverOf(store, config)
   await runServe(
     {
       store,
       version: pkg.version,
       pipeline: { ...pipelineDeps(store, config, batch), failures: createFailureTracker() },
-      agent: chat !== undefined ? agentDeps(store, config, chat, args.model) : undefined,
+      agent: chat !== undefined ? agentDeps(store, config, chat, retriever, args.model) : undefined,
       unavailableReason: `没有可用的 chat 档模型:请配置 ${keys.join(' 或 ')}`,
+      retriever,
+      embedder: indexEmbedder(store, config),
       models: { chat: modelLabel(chat), batch: modelLabel(batch) },
       batchPrice: batch?.cost,
       server: {
@@ -279,8 +314,10 @@ async function mcpCommand(config: EchoConfig): Promise<void> {
   console.log = console.error
   console.info = console.error
   console.debug = console.error
+  const store = openStore(config)
   await runMcp({
-    store: createSqliteStore(config.paths.dbFile),
+    store,
+    retriever: retrieverOf(store, config),
     version: pkg.version,
     dataDir: config.paths.dataDir,
     toolTimeoutMs: config.agent.toolTimeoutMs,
@@ -326,7 +363,12 @@ async function main(argv: readonly string[]): Promise<void> {
       return
     }
     await runDemoInit(
-      { dir: resolve(args.dir ?? join(homedir(), '.wecho-demo')), demoRoot: DEMO_ROOT },
+      {
+        dir: resolve(args.dir ?? join(homedir(), '.wecho-demo')),
+        demoRoot: DEMO_ROOT,
+        // 演示目录的 config.json 不带 retrieval 段,之后用它跑 serve 就是默认配置;这里也用默认配置建向量,两边一致
+        embedder: createConfiguredEmbedder(DEFAULT_RETRIEVAL),
+      },
       io,
     )
     return
@@ -364,7 +406,7 @@ async function main(argv: readonly string[]): Promise<void> {
     return
   }
 
-  const store = createSqliteStore(config.paths.dbFile)
+  const store = openStore(config)
 
   try {
     switch (args.command) {
@@ -386,9 +428,22 @@ async function main(argv: readonly string[]): Promise<void> {
             },
             io,
           )
+          // 结束前给新提炼出的活动补向量;Ollama 不可用只提示一行,不影响 setup 的结果
+          await indexAfterIngest(store, indexEmbedder(store, config), io)
         } finally {
           await release()
         }
+        break
+      }
+      case 'index': {
+        const code = await runIndex(
+          store,
+          config.retrieval,
+          createConfiguredEmbedder(config.retrieval),
+          { rebuild: args.rebuild },
+          io,
+        )
+        if (code !== 0) process.exitCode = code
         break
       }
       case 'serve': {
@@ -426,7 +481,7 @@ async function main(argv: readonly string[]): Promise<void> {
           break
         }
         await runSearch(
-          createKeywordRetriever(store),
+          retrieverOf(store, config),
           { query, from: args.from, to: args.to, project: args.project, limit: args.limit },
           io,
         )
