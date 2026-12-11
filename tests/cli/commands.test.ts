@@ -218,7 +218,8 @@ describe('cli commands', () => {
         collectors: [fakeCollector([makeRaw('b:0', '用户: 进行中', busy)], busy.getTime())],
       }
       const { io, lines } = collectIo()
-      await runSetup(d, { ...base, ask: async () => true }, io)
+      await runSetup(d, { ...base, modelLabel: undefined, ask: async () => true }, io)
+      expect(lines[0]).toBe('回溯最近 90 天的 session,全部规则提炼')
       expect(lines.some((l) => l.includes('等待静置 1 组') && l.includes('wecho serve'))).toBe(true)
     })
   })

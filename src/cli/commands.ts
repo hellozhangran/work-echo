@@ -78,7 +78,8 @@ export async function runSetup(
   opts: SetupCommandOptions,
   io: CommandIo,
 ): Promise<SetupResult> {
-  io.log(`回溯最近 ${opts.days} 天的 session,近 ${opts.refineDays} 天走 LLM 提炼`)
+  const how = opts.modelLabel !== undefined ? `近 ${opts.refineDays} 天走 LLM 提炼` : '全部规则提炼'
+  io.log(`回溯最近 ${opts.days} 天的 session,${how}`)
   const result = await setup(deps, {
     days: opts.days,
     refineDays: opts.refineDays,
