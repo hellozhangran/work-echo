@@ -64,46 +64,162 @@ describe('createSqliteStore', () => {
     await store.close()
   })
 
-  it('saveRaw 首次插入,重复跳过', async () => {
+  it('saveRaw upsert:首次 inserted,相同 unchanged,内容变化 updated', async () => {
     const raw = makeRaw('s1:0')
-    expect(await store.saveRaw(raw)).toEqual({ inserted: true })
-    expect(await store.saveRaw(raw)).toEqual({ inserted: false })
+    expect(await store.saveRaw(raw)).toBe('inserted')
+    expect(await store.saveRaw(raw)).toBe('unchanged')
+
+    // 最后一轮增长:同 sourceId 内容变化 → 更新正文、hash 与时间
+    const grown = makeRaw('s1:0', {
+      content: '内容 s1:0 + 新增助手回复',
+      timestamp: new Date('2026-07-22T10:30:00'),
+    })
+    expect(await store.saveRaw(grown)).toBe('updated')
+    const [stored] = await store.getGroupRaws('claude', 's1')
+    expect(stored?.content).toBe('内容 s1:0 + 新增助手回复')
+    expect(stored?.contentHash).toBe(grown.contentHash)
+    expect(stored?.timestamp).toEqual(new Date('2026-07-22T10:30:00'))
   })
 
-  it('listPendingGroups:新组待提炼,提炼后消失,组生长后重新出现', async () => {
-    const r1 = makeRaw('s1:0')
-    const r2 = makeRaw('s1:1')
+  it('listGroupStates:hash 与 hashGroup 一致,提炼后带 refinedHash/refinedBy,生长后 hash 变', async () => {
+    // sourceId 刻意用 s1:10 / s1:2,验证与 hashGroup 的字符串排序口径一致
+    const r1 = makeRaw('s1:2', { timestamp: new Date('2026-07-22T10:00:00') })
+    const r2 = makeRaw('s1:10', { timestamp: new Date('2026-07-22T11:00:00') })
     await store.saveRaw(r1)
     await store.saveRaw(r2)
+    await store.saveRaw(makeRaw('s2:0'))
 
-    let pending = await store.listPendingGroups()
-    expect(pending).toHaveLength(1)
-    expect(pending[0]?.groupId).toBe('s1')
-    expect(pending[0]?.raws.map((r) => r.id)).toEqual([r1.id, r2.id])
-    expect(pending[0]?.groupHash).toBe(hashGroup([r1, r2]))
+    let states = await store.listGroupStates()
+    expect(states).toHaveLength(2)
+    const s1 = states.find((g) => g.groupId === 's1')
+    expect(s1?.currentHash).toBe(hashGroup([r1, r2]))
+    expect(s1?.lastTimestamp).toEqual(new Date('2026-07-22T11:00:00'))
+    expect(s1?.lastActivityAt).toEqual(new Date('2026-07-22T11:00:00'))
+    expect(s1?.refinedHash).toBeUndefined()
+    expect(s1?.refinedBy).toBeUndefined()
 
     await refineGroup(store, [r1, r2])
-    expect(await store.listPendingGroups()).toEqual([])
+    states = await store.listGroupStates()
+    const refined = states.find((g) => g.groupId === 's1')
+    expect(refined?.refinedHash).toBe(refined?.currentHash)
+    expect(refined?.refinedBy).toBe('rule:v2')
 
-    // session 生长:新增一轮 → 组合 hash 变 → 重新待提炼
-    const r3 = makeRaw('s1:2')
-    await store.saveRaw(r3)
-    pending = await store.listPendingGroups()
-    expect(pending).toHaveLength(1)
-    expect(pending[0]?.raws).toHaveLength(3)
+    // 生长:新增一轮 → currentHash 变,与 refinedHash 不符
+    await store.saveRaw(makeRaw('s1:11'))
+    const grown = (await store.listGroupStates()).find((g) => g.groupId === 's1')
+    expect(grown?.currentHash).not.toBe(grown?.refinedHash)
   })
 
-  it('listPendingGroups 按 limit 限组数,组内 raw 时间正序', async () => {
+  it('listGroupStates:lastActivityAt 取轮次时间与文件 mtime 的较大值', async () => {
+    await store.saveRaw(makeRaw('s1:0', { timestamp: new Date('2026-07-22T10:00:00') }))
+    await store.saveFileCursor({
+      path: '/x/s1.jsonl',
+      source: 'claude',
+      groupId: 's1',
+      size: 10,
+      mtimeMs: new Date('2026-07-22T10:40:00').getTime(),
+      collectedAt: new Date(),
+    })
+    const [state] = await store.listGroupStates()
+    expect(state?.lastTimestamp).toEqual(new Date('2026-07-22T10:00:00'))
+    expect(state?.lastActivityAt).toEqual(new Date('2026-07-22T10:40:00'))
+  })
+
+  it('getGroupRaws 组内时间正序', async () => {
     const a = makeRaw('s1:0', { timestamp: new Date('2026-07-22T10:00:00') })
     const b = makeRaw('s1:1', { timestamp: new Date('2026-07-22T09:00:00') })
     await store.saveRaw(a)
     await store.saveRaw(b)
-    await store.saveRaw(makeRaw('s2:0'))
+    expect((await store.getGroupRaws('claude', 's1')).map((r) => r.id)).toEqual([b.id, a.id])
+    expect(await store.getGroupRaws('claude', 'none')).toEqual([])
+  })
 
-    const pending = await store.listPendingGroups(1)
-    expect(pending).toHaveLength(1)
-    // 组内时间正序:b(09:00)在前
-    expect(pending[0]?.raws.map((r) => r.id)).toEqual([b.id, a.id])
+  it('file_cursors 读写与覆盖;无组的文件 groupId 为 undefined', async () => {
+    expect(await store.getFileCursor('/a.jsonl')).toBeUndefined()
+    const cursor = {
+      path: '/a.jsonl',
+      source: 'codex' as const,
+      groupId: undefined,
+      size: 100,
+      mtimeMs: 1_700_000_000_000,
+      collectedAt: new Date(1_700_000_000_500),
+    }
+    await store.saveFileCursor(cursor)
+    expect(await store.getFileCursor('/a.jsonl')).toEqual(cursor)
+    await store.saveFileCursor({ ...cursor, groupId: 'g', size: 200 })
+    expect(await store.getFileCursor('/a.jsonl')).toMatchObject({ groupId: 'g', size: 200 })
+  })
+
+  it('usage 按日+用途累加,跨日独立,不传用途取合计', async () => {
+    await store.addUsage('2026-07-22', 'backfill', {
+      inputTokens: 100,
+      outputTokens: 10,
+      costUsd: 0.1,
+    })
+    await store.addUsage('2026-07-22', 'backfill', {
+      inputTokens: 50,
+      outputTokens: 5,
+      costUsd: 0.05,
+    })
+    await store.addUsage('2026-07-22', 'recent', { inputTokens: 1, outputTokens: 1, costUsd: 0.01 })
+    await store.addUsage('2026-07-23', 'backfill', { inputTokens: 7, outputTokens: 0, costUsd: 0 })
+
+    const backfill = await store.getUsage('2026-07-22', 'backfill')
+    expect(backfill.inputTokens).toBe(150)
+    expect(backfill.outputTokens).toBe(15)
+    expect(backfill.costUsd).toBeCloseTo(0.15)
+    expect((await store.getUsage('2026-07-22')).inputTokens).toBe(151)
+    expect((await store.getUsage('2026-07-23', 'backfill')).inputTokens).toBe(7)
+    expect(await store.getUsage('2026-01-01')).toEqual({
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+    })
+  })
+
+  it('jobs:创建/更新/终态写 finishedAt,遗留 running 标 interrupted,只留最近 200 条', async () => {
+    const id = await store.createJob('setup', { phase: 'collect' })
+    let [job] = await store.listJobs(1)
+    expect(job).toMatchObject({
+      id,
+      kind: 'setup',
+      status: 'running',
+      progress: { phase: 'collect' },
+    })
+    expect(job?.finishedAt).toBeUndefined()
+
+    await store.updateJob(id, { progress: { phase: 'refine', done: 1 } })
+    ;[job] = await store.listJobs(1)
+    expect(job?.progress).toEqual({ phase: 'refine', done: 1 })
+    expect(job?.status).toBe('running')
+
+    await store.updateJob(id, { status: 'failed', error: 'boom' })
+    ;[job] = await store.listJobs(1)
+    expect(job?.status).toBe('failed')
+    expect(job?.error).toBe('boom')
+    expect(job?.finishedAt).toBeInstanceOf(Date)
+    await store.updateJob(9999, { status: 'completed' }) // 不存在的 id 静默
+
+    await store.createJob('refine')
+    expect(await store.markInterruptedJobs()).toBe(1)
+    expect((await store.listJobs(1))[0]?.status).toBe('interrupted')
+
+    for (let i = 0; i < 205; i += 1) await store.createJob('collect')
+    expect(await store.listJobs(1000)).toHaveLength(200)
+  })
+
+  it('meta 读写删;latestRawTimestamp', async () => {
+    expect(await store.getMeta('k')).toBeUndefined()
+    await store.setMeta('k', 'v1')
+    await store.setMeta('k', 'v2')
+    expect(await store.getMeta('k')).toBe('v2')
+    await store.deleteMeta('k')
+    expect(await store.getMeta('k')).toBeUndefined()
+
+    expect(await store.latestRawTimestamp()).toBeUndefined()
+    await store.saveRaw(makeRaw('a:0', { timestamp: new Date('2026-07-22T09:00:00') }))
+    await store.saveRaw(makeRaw('b:0', { timestamp: new Date('2026-07-22T12:00:00') }))
+    expect(await store.latestRawTimestamp()).toEqual(new Date('2026-07-22T12:00:00'))
   })
 
   it('replaceGroupActivities 事务替换,不留旧活动', async () => {
@@ -176,7 +292,7 @@ describe('createSqliteStore', () => {
   })
 })
 
-describe('schema 迁移 v0 → v1', () => {
+describe('schema 迁移', () => {
   let dir: string
 
   beforeEach(() => {
@@ -233,15 +349,40 @@ describe('schema 迁移 v0 → v1', () => {
     // 旧活动作废
     expect(await store.listActivities({})).toEqual([])
     // raw 保留且 group_id 回填为 session 前缀,整组重新待提炼
-    const pending = await store.listPendingGroups()
-    expect(pending).toHaveLength(1)
-    expect(pending[0]?.groupId).toBe('sess-9')
-    expect(pending[0]?.raws[0]?.id).toBe('claude:sess-9:3')
+    const states = await store.listGroupStates()
+    expect(states).toHaveLength(1)
+    expect(states[0]?.groupId).toBe('sess-9')
+    expect(states[0]?.refinedHash).toBeUndefined()
+    expect((await store.getGroupRaws('claude', 'sess-9'))[0]?.id).toBe('claude:sess-9:3')
     await store.close()
 
     // 再次打开幂等,数据不丢
     const again = createSqliteStore(file)
-    expect((await again.listPendingGroups())[0]?.groupId).toBe('sess-9')
+    expect((await again.listGroupStates())[0]?.groupId).toBe('sess-9')
     await again.close()
+  })
+
+  it('v2 → v3:只加新表,raw 与 activities 原样保留', async () => {
+    const file = join(dir, 'v2.db')
+    // 先用当前实现建库写数据,再把版本号回拨到 2 并删掉 v3 新表,模拟旧库
+    const seed = createSqliteStore(file)
+    const raw = makeRaw('s1:0')
+    await seed.saveRaw(raw)
+    await refineGroup(seed, [raw])
+    await seed.close()
+    const db = new Database(file)
+    db.exec('DROP TABLE file_cursors; DROP TABLE usage_daily; DROP TABLE jobs; DROP TABLE meta;')
+    db.pragma('user_version = 2')
+    db.close()
+
+    const store = createSqliteStore(file)
+    expect(await store.listActivities({})).toHaveLength(1)
+    expect((await store.listGroupStates())[0]?.refinedHash).toBe(hashGroup([raw]))
+    await store.setMeta('k', 'v')
+    expect(await store.getMeta('k')).toBe('v')
+    await store.close()
+    const check = new Database(file)
+    expect(check.pragma('user_version', { simple: true })).toBe(3)
+    check.close()
   })
 })

@@ -34,7 +34,7 @@ export async function runCollect(
     )) {
       sourceScanned += 1
       const result = await store.saveRaw(record)
-      if (result.inserted) sourceInserted += 1
+      if (result === 'inserted') sourceInserted += 1
       if (sourceScanned % COLLECT_PROGRESS_EVERY === 0) {
         io.log(`[${collector.source}] 已扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条…`)
       }
@@ -69,7 +69,9 @@ export async function runRefine(
   io: CommandIo,
 ): Promise<RefineResult> {
   io.log(`提炼器: ${refiner.id}`)
-  const pending = await store.listPendingGroups(opts.limit)
+  // 组合 hash 与已提炼不符即待提炼(M1 起由 ingest pipeline 接管分档)
+  const states = (await store.listGroupStates()).filter((g) => g.currentHash !== g.refinedHash)
+  const pending = states.slice(0, opts.limit ?? 100)
   io.log(`待提炼 ${pending.length} 组`)
   let groups = 0
   let activities = 0
@@ -77,8 +79,9 @@ export async function runRefine(
   let processed = 0
   for (const group of pending) {
     try {
-      const acts = await refiner.refine(group.raws)
-      await store.replaceGroupActivities(group.source, group.groupId, group.groupHash, acts)
+      const raws = await store.getGroupRaws(group.source, group.groupId)
+      const acts = await refiner.refine(raws)
+      await store.replaceGroupActivities(group.source, group.groupId, group.currentHash, acts)
       groups += 1
       activities += acts.length
     } catch (error) {
