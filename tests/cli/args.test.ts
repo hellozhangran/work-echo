@@ -124,6 +124,15 @@ describe('parseCliArgs', () => {
     expect(() => parseCliArgs(['eval', '--concurrency', '0'])).toThrow(/--concurrency/)
   })
 
+  it('eval 的 --retriever:只认 keyword / hybrid', () => {
+    expect(parseCliArgs(['eval', '--retriever', 'hybrid']).retriever).toBe('hybrid')
+    expect(parseCliArgs(['eval', '--retriever', 'keyword']).retriever).toBe('keyword')
+    expect(parseCliArgs(['eval']).retriever).toBeUndefined()
+    expect(() => parseCliArgs(['eval', '--retriever', 'vector'])).toThrow(
+      /--retriever 必须是 keyword 或 hybrid,拿到: vector/,
+    )
+  })
+
   it('demo init 的 --dir', () => {
     expect(parseCliArgs(['demo', 'init', '--dir', '/tmp/demo'])).toMatchObject({
       command: 'demo',

@@ -21,6 +21,12 @@ export interface ReportMeta {
   target: 'demo' | 'local'
   /** chat 档模型 provider/model;只跑检索时没有 */
   model: string | undefined
+  /** 检索方式:keyword = 只用关键词;hybrid = 关键词 + 向量融合(spec 0014) */
+  retriever: 'keyword' | 'hybrid'
+  /** 混合检索用的 embedding 模型;关键词检索时没有 */
+  embeddingModel: string | undefined
+  /** 混合检索过程中向量一路出过故障、退回过关键词:这次的数字不能当作混合检索的结果 */
+  retrieverDegraded?: boolean | undefined
   promptVersion: string
   /** 代码的 git 提交(短 hash,工作区有改动时带 -dirty);拿不到为 undefined */
   gitCommit: string | undefined
@@ -236,6 +242,14 @@ function e2eSection(e: NonNullable<EvalReport['e2e']>): string[] {
   return lines
 }
 
+/** 检索方式的说明:混合检索带上 embedding 模型,过程中降级过的要标出来 */
+function retrieverLabel(m: ReportMeta): string {
+  if (m.retriever === 'keyword') return '关键词'
+  const degraded =
+    m.retrieverDegraded === true ? ';⚠ 过程中向量检索降级过,结果混有纯关键词检索' : ''
+  return `混合(关键词 + 向量,${m.embeddingModel ?? '未知模型'})${degraded}`
+}
+
 /** 把报告渲染成 Markdown */
 export function renderMarkdown(report: EvalReport): string {
   const m = report.meta
@@ -251,6 +265,7 @@ export function renderMarkdown(report: EvalReport): string {
     `- 评测集:${m.dataset}(sha256 ${m.datasetSha256})`,
     `- 数据:${m.target === 'demo' ? '仓库里的虚构演示数据' : '本机数据目录的副本'}`,
     `- 模型:${m.model ?? '(未使用)'};提示词版本 ${m.promptVersion}`,
+    `- 检索:${retrieverLabel(m)}`,
     `- 代码:git ${m.gitCommit ?? '未知'}`,
     `- 选项:${options.join(',')}`,
   ]

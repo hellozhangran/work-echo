@@ -83,6 +83,7 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
                       默认用仓库里的虚构演示数据与演示评测集,报告写到数据目录的 evals/
     --dataset <路径>    用本机私有评测集评测真实数据(在库的副本上跑,不改真实库)
     --retrieval-only    只跑检索层
+    --retriever <方式>  keyword(只用关键词)或 hybrid(关键词 + 向量,需要本机 Ollama);不给跟随配置
     --limit <n>         检索与端到端各只跑前 n 条
     --model <值>        指定 chat 档模型
     --max-cost <美元>   端到端累计费用上限,到了就不再发起新用例(默认 1)
@@ -386,6 +387,7 @@ async function main(argv: readonly string[]): Promise<void> {
           ? undefined
           : getLlmModel('chat', { config: config.llm, override: args.model, onNotice: io.log }),
         settings: config.agent,
+        retrieval: config.retrieval,
         gitCommit: gitCommit(REPO_ROOT),
       },
       {
@@ -395,6 +397,7 @@ async function main(argv: readonly string[]): Promise<void> {
         maxCostUsd: args.maxCost,
         concurrency: args.concurrency,
         verbose: args.verbose,
+        retriever: args.retriever,
       },
       io,
     )

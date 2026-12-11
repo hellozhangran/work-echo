@@ -52,6 +52,8 @@ export interface CliArgs {
   dir: string | undefined
   /** index:清空已有向量后全部重新生成 */
   rebuild: boolean
+  /** eval:指定检索方式(不给跟随配置) */
+  retriever: 'keyword' | 'hybrid' | undefined
 }
 
 function asString(value: unknown): string | undefined {
@@ -78,6 +80,16 @@ function asPositiveNumber(value: unknown, flag: string): number | undefined {
     throw new Error(`${flag} 必须是大于 0 的数,拿到: ${raw}`)
   }
   return n
+}
+
+/** 解析 --retriever:未给返回 undefined,不是 keyword / hybrid 报错 */
+function asRetriever(value: unknown): 'keyword' | 'hybrid' | undefined {
+  const raw = asString(value)
+  if (raw === undefined) return undefined
+  if (raw !== 'keyword' && raw !== 'hybrid') {
+    throw new Error(`--retriever 必须是 keyword 或 hybrid,拿到: ${raw}`)
+  }
+  return raw
 }
 
 /** 解析命令行:全命令共享一套选项,未知选项容错忽略 */
@@ -111,6 +123,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       verbose: { type: 'boolean' },
       dir: { type: 'string' },
       rebuild: { type: 'boolean' },
+      retriever: { type: 'string' },
     },
   })
 
@@ -142,5 +155,6 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     verbose: values.verbose === true,
     dir: asString(values.dir),
     rebuild: values.rebuild === true,
+    retriever: asRetriever(values.retriever),
   }
 }

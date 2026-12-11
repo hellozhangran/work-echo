@@ -105,6 +105,8 @@ function fullReport(): EvalReport {
       datasetSha256: 'a'.repeat(64),
       target: 'demo',
       model: 'deepseek/fake-chat',
+      retriever: 'keyword',
+      embeddingModel: undefined,
       promptVersion: 'v1',
       gitCommit: 'abc1234-dirty',
       startedAt: new Date(2026, 11, 11, 22, 5, 9).toISOString(),
@@ -124,6 +126,7 @@ describe('renderMarkdown', () => {
     expect(md).toContain(`- 评测集:demo(sha256 ${'a'.repeat(64)})`)
     expect(md).toContain('- 数据:仓库里的虚构演示数据')
     expect(md).toContain('- 模型:deepseek/fake-chat;提示词版本 v1')
+    expect(md).toContain('- 检索:关键词')
     expect(md).toContain('- 代码:git abc1234-dirty')
     expect(md).toContain('- 选项:并发 2,费用上限 $0.50,每类只跑前 5 条')
     // 检索:总体 + 分语言 + 没覆盖全的用例
@@ -172,6 +175,22 @@ describe('renderMarkdown', () => {
     expect(md).toContain('- 选项:只跑检索')
     expect(md).toContain('## 检索')
     expect(md).not.toContain('## 端到端')
+  })
+
+  it('检索方式:混合检索带上 embedding 模型;过程中降级过的要标出来', () => {
+    const report = fullReport()
+    const hybrid = { ...report.meta, retriever: 'hybrid' as const }
+    expect(
+      renderMarkdown({ meta: { ...hybrid, embeddingModel: 'qwen3-embedding:0.6b' } }),
+    ).toContain('- 检索:混合(关键词 + 向量,qwen3-embedding:0.6b)\n')
+    expect(
+      renderMarkdown({
+        meta: { ...hybrid, embeddingModel: 'qwen3-embedding:0.6b', retrieverDegraded: true },
+      }),
+    ).toContain(
+      '- 检索:混合(关键词 + 向量,qwen3-embedding:0.6b);⚠ 过程中向量检索降级过,结果混有纯关键词检索',
+    )
+    expect(renderMarkdown({ meta: hybrid })).toContain('- 检索:混合(关键词 + 向量,未知模型)')
   })
 
   it('没有检索用例、没有未运行用例时相应部分省略', () => {

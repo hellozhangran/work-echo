@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type EvalCommandDeps, formatCaseLine, runEval } from '../../src/cli/eval.js'
-import { DEFAULT_AGENT } from '../../src/config/index.js'
+import { DEFAULT_AGENT, DEFAULT_RETRIEVAL } from '../../src/config/index.js'
 import { DatasetError, loadDataset } from '../../src/evals/dataset.js'
 import { demoPaths } from '../../src/evals/demo.js'
 import type { E2eCaseResult } from '../../src/evals/metrics.js'
@@ -21,6 +21,7 @@ import type { EvalReport } from '../../src/evals/report.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import { type Script, answer, calls, seedActivity } from '../agent/helpers.js'
 import { routedModel } from '../evals/helpers.js'
+import { fakeEmbedder } from '../retrieval/helpers.js'
 
 const demoRoot = fileURLToPath(new URL('../../evals/demo', import.meta.url))
 const demoDataset = loadDataset(demoPaths(demoRoot).datasetFile, 'demo')
@@ -53,6 +54,8 @@ function deps(overrides: Partial<EvalCommandDeps> = {}): EvalCommandDeps {
     dbFile: join(dataDir, 'wecho.db'),
     model: undefined,
     settings: DEFAULT_AGENT,
+    // 默认只用关键词:这些用例不能依赖本机有没有 Ollama;混合检索的用例自己注入假 Embedder
+    retrieval: { ...DEFAULT_RETRIEVAL, mode: 'keyword' },
     gitCommit: 'abc1234',
     tmpRoot: tempDir(),
     sleep: async () => {},
@@ -84,7 +87,8 @@ describe('runEval(演示集)', () => {
     expect(code).toBe(0)
     expect(out[0]).toMatch(/^评测集: demo\(检索 32 条,端到端 21 条;sha256 [0-9a-f]{12}\)$/)
     expect(out[1]).toMatch(/^数据: 演示数据\(26 个 session,\d+ 条活动\)$/)
-    expect(out[2]).toMatch(
+    expect(out[2]).toBe('检索方式: 关键词')
+    expect(out[3]).toMatch(
       /^检索\(32 条\): Recall@1 0\.\d{3} \| Recall@5 0\.\d{3} \| Recall@10 0\.\d{3} \| MRR 0\.\d{3}$/,
     )
     expect(out.some((l) => l.startsWith('  中文 17 条: '))).toBe(true)
@@ -104,6 +108,8 @@ describe('runEval(演示集)', () => {
       options: { retrievalOnly: true, maxCostUsd: 1, concurrency: 2 },
     })
     expect(report.meta.model).toBeUndefined()
+    expect(report.meta.retriever).toBe('keyword')
+    expect(report.meta.embeddingModel).toBeUndefined()
     expect(report.retrieval?.cases).toHaveLength(32)
     expect(report.e2e).toBeUndefined()
     // 数据目录里只有报告,没有建库;临时库已删除
@@ -117,7 +123,116 @@ describe('runEval(演示集)', () => {
     const second = collectIo()
     await runEval(d, { retrievalOnly: true, verbose: false }, first.io)
     await runEval(d, { retrievalOnly: true, verbose: false }, second.io)
-    expect(second.out.slice(0, 5)).toEqual(first.out.slice(0, 5))
+    expect(second.out.slice(0, 6)).toEqual(first.out.slice(0, 6))
+  })
+
+  /** 假 Embedder 的向量:文本里出现「队列 / queue」的指向同一方向,其余指向另一方向 */
+  const queueVectors = (text: string) =>
+    /队列|queue|pg-boss/i.test(text) ? [1, 0, 0, 0] : [0, 1, 0, 0]
+  const AUTO = { ...DEFAULT_RETRIEVAL, mode: 'auto' as const }
+
+  it('--retriever hybrid:先给临时库建向量,再用混合检索评测;报告记下检索方式与 embedding 模型', async () => {
+    const embedder = fakeEmbedder(queueVectors)
+    const d = deps({ retrieval: AUTO, embedder })
+    const { io, out } = collectIo()
+    const code = await runEval(d, { retrievalOnly: true, verbose: false, retriever: 'hybrid' }, io)
+    expect(code).toBe(0)
+    expect(out[2]).toMatch(/^向量索引: (\d+) \/ \1\(fake-embed,本次生成 \1 条\)$/)
+    expect(out[3]).toBe('检索方式: 混合(关键词 + 向量,fake-embed)')
+    expect(out[4]).toMatch(/^检索\(32 条\): Recall@1 /)
+    // 文档各向量化一次(分批),每条检索用例的查询各向量化一次
+    expect(embedder.calls.filter((c) => c.kind === 'query')).toHaveLength(32)
+    expect(embedder.calls.filter((c) => c.kind === 'document').length).toBeGreaterThan(0)
+
+    const { report } = readReport(d.dataDir)
+    expect(report.meta.retriever).toBe('hybrid')
+    expect(report.meta.embeddingModel).toBe('fake-embed')
+    expect(report.meta.retrieverDegraded).toBeUndefined()
+    const md = readFileSync(
+      join(
+        d.dataDir,
+        'evals',
+        readdirSync(join(d.dataDir, 'evals')).find((f) => f.endsWith('.md')) ?? '',
+      ),
+      'utf8',
+    )
+    expect(md).toContain('- 检索:混合(关键词 + 向量,fake-embed)')
+    expect(readdirSync(d.tmpRoot ?? '')).toEqual([])
+  })
+
+  it('--retriever hybrid 但 Embedder 不可用:报错退出(1),不悄悄退回关键词,不写报告', async () => {
+    const embedder = fakeEmbedder(queueVectors)
+    embedder.failWith = new Error('连不上 Ollama(http://127.0.0.1:11434): fetch failed')
+    const d = deps({ retrieval: AUTO, embedder })
+    const { io, out } = collectIo()
+    const code = await runEval(d, { retrievalOnly: true, verbose: false, retriever: 'hybrid' }, io)
+    expect(code).toBe(1)
+    expect(out.at(-1)).toBe(
+      '生成向量失败(连不上 Ollama(http://127.0.0.1:11434): fetch failed):--retriever hybrid 需要本机 Ollama 在运行且模型已拉取,不会悄悄退回关键词检索',
+    )
+    expect(out.join('\n')).not.toContain('检索(')
+    expect(existsSync(join(d.dataDir, 'evals'))).toBe(false)
+    expect(readdirSync(d.tmpRoot ?? '')).toEqual([])
+  })
+
+  it('不给 --retriever(跟随配置,auto):Embedder 可用就混合;不可用就用关键词并说明', async () => {
+    const ok = fakeEmbedder(queueVectors)
+    const first = deps({ retrieval: AUTO, embedder: ok })
+    const a = collectIo()
+    expect(await runEval(first, { retrievalOnly: true, verbose: false }, a.io)).toBe(0)
+    expect(a.out).toContain('检索方式: 混合(关键词 + 向量,fake-embed)')
+    expect(readReport(first.dataDir).report.meta.retriever).toBe('hybrid')
+
+    const down = fakeEmbedder(queueVectors)
+    down.embed = async () => {
+      throw 'Ollama 没启动'
+    }
+    const second = deps({ retrieval: AUTO, embedder: down })
+    const b = collectIo()
+    expect(await runEval(second, { retrievalOnly: true, verbose: false }, b.io)).toBe(0)
+    expect(b.out).toContain('生成向量失败(Ollama 没启动):本次评测只用关键词检索')
+    expect(b.out).toContain('检索方式: 关键词')
+    const { report } = readReport(second.dataDir)
+    expect(report.meta.retriever).toBe('keyword')
+    expect(report.meta.embeddingModel).toBeUndefined()
+  })
+
+  it('配置是 auto 但命令行给了 --retriever keyword:只用关键词,不碰 Embedder', async () => {
+    const embedder = fakeEmbedder(queueVectors)
+    const d = deps({ retrieval: AUTO, embedder })
+    const { io, out } = collectIo()
+    expect(
+      await runEval(d, { retrievalOnly: true, verbose: false, retriever: 'keyword' }, io),
+    ).toBe(0)
+    expect(out).toContain('检索方式: 关键词')
+    expect(embedder.calls).toHaveLength(0)
+  })
+
+  it('混合检索评测中途向量一路出故障:提示结果不可信,报告里标记;指定了 hybrid 时返回 1', async () => {
+    const embedder = fakeEmbedder(queueVectors)
+    const original = embedder.embed.bind(embedder)
+    // 建向量正常,之后查询的向量化一律失败
+    embedder.embed = async (texts, kind, signal) => {
+      if (kind === 'query') throw new Error('Ollama 请求超时(2000ms)')
+      return original(texts, kind, signal)
+    }
+    const d = deps({ retrieval: AUTO, embedder })
+    const { io, out } = collectIo()
+    const code = await runEval(
+      d,
+      { retrievalOnly: true, verbose: false, retriever: 'hybrid', limit: 3 },
+      io,
+    )
+    expect(code).toBe(1)
+    expect(out.filter((l) => l.startsWith('⚠ 向量检索暂不可用'))).toHaveLength(1)
+    expect(out.at(-1)).toContain('评测过程中向量检索降级过')
+    expect(readReport(d.dataDir).report.meta.retrieverDegraded).toBe(true)
+
+    // 跟随配置(没明确要求 hybrid)时只提示,不算失败
+    const lenient = deps({ retrieval: AUTO, embedder })
+    const b = collectIo()
+    expect(await runEval(lenient, { retrievalOnly: true, verbose: false, limit: 3 }, b.io)).toBe(0)
+    expect(b.out.at(-1)).toContain('评测过程中向量检索降级过')
   })
 
   it('端到端:逐条打印结果与汇总;报告带模型、提示词版本、提交与评测集指纹,不含答案原文', async () => {
@@ -320,6 +435,33 @@ describe('runEval(--dataset,评测真实数据)', () => {
     expect(report.meta.target).toBe('local')
     expect(report.e2e?.summary.passed).toBe(1)
     expect(readdirSync(d.tmpRoot ?? '')).toEqual([])
+  })
+
+  it('混合检索评测本机数据:向量只建在副本上,原库一条向量都不会多', async () => {
+    const real = await realData([rows[0]])
+    const before = fileHash(real.dbFile)
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    const d = deps({
+      dataDir: real.dataDir,
+      dbFile: real.dbFile,
+      retrieval: { ...DEFAULT_RETRIEVAL, mode: 'auto' },
+      embedder,
+    })
+    const { io, out } = collectIo()
+    const code = await runEval(
+      d,
+      { dataset: real.datasetFile, retrievalOnly: true, verbose: false, retriever: 'hybrid' },
+      io,
+    )
+    expect(code).toBe(0)
+    expect(out).toContain('向量索引: 2 / 2(fake-embed,本次生成 2 条)')
+    expect(fileHash(real.dbFile)).toBe(before)
+    const original = createSqliteStore(real.dbFile)
+    try {
+      expect(await original.embeddingStats('fake-embed')).toEqual({ total: 2, embedded: 0 })
+    } finally {
+      await original.close()
+    }
   })
 
   it('评测集里期望的 session 在库里不存在时逐条提示', async () => {

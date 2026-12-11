@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { AgentDeps } from '../agent/loop.js'
 import { PROMPT_VERSION } from '../agent/prompt.js'
-import type { AgentSettings } from '../config/types.js'
+import type { AgentSettings, RetrievalSettings } from '../config/types.js'
 import { type Dataset, loadDataset } from '../evals/dataset.js'
 import { demoPaths, loadDemoData } from '../evals/demo.js'
 import { type E2eEvalResult, runE2eEval } from '../evals/e2e.js'
@@ -14,7 +14,14 @@ import { type EvalReport, fmtPct, fmtScore, writeReport } from '../evals/report.
 import { type RetrievalEvalResult, knownGroups, runRetrievalEval } from '../evals/retrieval.js'
 import type { LlmModel } from '../llm/index.js'
 import { PROVIDERS } from '../llm/registry.js'
-import { createKeywordRetriever } from '../retrieval/index.js'
+import type { Embedder } from '../retrieval/embedder.js'
+import { createHybridRetriever } from '../retrieval/hybrid.js'
+import {
+  type Retriever,
+  createConfiguredEmbedder,
+  createKeywordRetriever,
+} from '../retrieval/index.js'
+import { indexEmbeddings } from '../retrieval/indexer.js'
 import { backupSqliteFile, createSqliteStore } from '../store/sqlite.js'
 import type { Store } from '../store/types.js'
 import { type CommandIo, fmtInt, fmtUsd } from './commands.js'
@@ -37,6 +44,11 @@ export interface EvalCommandOptions {
   concurrency?: number | undefined
   /** 把每条用例的答案原文打印到终端(不进报告) */
   verbose: boolean
+  /**
+   * 检索方式:keyword 只用关键词;hybrid 关键词 + 向量(评测前先给被评测的库建向量,Ollama 不可用就报错退出,不悄悄退回)。
+   * 不给则跟随配置:retrieval.mode 为 keyword 用关键词,否则能建出向量就混合、建不出就用关键词并说明。
+   */
+  retriever?: 'keyword' | 'hybrid' | undefined
 }
 
 export interface EvalCommandDeps {
@@ -49,6 +61,10 @@ export interface EvalCommandDeps {
   /** chat 档模型;只跑检索时可以没有 */
   model: LlmModel | undefined
   settings: AgentSettings
+  /** retrieval 配置段:检索方式的默认值、embedding 模型与融合参数 */
+  retrieval: RetrievalSettings
+  /** 生成向量用的 Embedder;不给则按 retrieval 配置建本机 Ollama 的(测试注入假的) */
+  embedder?: Embedder | undefined
   /** 代码的 git 提交,写进报告 */
   gitCommit: string | undefined
   now?: (() => Date) | undefined
@@ -129,8 +145,77 @@ async function warnUnknownGroups(dataset: Dataset, store: Store, io: CommandIo):
   }
 }
 
+/** 评测用的检索实现,连同写进报告的说明 */
+interface EvalRetriever {
+  retriever: Retriever
+  /** 混合检索用的 embedding 模型;关键词检索为 undefined */
+  embeddingModel: string | undefined
+  /** 混合检索过程中是否降级过(读的时候才有意义:评测跑完之后) */
+  degraded: () => boolean
+}
+
 /**
- * eval:返回进程退出码(需要模型却没有可用的 chat 档模型为 1,其余 0)。
+ * 准备评测用的检索实现。混合检索要先给被评测的库补齐向量(演示数据的临时库是空的,真实库的副本可能缺一部分);
+ * 向量扩展不可用或 Embedder 报错时:明确要求 hybrid → 返回 undefined(调用方报错退出),跟随配置 → 退回关键词并说明。
+ */
+async function prepareRetriever(
+  store: Store,
+  deps: EvalCommandDeps,
+  requested: 'keyword' | 'hybrid' | 'auto',
+  io: CommandIo,
+): Promise<EvalRetriever | undefined> {
+  const keyword = (): EvalRetriever => ({
+    retriever: createKeywordRetriever(store),
+    embeddingModel: undefined,
+    degraded: () => false,
+  })
+  if (requested === 'keyword') return keyword()
+
+  const embedder = deps.embedder ?? createConfiguredEmbedder(deps.retrieval)
+  const support = store.vectorSupport()
+  let problem: string | undefined
+  if (!support.available) {
+    problem = `向量检索不可用(${support.reason ?? '未知原因'})`
+  } else {
+    try {
+      const done = await indexEmbeddings(store, embedder)
+      const stats = await store.embeddingStats(embedder.model)
+      io.log(
+        `向量索引: ${stats.embedded} / ${stats.total}(${embedder.model}${done > 0 ? `,本次生成 ${done} 条` : ''})`,
+      )
+    } catch (error: unknown) {
+      problem = `生成向量失败(${error instanceof Error ? error.message : String(error)})`
+    }
+  }
+  if (problem !== undefined) {
+    if (requested === 'hybrid') {
+      io.log(
+        `${problem}:--retriever hybrid 需要本机 Ollama 在运行且模型已拉取,不会悄悄退回关键词检索`,
+      )
+      return undefined
+    }
+    io.log(`${problem}:本次评测只用关键词检索`)
+    return keyword()
+  }
+  let degraded = false
+  return {
+    retriever: createHybridRetriever(store, embedder, {
+      candidates: deps.retrieval.candidates,
+      rrfK: deps.retrieval.rrfK,
+      minSimilarity: deps.retrieval.minSimilarity,
+      now: deps.now,
+      log: (level, line) => {
+        if (level === 'warn') degraded = true
+        io.log(`⚠ ${line}`)
+      },
+    }),
+    embeddingModel: embedder.model,
+    degraded: () => degraded,
+  }
+}
+
+/**
+ * eval:返回进程退出码(需要模型却没有可用的 chat 档模型、指定了 --retriever hybrid 却建不出向量或中途降级为 1,其余 0)。
  * - 不给 --dataset:用演示集,在临时目录建库并载入演示数据(不平移时间),评测完删除;
  * - 给了 --dataset:评测数据目录里的真实数据,但先用备份接口把库复制到临时目录,在副本上跑
  *   (会话、运行、步骤都写进副本),真实库不会被写入;评测完删除副本。
@@ -153,6 +238,8 @@ export async function runEval(
   const e2eCases = opts.retrievalOnly ? [] : dataset.e2e.slice(0, opts.limit)
   const maxCostUsd = opts.maxCostUsd ?? DEFAULT_EVAL_MAX_COST_USD
   const concurrency = opts.concurrency ?? DEFAULT_EVAL_CONCURRENCY
+  // 检索方式:命令行优先,否则跟随配置(mode 为 keyword 就是关键词,否则看向量建不建得出来)
+  const requested = opts.retriever ?? (deps.retrieval.mode === 'keyword' ? 'keyword' : 'auto')
 
   io.log(
     `评测集: ${dataset.name}(检索 ${dataset.retrieval.length} 条,端到端 ${dataset.e2e.length} 条;sha256 ${dataset.sha256.slice(0, 12)})`,
@@ -174,17 +261,24 @@ export async function runEval(
   try {
     // 1) 准备被评测的库:演示数据新建临时库;真实数据用备份接口复制一份
     const dbFile = join(tmp, 'wecho.db')
+    // 只用关键词时不加载向量扩展
+    const storeOptions = { loadVector: requested === 'keyword' ? (false as const) : undefined }
     if (useDemo) {
-      store = createSqliteStore(dbFile)
+      store = createSqliteStore(dbFile, storeOptions)
       const loaded = await loadDemoData(store, { ...demo, now })
       io.log(`数据: 演示数据(${loaded.sessions} 个 session,${loaded.activities} 条活动)`)
     } else {
       await backupSqliteFile(deps.dbFile, dbFile)
-      store = createSqliteStore(dbFile)
+      store = createSqliteStore(dbFile, storeOptions)
       io.log(`数据: ${deps.dbFile} 的副本(${await store.countActivities()} 条活动;原库不会被写入)`)
     }
     await warnUnknownGroups({ ...dataset, retrieval: retrievalCases, e2e: e2eCases }, store, io)
-    const retriever = createKeywordRetriever(store)
+    const prepared = await prepareRetriever(store, deps, requested, io)
+    if (prepared === undefined) return 1
+    const { retriever } = prepared
+    io.log(
+      `检索方式: ${retriever.mode === 'hybrid' ? `混合(关键词 + 向量,${prepared.embeddingModel})` : '关键词'}`,
+    )
 
     // 2) 检索层
     let retrieval: RetrievalEvalResult | undefined
@@ -226,6 +320,9 @@ export async function runEval(
         target: useDemo ? 'demo' : 'local',
         model:
           e2e !== undefined && model !== undefined ? `${model.provider}/${model.id}` : undefined,
+        retriever: retriever.mode,
+        embeddingModel: prepared.embeddingModel,
+        ...(prepared.degraded() ? { retrieverDegraded: true } : {}),
         promptVersion: PROMPT_VERSION,
         gitCommit: deps.gitCommit,
         startedAt: startedAt.toISOString(),
@@ -238,6 +335,13 @@ export async function runEval(
     const files = writeReport(join(deps.dataDir, 'evals'), report)
     io.log(`报告: ${files.mdFile}`)
     io.log(`      ${files.jsonFile}`)
+    if (prepared.degraded()) {
+      io.log(
+        '⚠ 评测过程中向量检索降级过(Embedder 报错或超时):这次的结果混有纯关键词检索,不能当作混合检索的数字',
+      )
+      // 明确要求混合检索时,降级过的结果按失败处理
+      if (opts.retriever === 'hybrid') return 1
+    }
     return 0
   } finally {
     await store?.close()
