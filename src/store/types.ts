@@ -399,7 +399,12 @@ export interface Store {
   getRun(id: string): Promise<Run | undefined>
   updateRun(id: string, patch: RunPatch): Promise<void>
   /** 最近的运行,新到旧;给 sessionId 只看该会话 */
-  listRuns(query?: { sessionId?: string | undefined; limit?: number | undefined }): Promise<Run[]>
+  listRuns(query?: {
+    sessionId?: string | undefined
+    /** 只要这个状态的运行(如 waiting_approval) */
+    status?: RunStatus | undefined
+    limit?: number | undefined
+  }): Promise<Run[]>
   /** 汇总开始时间落在 [fromMs, toMs) 的运行的用量 */
   getRunUsage(range: { fromMs: number; toMs: number }): Promise<RunUsageSummary>
   addStep(step: Step): Promise<void>

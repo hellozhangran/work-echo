@@ -36,6 +36,7 @@ export interface TestApp {
   deps: ServerDeps
   get(path: string, headers?: Record<string, string>): Promise<Response>
   post(path: string, body?: unknown): Promise<Response>
+  patch(path: string, body?: unknown): Promise<Response>
   del(path: string): Promise<Response>
   /** GET 并解析 JSON */
   json<T = unknown>(path: string): Promise<ApiBody<T>>
@@ -100,6 +101,12 @@ export function createTestApp(
     post: async (path, body) =>
       request(path, {
         method: 'POST',
+        headers: JSON_HEADERS,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      }),
+    patch: async (path, body) =>
+      request(path, {
+        method: 'PATCH',
         headers: JSON_HEADERS,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       }),

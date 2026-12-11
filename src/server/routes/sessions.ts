@@ -3,7 +3,7 @@ import { Type, uuidv7 } from '@earendil-works/pi-ai'
 import type { Hono } from 'hono'
 import type { ServerDeps } from '../app.js'
 import { ApiError, ok, okList, parseBody, parseQuery } from '../http.js'
-import { runView, sessionView } from '../views.js'
+import { loadRunView, sessionView } from '../views.js'
 
 /** 会话列表默认条数与上限 */
 const DEFAULT_LIMIT = 50
@@ -37,7 +37,15 @@ export function registerSessionRoutes(app: Hono, deps: ServerDeps): void {
     const limit = q.limit ?? DEFAULT_LIMIT
     const offset = q.offset ?? 0
     const { sessions, total } = await store.listChatSessions({ limit, offset })
-    return okList(c, sessions.map(sessionView), { total, limit, offset })
+    // 有运行停在等确认上的会话带一个标记(这种运行很少,一次查出来)
+    const waiting = new Set(
+      (await store.listRuns({ status: 'waiting_approval' })).map((r) => r.sessionId),
+    )
+    return okList(
+      c,
+      sessions.map((s) => sessionView(s, waiting.has(s.id))),
+      { total, limit, offset },
+    )
   })
 
   // 新建空会话;标题可不给,首次提问时取问题开头
@@ -55,8 +63,14 @@ export function registerSessionRoutes(app: Hono, deps: ServerDeps): void {
     const id = c.req.param('id')
     const session = await store.getChatSession(id)
     if (session === undefined) throw new ApiError('not_found', `会话不存在: ${id}`)
-    const runs = await store.listRuns({ sessionId: id })
-    return ok(c, { session: sessionView(session), runs: runs.reverse().map(runView) })
+    const runs = (await store.listRuns({ sessionId: id })).reverse()
+    return ok(c, {
+      session: sessionView(
+        session,
+        runs.some((r) => r.status === 'waiting_approval'),
+      ),
+      runs: await Promise.all(runs.map((r) => loadRunView(store, r))),
+    })
   })
 
   // 删除会话及其运行、步骤;有运行在进行中时拒绝(否则 Loop 还会往已删除的运行里写步骤)

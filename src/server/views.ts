@@ -1,7 +1,8 @@
 // 接口返回的数据形状(DTO):把领域对象转成稳定的 JSON——时间一律 ISO 字符串,缺省值一律 null,
 // 活动只用短 id 标识(spec 0010 §2)。路由与 RunManager 共用,保证 HTTP 响应和 SSE 快照里同一种对象长得一样。
 import type { AssistantMessage } from '@earendil-works/pi-ai'
-import type { ToolStepPayload } from '../agent/loop.js'
+import type { ApprovalOutcome, PendingApproval } from '../agent/events.js'
+import { type ToolStepPayload, pendingApprovalOf } from '../agent/loop.js'
 import type { Activity, RawRecord, TokenUsage } from '../core/types.js'
 import type { IngestStatus } from '../ingest/pipeline.js'
 import type { EmbeddingStatus } from '../retrieval/status.js'
@@ -9,11 +10,14 @@ import type {
   ChatSession,
   Citation,
   Job,
+  Memory,
+  MemorySource,
   ProjectInfo,
   Run,
   RunStatus,
   RunStopReason,
   Step,
+  Store,
 } from '../store/types.js'
 
 /** 时间 → ISO 字符串;没有则 null */
@@ -113,14 +117,43 @@ export interface SessionView {
   title: string
   createdAt: string
   updatedAt: string
+  /** 该会话有一次运行停在等用户确认上(spec 0015);此时不能发起新提问 */
+  waitingApproval: boolean
 }
 
-export function sessionView(s: ChatSession): SessionView {
+export function sessionView(s: ChatSession, waitingApproval = false): SessionView {
   return {
     id: s.id,
     title: s.title,
     createdAt: s.createdAt.toISOString(),
     updatedAt: s.updatedAt.toISOString(),
+    waitingApproval,
+  }
+}
+
+/** 一条长期记忆(spec 0015) */
+export interface MemoryView {
+  id: string
+  /** 给人和模型引用用的短 id */
+  shortId: string
+  content: string
+  /** agent = 对话里经确认保存的,user = 用户手动添加的 */
+  source: MemorySource
+  /** 来源会话;手动添加或会话已删除时为 null */
+  sessionId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export function memoryView(m: Memory): MemoryView {
+  return {
+    id: m.id,
+    shortId: m.shortId,
+    content: m.content,
+    source: m.source,
+    sessionId: m.sessionId ?? null,
+    createdAt: m.createdAt.toISOString(),
+    updatedAt: m.updatedAt.toISOString(),
   }
 }
 
@@ -144,9 +177,11 @@ export interface RunView {
   startedAt: string
   finishedAt: string | null
   error: string | null
+  /** 运行停在等用户确认上时,那条待确认的请求;否则为 null(spec 0015) */
+  pendingApproval: PendingApproval | null
 }
 
-export function runView(r: Run): RunView {
+export function runView(r: Run, pendingApproval?: PendingApproval): RunView {
   return {
     id: r.id,
     sessionId: r.sessionId,
@@ -165,7 +200,14 @@ export function runView(r: Run): RunView {
     startedAt: r.startedAt.toISOString(),
     finishedAt: iso(r.finishedAt),
     error: r.error ?? null,
+    pendingApproval: pendingApproval ?? null,
   }
+}
+
+/** 从库里的运行记录出视图:等待确认的运行要多查一次它那条待确认的请求 */
+export async function loadRunView(store: Store, run: Run): Promise<RunView> {
+  if (run.status !== 'waiting_approval') return runView(run)
+  return runView(run, await pendingApprovalOf(store, run.id))
 }
 
 /** trace 的一步:payload 原样给出(model 步是完整模型消息,tool 步是调用与完整返回) */
@@ -280,6 +322,8 @@ export type RunStepView =
       isError: boolean
       summary: string
       refs: string[]
+      /** 只有经过用户确认(同意或拒绝)的调用才有 */
+      approval?: ApprovalOutcome
       inputTokens: number
       outputTokens: number
       costUsd: number
@@ -316,6 +360,7 @@ export function stepSnapshotView(s: Step): RunStepView {
     isError: p.isError,
     summary: p.summary ?? (p.content.split('\n')[0] ?? '').slice(0, SUMMARY_CHARS),
     refs: p.refs,
+    ...(p.approval !== undefined ? { approval: p.approval } : {}),
     ...usage,
   }
 }

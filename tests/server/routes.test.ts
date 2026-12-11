@@ -392,12 +392,14 @@ describe('查询路由', () => {
           title: '二',
           createdAt: new Date('2026-07-21T10:00:00').toISOString(),
           updatedAt: new Date('2026-07-21T10:00:00').toISOString(),
+          waitingApproval: false,
         },
         {
           id: 's1',
           title: '一',
           createdAt: new Date('2026-07-20T10:00:00').toISOString(),
           updatedAt: new Date('2026-07-20T10:00:00').toISOString(),
+          waitingApproval: false,
         },
       ])
       expect(body.meta).toEqual({ total: 2, limit: 50, offset: 0 })

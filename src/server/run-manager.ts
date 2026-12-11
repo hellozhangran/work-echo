@@ -2,8 +2,19 @@
 // 把事件广播给订阅者,并在内存里维护每个活跃运行的当前状态,用来给新连接发快照。
 // SSE 是「快照 + 增量」:活跃运行的快照取自内存,且「取快照」与「注册订阅者」在同一个同步段里完成,
 // 所以两者之间不会丢事件也不会重复;不活跃的运行快照取自数据库,随后补一条终止事件即结束。
-import type { AgentEvent } from '../agent/events.js'
-import { type AgentDeps, type RunResult, resumeRun, runAgent } from '../agent/loop.js'
+// 等用户确认的运行(waiting_approval,spec 0015)不算活跃:run.waiting 发出后即释放,不占并发名额;
+// 用户做了决定(resolve)后它重新变为活跃,和 resume 一样被托管。
+import type { AgentEvent, PendingApproval } from '../agent/events.js'
+import {
+  type AgentDeps,
+  ApprovalError,
+  type RunResult,
+  abortWaitingRun,
+  pendingApprovalOf,
+  resolveApproval,
+  resumeRun,
+  runAgent,
+} from '../agent/loop.js'
 import { PROMPT_VERSION } from '../agent/prompt.js'
 import type { Run, Store } from '../store/types.js'
 import { ApiError } from './http.js'
@@ -53,12 +64,27 @@ export interface RunManagerOptions {
   maxConcurrentRuns: number
 }
 
+/** 用户对一条确认请求的决定(spec 0015) */
+export interface ApprovalInput {
+  approvalId: string
+  decision: 'approved' | 'rejected'
+  /** 同意时改过的参数;不给表示按模型给的执行 */
+  args?: unknown
+  /** 拒绝原因 */
+  reason?: string | undefined
+}
+
 export interface RunManager {
-  /** 发起一次提问:通过并发检查后在后台开始运行,返回 runId */
+  /** 发起一次提问:通过并发检查后在后台开始运行,返回 runId;会话有等待确认的运行时抛 approval_pending */
   start(sessionId: string, question: string): Promise<string>
   /** 恢复一次 interrupted 的运行,返回同一个 runId */
   resume(runId: string): Promise<string>
-  /** 中断活跃运行;运行不存在抛 not_found,不在本进程活跃抛 conflict */
+  /**
+   * 对等待确认的运行做决定并从断点继续:与 resume 走同样的并发检查,决定落库后返回 runId,运行在后台继续。
+   * 运行不存在抛 not_found;不在等待 / 确认请求不匹配 / 已有决定抛 conflict;改过的参数不合法抛 bad_request
+   */
+  resolve(runId: string, input: ApprovalInput): Promise<string>
+  /** 中断活跃运行或等待确认的运行;运行不存在抛 not_found,既不活跃也不在等待抛 conflict */
   abort(runId: string): Promise<void>
   /**
    * 订阅运行事件流:第一条一定是 run.snapshot。运行不存在返回 undefined,否则返回退订函数。
@@ -91,7 +117,22 @@ interface ActiveRun {
   startedAt: Date
   /** 拿到 runId 时回调(start 用) */
   onStarted: ((runId: string) => void) | undefined
+  /** 运行停在等用户确认上时的那条请求(发出 run.waiting 后随即释放,只在那一刻有值) */
+  pendingApproval: PendingApproval | undefined
+  /**
+   * 执行体已经真正开始(发出过事件)。resolve 在决定落库之前可能因校验不过而失败,
+   * 那种失败要报给调用方,而不是当成运行失败广播出去
+   */
+  begun: boolean
   released: boolean
+}
+
+/** 把 Loop 的确认错误转成接口错误;别的错误原样返回 */
+function approvalApiError(error: unknown): unknown {
+  if (!(error instanceof ApprovalError)) return error
+  if (error.code === 'not_found') return new ApiError('not_found', error.message)
+  if (error.code === 'invalid_args') return new ApiError('bad_request', error.message)
+  return new ApiError('conflict', error.message)
 }
 
 /** 是否终止事件 */
@@ -101,7 +142,7 @@ function isTerminal(event: AgentEvent): boolean {
   )
 }
 
-/** 已结束的运行对应的终止事件(从库里的记录还原);running / interrupted 没有 */
+/** 已结束的运行对应的终止事件(从库里的记录还原);running / interrupted / waiting_approval 没有 */
 export function terminalEventOf(run: Run): AgentEvent | undefined {
   switch (run.status) {
     case 'completed':
@@ -202,6 +243,8 @@ export function createRunManager(options: RunManagerOptions): RunManager {
     pending: undefined,
     startedAt: now(),
     onStarted: undefined,
+    pendingApproval: undefined,
+    begun: true,
     released: false,
   })
 
@@ -276,6 +319,7 @@ export function createRunManager(options: RunManagerOptions): RunManager {
           isError: event.isError,
           summary: event.summary,
           refs: event.refs,
+          ...(event.approval !== undefined ? { approval: event.approval } : {}),
           inputTokens: 0,
           outputTokens: 0,
           costUsd: 0,
@@ -309,17 +353,25 @@ export function createRunManager(options: RunManagerOptions): RunManager {
         }
         break
       }
+      case 'run.waiting':
+        // 运行停在等确认上:记下状态,dispatch 随后释放这次执行
+        entry.pendingApproval = event.approval
+        if (entry.run !== undefined) entry.run = { ...entry.run, status: 'waiting_approval' }
+        break
       default:
         break
     }
   }
 
-  /** Loop 的事件入口:更新状态 → 广播 → 终止事件后释放。任何异常都不能抛回 Loop */
+  /**
+   * Loop 的事件入口:更新状态 → 广播 → 终止事件后释放。任何异常都不能抛回 Loop。
+   * run.waiting 对事件流是「暂停」:这次执行到此为止,同样释放(结束订阅、让出并发名额)
+   */
   const dispatch = (entry: ActiveRun, event: AgentEvent): void => {
     try {
       apply(entry, event)
       entry.subscribers.emit(event)
-      if (isTerminal(event)) release(entry)
+      if (isTerminal(event) || event.type === 'run.waiting') release(entry)
     } catch {
       // 管理器自身的问题只影响订阅,不打断运行
     }
@@ -335,8 +387,8 @@ export function createRunManager(options: RunManagerOptions): RunManager {
       .then(
         () => undefined,
         (error: unknown) => {
-          // 还没拿到 runId 就失败:交给 start() 报给调用方
-          if (entry.runId === undefined) {
+          // 还没拿到 runId(start)或还没真正开始(resolve 的校验没过)就失败:报给调用方
+          if (entry.runId === undefined || !entry.begun) {
             onEarlyError?.(error)
             return
           }
@@ -360,7 +412,7 @@ export function createRunManager(options: RunManagerOptions): RunManager {
     return {
       type: 'run.snapshot',
       runId: entry.run.id,
-      run: runView(entry.run),
+      run: runView(entry.run, entry.pendingApproval),
       steps: [...entry.steps],
       text: entry.text,
       pendingToolCall: entry.pending ?? null,
@@ -381,6 +433,14 @@ export function createRunManager(options: RunManagerOptions): RunManager {
       try {
         const session = await store.getChatSession(sessionId)
         if (session === undefined) throw new ApiError('not_found', `会话不存在: ${sessionId}`)
+        // 有请求等着用户确认时不能再问:那次运行还没结束,新问题会和它的上下文叠在一起
+        const waiting = await store.listRuns({ sessionId, status: 'waiting_approval', limit: 1 })
+        if (waiting.length > 0) {
+          throw new ApiError(
+            'approval_pending',
+            '该会话有一条等待确认的请求,请先处理(同意或拒绝)后再提问',
+          )
+        }
         if (session.title === '') {
           await store.setChatSessionTitle(sessionId, question.trim().slice(0, TITLE_CHARS))
         }
@@ -421,6 +481,9 @@ export function createRunManager(options: RunManagerOptions): RunManager {
       try {
         const run = await store.getRun(runId)
         if (run === undefined) throw new ApiError('not_found', `运行不存在: ${runId}`)
+        if (run.status === 'waiting_approval') {
+          throw new ApiError('conflict', '运行在等待确认:请先对那条确认请求做决定(同意或拒绝)')
+        }
         if (run.status !== 'interrupted') {
           throw new ApiError(
             'conflict',
@@ -458,6 +521,72 @@ export function createRunManager(options: RunManagerOptions): RunManager {
       return runId
     },
 
+    async resolve(runId, input) {
+      const agent = requireAgent()
+      // 与 resume 相同:同一个 run 只能被一个执行体持有,同步检查 + 占位
+      if (byRun.has(runId)) throw new ApiError('conflict', '该运行正在进行中')
+      checkCapacity()
+      const entry = newEntry(undefined, runId)
+      entry.begun = false
+      let markReady = (): void => {}
+      entry.ready = new Promise<void>((resolve) => {
+        markReady = resolve
+      })
+      active.add(entry)
+      byRun.set(runId, entry)
+      try {
+        const run = await store.getRun(runId)
+        if (run === undefined) throw new ApiError('not_found', `运行不存在: ${runId}`)
+        if (run.status !== 'waiting_approval') {
+          throw new ApiError('conflict', `运行不在等待确认(状态 ${run.status})`)
+        }
+        if (bySession.has(run.sessionId)) {
+          throw new ApiError('conflict', '该会话已有运行在进行中,请等它结束或先中断')
+        }
+        entry.sessionId = run.sessionId
+        bySession.set(run.sessionId, entry)
+        const steps = await store.listSteps(runId)
+        if (stopping) throw new ApiError('conflict', '服务正在退出,不再接受新的运行')
+        entry.run = { ...run, status: 'running', finishedAt: undefined }
+        entry.steps = steps.map(stepSnapshotView)
+      } catch (error: unknown) {
+        release(entry)
+        markReady()
+        throw error
+      }
+      // 先记进托管名单再落决定:决定与「运行改回 running」同一事务,之后被强杀也能在重启时标成 interrupted
+      persistActive()
+      return new Promise<string>((resolve, reject) => {
+        // 第一个事件(run.started)到来 = 决定已落库、运行开始继续:此时才对外可见、才答复调用方
+        const begin = (): void => {
+          if (entry.begun) return
+          entry.begun = true
+          markReady()
+          resolve(runId)
+        }
+        const work = resolveApproval({
+          deps: agent,
+          runId,
+          approvalId: input.approvalId,
+          decision: input.decision,
+          args: input.args,
+          reason: input.reason,
+          signal: entry.controller.signal,
+          onEvent: (event) => {
+            begin()
+            dispatch(entry, event)
+          },
+        })
+        supervise(entry, work, (error) => {
+          // 决定没落成(不匹配 / 已有决定 / 参数不合法):先让出占位,再放行等着的订阅者去读库
+          release(entry)
+          markReady()
+          reject(approvalApiError(error))
+        })
+        void work.then(begin, () => {})
+      })
+    },
+
     async abort(runId) {
       const entry = byRun.get(runId)
       if (entry !== undefined) {
@@ -466,6 +595,11 @@ export function createRunManager(options: RunManagerOptions): RunManager {
       }
       const run = await store.getRun(runId)
       if (run === undefined) throw new ApiError('not_found', `运行不存在: ${runId}`)
+      // 等待确认的运行没有执行体可中断:把那条请求记为拒绝,运行直接收尾为 aborted
+      if (run.status === 'waiting_approval') {
+        if (await abortWaitingRun({ store, runId, now })) return
+        throw new ApiError('conflict', '这条确认请求刚刚已被处理,运行不在等待中')
+      }
       throw new ApiError(
         'conflict',
         run.status === 'running'
@@ -490,18 +624,24 @@ export function createRunManager(options: RunManagerOptions): RunManager {
         const run = await store.getRun(runId)
         if (run === undefined) return undefined
         const steps = await store.listSteps(runId)
+        const pending =
+          run.status === 'waiting_approval' ? await pendingApprovalOf(store, runId) : undefined
         // 读库期间被恢复成了活跃运行:改走活跃路径
         if (byRun.has(runId)) continue
         subscriber.onEvent({
           type: 'run.snapshot',
           runId,
-          run: runView(run),
+          run: runView(run, pending),
           steps: steps.map(stepSnapshotView),
           text: '',
           pendingToolCall: null,
         })
         const terminal = terminalEventOf(run)
         if (terminal !== undefined) subscriber.onEvent(terminal)
+        // 等待确认的运行:补一条 run.waiting(客户端据此显示确认卡片),流到此结束
+        else if (pending !== undefined) {
+          subscriber.onEvent({ type: 'run.waiting', runId, approval: pending })
+        }
         subscriber.onEnd()
         return () => {}
       }

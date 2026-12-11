@@ -1,7 +1,7 @@
 # 本地服务接口(HTTP + SSE)
 
 > `wecho serve` 提供的全部接口,Web 前端(`web/src/lib/api.ts`、`types.ts`)照此实现。设计见 [spec 0010](../specs/0010-http-sse-server/design.md),
-> 运行事件的语义见 [spec 0009](../specs/0009-agent-loop/design.md) §2。
+> 运行事件的语义见 [spec 0009](../specs/0009-agent-loop/design.md) §2;长期记忆与人工确认见 [spec 0015](../specs/0015-memory-hitl/design.md)。
 > 本文所有示例数据都是虚构的。
 
 ## 1. 通用约定
@@ -20,14 +20,15 @@
 { "success": false, "error": { "code": "not_found", "message": "活动不存在: 0000000000" } }
 ```
 
-`meta.total`:分页接口(活动、会话)是符合条件的总数;不分页的列表(项目、任务、检索)是本次返回的条数。
+`meta.total`:分页接口(活动、会话)是符合条件的总数;不分页的列表(项目、任务、检索、记忆)是本次返回的条数。
 
 | 错误码 | HTTP | 含义 |
 | --- | --- | --- |
 | `bad_request` | 400 | 参数或请求体不合法 |
 | `forbidden` | 403 | 被本机访问守卫拒绝 |
 | `not_found` | 404 | 资源或接口不存在 |
-| `conflict` | 409 | 状态冲突(会话已有运行、运行不可恢复、没有 chat 档模型、重复初始化等) |
+| `conflict` | 409 | 状态冲突(会话已有运行、运行不可恢复、没有 chat 档模型、重复初始化、确认请求已有决定、记忆已满等) |
+| `approval_pending` | 409 | 该会话有一条等用户确认的请求,要先处理才能再提问 |
 | `too_many_runs` | 429 | 同时进行的运行数到上限(`server.maxConcurrentRuns`,默认 2) |
 | `internal` | 500 | 服务内部错误 |
 
@@ -41,7 +42,7 @@
     iframe 嵌入、fetch / XHR、跨站 `POST` 不在例外内。所以 `GET` 接口必须只读;
   - 没有这个头(curl、旧客户端):带了 `Origin` 就必须在上面的允许范围内,不带放行。
 - 只对允许的跨源 `Origin` 回显 `Access-Control-Allow-Origin`(不用通配符),同源请求与顶层导航不回显。允许的源发来的 `OPTIONS` 预检返回 204。
-- 写接口(`POST` / `DELETE`)必须带 `Content-Type: application/json`,否则 403——**没有请求体的也要带**(如 abort、resume、删除会话)。
+- 写接口(`POST` / `PATCH` / `DELETE`)必须带 `Content-Type: application/json`,否则 403——**没有请求体的也要带**(如 abort、resume、删除会话)。
 - 开发期两种接法:Vite 代理 `/api` 到本服务(代理要去掉或改写 `Origin`、`Host`;`pnpm dev:web` 已经这样配好,见 `web/vite.config.ts`);或把 `http://localhost:5173` 配进 `server.allowedOrigins`。
 
 ## 2. 接口一览
@@ -62,6 +63,9 @@
 | `GET /api/runs/:id` | 运行 + 逐步 trace |
 | `GET /api/runs/:id/events` | 运行事件流(SSE) |
 | `POST /api/runs/:id/abort` / `POST /api/runs/:id/resume` | 中断 / 恢复 |
+| `POST /api/runs/:id/approval` | 对等待确认的运行做决定(同意 / 修改后同意 / 拒绝)并继续 |
+| `GET /api/memories` / `POST /api/memories` | 长期记忆列表 / 手动新增 |
+| `PATCH /api/memories/:id` / `DELETE /api/memories/:id` | 修改 / 删除一条记忆 |
 | `GET /api/events` | 全局事件流(SSE) |
 | `GET /api/ingest/estimate` / `POST /api/ingest/setup` | 首次初始化的预估 / 确认 |
 | `POST /api/ingest/llm` | 开启 / 关闭 LLM 提炼(M5 新增) |
@@ -239,10 +243,12 @@
 ```json
 {
   "success": true,
-  "data": [ { "id": "0195a000-0000-7000-8000-000000000001", "title": "上周在退款上做了什么", "createdAt": "2026-03-02T09:20:00.000Z", "updatedAt": "2026-03-02T09:21:10.000Z" } ],
+  "data": [ { "id": "0195a000-0000-7000-8000-000000000001", "title": "上周在退款上做了什么", "createdAt": "2026-03-02T09:20:00.000Z", "updatedAt": "2026-03-02T09:21:10.000Z", "waitingApproval": false } ],
   "meta": { "total": 1, "limit": 50, "offset": 0 }
 }
 ```
+
+`waitingApproval`:该会话有一次运行停在等用户确认上(此时不能发起新提问)。
 
 ### `POST /api/sessions`
 
@@ -255,7 +261,7 @@
 {
   "success": true,
   "data": {
-    "session": { "id": "0195a000-0000-7000-8000-000000000001", "title": "上周在退款上做了什么", "createdAt": "…", "updatedAt": "…" },
+    "session": { "id": "0195a000-0000-7000-8000-000000000001", "title": "上周在退款上做了什么", "createdAt": "…", "updatedAt": "…", "waitingApproval": false },
     "runs": [
       {
         "id": "0195a000-0000-7000-8000-0000000000a1",
@@ -276,7 +282,8 @@
         "costUsd": 0.0012,
         "startedAt": "2026-03-02T09:20:05.000Z",
         "finishedAt": "2026-03-02T09:20:11.000Z",
-        "error": null
+        "error": null,
+        "pendingApproval": null
       }
     ]
   }
@@ -284,13 +291,17 @@
 ```
 
 - `runs` 按时间正序(对话顺序)。
-- `status` ∈ `running` / `completed` / `failed` / `aborted` / `budget_exceeded` / `interrupted`;
+- `status` ∈ `running` / `completed` / `failed` / `aborted` / `budget_exceeded` / `interrupted` / `waiting_approval`;
   `stopReason` 只在 `budget_exceeded` 时有值(`max_steps` / `token_budget` / `cost_budget` / `loop`)。
+- `pendingApproval`:只有 `waiting_approval` 的运行有值,是那条等用户确认的请求
+  `{ id, toolCallId, name, args, summary, stepSeq }`(`name` 是工具名,`args` 是模型给的参数,`summary` 是给人看的一行,
+  `stepSeq` 是这次调用执行后会落成的步骤序号);其余状态为 `null`。
 - `steps` 是模型调用次数。`answer` 里的 `[[act:短id]]` 是引用标记,对应 `citations`;`citations[].project` 可能缺省。
 
 ### `DELETE /api/sessions/:id`
 
-删除会话及其运行、步骤,返回 `{ "deleted": true }`。会话有运行在进行中时 409,需先中断。
+删除会话及其运行、步骤、确认请求,返回 `{ "deleted": true }`。会话有运行在进行中时 409,需先中断。
+等待确认的运行不算进行中,可以直接删;由该会话保存的记忆保留,只是不再有来源会话。
 
 ### `POST /api/sessions/:id/runs`
 
@@ -301,7 +312,7 @@
 ```
 
 运行在后台进行,拿到 `runId` 后订阅 `GET /api/runs/:id/events`。错误:会话不存在 404;该会话已有运行 409;
-没有 chat 档模型 409;全局并发到上限 429。
+该会话有等待确认的运行 409(错误码 `approval_pending`,先处理那条确认);没有 chat 档模型 409;全局并发到上限 429。
 
 ### `GET /api/runs/:id`
 
@@ -320,16 +331,56 @@
 
 trace 用的完整步骤:`model` 步的 `payload` 是完整模型消息(pi-ai 的 `AssistantMessage`),`tool` 步是调用参数与完整返回内容。
 `payload.summary` 是 M4 新增的字段,更早落库的步骤没有。
+经过用户确认的工具步,`payload` 里多一个 `approval: { id, decision, edited }`(`decision` ∈ `approved` / `rejected`,`edited` 表示用户同意时改过参数);
+被拒绝的调用没有执行,`content` 是告诉模型「用户拒绝了」的那句话。
 
 ### `POST /api/runs/:id/abort`
 
 中断进行中的运行,返回 `{ "runId": "…" }`。运行随后落库为 `aborted`,事件流收到 `run.aborted`。
-运行不存在 404;不在进行中 409。
+等待确认的运行也可以中断:那条确认请求记为拒绝(原因「运行被中断」),运行直接落库为 `aborted`。
+运行不存在 404;既不在进行中也不在等待确认 409。
 
 ### `POST /api/runs/:id/resume`
 
 恢复 `interrupted` 的运行(serve 进程被强杀后,下次启动时标记),返回同一个 `runId`,之后照常订阅事件流。
-其他状态 409;已在进行中 409;并发限制同提问。
+其他状态 409(`waiting_approval` 的运行要走下面的 approval 接口);已在进行中 409;并发限制同提问。
+
+### `POST /api/runs/:id/approval`
+
+对等待确认(`waiting_approval`)的运行做决定,运行从断点继续。请求体:
+
+```json
+{ "approvalId": "0195a000-0000-7000-8000-0000000000c1", "decision": "approved", "args": { "content": "周报按项目分组,每组不超过三条" } }
+{ "approvalId": "0195a000-0000-7000-8000-0000000000c1", "decision": "rejected", "reason": "只是这一次" }
+```
+
+- `approvalId`:运行对象里 `pendingApproval.id`。`decision` ∈ `approved` / `rejected`。
+- `args`(可选,只在同意时有意义):用户改过的参数,按该工具的参数 schema 校验;不给或与原参数相同表示按模型给的执行。
+- `reason`(可选,最多 500 字):拒绝原因,会告诉模型。
+
+决定落库后返回 **202** 和 `{ "runId": "…" }`;运行在后台继续,重新订阅 `GET /api/runs/:id/events` 靠快照接上。
+错误:运行不存在 404;运行不在等待确认 / `approvalId` 不属于该运行 / 已经有决定(页面与 CLI 同时操作)/ 没有 chat 档模型 409;
+`args` 不合法 400(确认请求保持待定);全局并发到上限 429(等待中的运行不占名额,继续时才占)。
+
+### 长期记忆 `GET /api/memories` / `POST /api/memories` / `PATCH /api/memories/:id` / `DELETE /api/memories/:id`
+
+用户自己的增删改查,不经过 Agent、不需要确认(Agent 想写记忆要走上面的确认)。
+
+```json
+{
+  "success": true,
+  "data": [
+    { "id": "0195a000-0000-7000-8000-0000000000d1", "shortId": "5c1e09ab", "content": "周报按项目分组", "source": "agent", "sessionId": "0195a000-0000-7000-8000-000000000001", "createdAt": "2026-03-02T09:21:00.000Z", "updatedAt": "2026-03-02T09:21:00.000Z" }
+  ],
+  "meta": { "total": 1, "limit": 1, "offset": 0 }
+}
+```
+
+- 列表按更新时间倒序,不分页(上限 200 条)。`source`:`agent` 是对话里经确认保存的,`user` 是手动添加的;
+  `sessionId` 是来源会话,手动添加或会话已删除时为 `null`。
+- `POST` 请求体 `{ "content": string }`,返回 201 和记忆对象(`source: "user"`)。内容去首尾空白、连续空白压成一个空格;
+  空或超过 500 字 400;已满 200 条 409。
+- `PATCH` 请求体 `{ "content": string }`,返回改后的记忆对象;`DELETE` 返回 `{ "deleted": true }`。`:id` 可以是 `id` 或 `shortId`,不存在 404。
 
 ## 6. SSE 事件流
 
@@ -345,12 +396,16 @@ trace 用的完整步骤:`model` 步的 `payload` 是完整模型消息(pi-ai �
 | 运行在进行中 | 快照(到目前为止的状态)→ 后续事件 → 终止事件 → 服务端关闭连接 |
 | 运行已结束(`completed` / `budget_exceeded` / `failed` / `aborted`) | 快照(取自数据库)→ 对应的终止事件 → 关闭 |
 | 运行不在进行中但状态是 `interrupted` / `running` | 只有快照,随后关闭(没有终止事件;`interrupted` 可调 resume) |
+| 运行在等待确认(`waiting_approval`) | 快照(取自数据库,`run.pendingApproval` 有值)→ `run.waiting` → 关闭 |
 
 第三种情况下 `EventSource` 会把关闭当成断线自动重连,客户端要自己停:Web 前端在快照状态是 `interrupted` 时直接关闭,
 连续两次连接都只收到快照时也关闭,然后显示「已中断」和「继续」按钮(调 resume,成功后重新订阅;状态仍是 `running` 的会被 409 拒绝,显示原因)。
 
 终止事件:`run.completed`(`completed` 与 `budget_exceeded` 都是它,看 `status`)、`run.failed`、`run.aborted`。
 服务退出时进行中的运行会被中断,客户端收到 `run.aborted`。
+
+`run.waiting` 对事件流是「暂停」:运行停下来等用户确认一次写操作,服务端发完它就关闭连接,这次执行到此为止(不占并发名额,服务重启后仍在等)。
+客户端收到后同终止事件一样主动关闭、不重连,显示确认卡片;调 `POST /api/runs/:id/approval` 做了决定后重新订阅,快照里已包含决定之前的全部步骤。
 
 #### `run.snapshot`
 
@@ -372,6 +427,7 @@ trace 用的完整步骤:`model` 步的 `payload` 是完整模型消息(pi-ai �
 - `text`:**当前这一步**已经生成的文字(对应还没收到 `step.usage` 的那些 `text.delta`)。运行结束后为空串,最终答案看 `run.answer`。
 - `pendingToolCall`:正在执行、还没出结果的工具调用 `{ stepSeq, toolCallId, name, args }`,没有则 `null`。
 - 进行中的运行,`run.status` 是 `running`,`run` 里的累计用量(`steps` / token / 费用)随每一步更新,与 `steps` 数组对得上。
+- 经过用户确认的工具步多一个 `approval: { id, decision, edited }`(没经过确认的步骤没有这个键)。
 
 #### 增量事件(spec 0009 原样转发)
 
@@ -380,15 +436,18 @@ trace 用的完整步骤:`model` 步的 `payload` 是完整模型消息(pi-ai �
 | `text.delta` | `runId, delta` | 追加到当前步文字 |
 | `step.usage` | `runId, stepSeq, kind, inputTokens, outputTokens, costUsd, durationMs` | 一步结束。`kind = model` 时把当前步文字归入该步并清空 |
 | `tool.call` | `runId, stepSeq, toolCallId, name, args` | 显示「正在调用」 |
-| `tool.result` | `runId, stepSeq, toolCallId, name, isError, summary, refs` | 显示结果摘要;`refs` 是活动 id(不是短 id) |
+| `tool.result` | `runId, stepSeq, toolCallId, name, isError, summary, refs, approval?` | 显示结果摘要;`refs` 是活动 id(不是短 id)。`approval`(`{ id, decision, edited }`)只有经过用户确认的调用才有 |
 | `model.retry` | `runId, attempt, error` | **丢弃当前步已收到的文字**(这一步会从头重新推送) |
 | `run.completed` | `runId, status, stopReason?, answer, citations, invalidCitations, usage` | 终止。`answer` 是清理过非法引用的最终文本,用它替换流式拼出的文字 |
 | `run.failed` | `runId, error` | 终止 |
 | `run.aborted` | `runId` | 终止 |
+| `run.waiting` | `runId, approval` | 暂停:状态置为等待确认,记下 `approval`(同 `pendingApproval`),关闭连接、不重连,显示确认卡片 |
+| `approval.resolved` | `runId, approvalId, decision, edited` | 用户做了决定、运行即将继续(紧跟在 `run.started` 之后,通常在连接建立前已发出) |
 
 `usage` 是 `{ steps, inputTokens, outputTokens, costUsd, durationMs }`。
 `run.started` 在连接建立之前就已发出,事件流里通常收不到,其内容都在快照的 `run` 里。
 同一个 `stepSeq` 的 `tool.call` → `tool.result` → `step.usage(kind = tool)` 依次到达;可以按 `stepSeq` 去重。
+需要确认的调用,等待时不发 `tool.call`(只有 `run.waiting`),用户做了决定之后才依次发这三条;被拒绝的同样有这三条(结果是「用户拒绝了这次操作」)。
 
 一次典型的提问:
 

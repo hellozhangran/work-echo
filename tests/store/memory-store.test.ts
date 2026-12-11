@@ -255,6 +255,20 @@ describe('确认请求(approvals)', () => {
     expect((await store.getRun('r1'))?.status).toBe('waiting_approval')
   })
 
+  it('listRuns 可按状态过滤(会话列表的等待标记、提问前的检查用)', async () => {
+    expect(await store.listRuns({ status: 'waiting_approval' })).toEqual([])
+    await store.updateRun('r1', { status: 'waiting_approval' })
+    const session = (await store.getRun('r1'))?.sessionId ?? ''
+    expect((await store.listRuns({ status: 'waiting_approval' })).map((r) => r.id)).toEqual(['r1'])
+    expect(
+      (await store.listRuns({ sessionId: session, status: 'waiting_approval', limit: 1 })).map(
+        (r) => r.id,
+      ),
+    ).toEqual(['r1'])
+    expect(await store.listRuns({ sessionId: 'other', status: 'waiting_approval' })).toEqual([])
+    expect(await store.listRuns({ sessionId: session, status: 'completed' })).toEqual([])
+  })
+
   it('删除会话:其下运行的确认请求一起删;记忆保留,来源会话置空', async () => {
     await store.createApproval(approval('ap1'))
     await store.createMemory(mem('m1', { source: 'agent', sessionId: 's1', approvalId: 'ap1' }))

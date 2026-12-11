@@ -9,6 +9,7 @@ export type ErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'conflict'
+  | 'approval_pending'
   | 'too_many_runs'
   | 'internal'
 
@@ -18,6 +19,8 @@ export const ERROR_STATUS = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  // 该会话有一条等用户确认的请求,要先处理(spec 0015)
+  approval_pending: 409,
   too_many_runs: 429,
   internal: 500,
 } as const satisfies Record<ErrorCode, number>
@@ -40,8 +43,8 @@ export interface ListMeta {
   offset: number
 }
 
-/** 成功响应 */
-export function ok<T>(c: Context, data: T, status: 200 | 201 = 200): Response {
+/** 成功响应(202:已受理,结果走事件流) */
+export function ok<T>(c: Context, data: T, status: 200 | 201 | 202 = 200): Response {
   return c.json({ success: true, data }, status)
 }
 

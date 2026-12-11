@@ -1297,15 +1297,27 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
     },
 
     async listRuns(
-      query: { sessionId?: string | undefined; limit?: number | undefined } = {},
+      query: {
+        sessionId?: string | undefined
+        status?: RunStatus | undefined
+        limit?: number | undefined
+      } = {},
     ): Promise<Run[]> {
-      const rows = (
-        query.sessionId !== undefined
-          ? db
-              .prepare('SELECT * FROM runs WHERE session_id = ? ORDER BY id DESC LIMIT ?')
-              .all(query.sessionId, query.limit ?? -1)
-          : db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT ?').all(query.limit ?? -1)
-      ) as RunRow[]
+      const where: string[] = []
+      const params: (string | number)[] = []
+      if (query.sessionId !== undefined) {
+        where.push('session_id = ?')
+        params.push(query.sessionId)
+      }
+      if (query.status !== undefined) {
+        where.push('status = ?')
+        params.push(query.status)
+      }
+      const rows = db
+        .prepare(
+          `SELECT * FROM runs ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`,
+        )
+        .all(...params, query.limit ?? -1) as RunRow[]
       return rows.map(toRun)
     },
 

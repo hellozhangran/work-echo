@@ -13,6 +13,7 @@ import { ApiError, failFrom } from './http.js'
 import type { EventHub } from './hub.js'
 import { registerActivityRoutes } from './routes/activities.js'
 import { registerIngestRoutes } from './routes/ingest.js'
+import { registerMemoryRoutes } from './routes/memories.js'
 import { registerRunRoutes } from './routes/runs.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { registerStatusRoutes } from './routes/status.js'
@@ -59,6 +60,7 @@ export function createApp(deps: ServerDeps): Hono {
   registerActivityRoutes(app, deps)
   registerSessionRoutes(app, deps)
   registerRunRoutes(app, deps)
+  registerMemoryRoutes(app, deps)
   registerIngestRoutes(app, deps)
 
   app.all('/api/*', () => {
