@@ -7,10 +7,14 @@ import type { Retriever } from '../retrieval/index.js'
 import type { Store } from '../store/types.js'
 import { createGuard } from './guard.js'
 import { ApiError, failFrom } from './http.js'
+import type { EventHub } from './hub.js'
 import { registerActivityRoutes } from './routes/activities.js'
+import { registerIngestRoutes } from './routes/ingest.js'
 import { registerRunRoutes } from './routes/runs.js'
 import { registerSessionRoutes } from './routes/sessions.js'
 import { registerStatusRoutes } from './routes/status.js'
+import type { RunManager } from './run-manager.js'
+import type { IntervalTimers } from './sse.js'
 
 /** 应用依赖,由 serve 组装 */
 export interface ServerDeps {
@@ -24,7 +28,13 @@ export interface ServerDeps {
   pipeline: () => PipelineDeps
   /** 两档当前模型 `provider/model`;没有可用模型为 undefined */
   models: { chat: string | undefined; batch: string | undefined }
+  /** 活跃运行的托管与事件广播 */
+  runs: RunManager
+  /** 全局事件(ingest 进度、初始化状态变化) */
+  hub: EventHub
   now?: (() => Date) | undefined
+  /** SSE 心跳用的定时器,可注入(测试) */
+  timers?: IntervalTimers | undefined
 }
 
 /** 组装应用:守卫、各资源路由、未知接口 404、统一错误处理 */
@@ -37,6 +47,7 @@ export function createApp(deps: ServerDeps): Hono {
   registerActivityRoutes(app, deps)
   registerSessionRoutes(app, deps)
   registerRunRoutes(app, deps)
+  registerIngestRoutes(app, deps)
 
   app.all('/api/*', () => {
     throw new ApiError('not_found', '接口不存在')

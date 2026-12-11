@@ -114,6 +114,9 @@ describe('runAgent', () => {
     ])
     const result = events.find((e) => e.type === 'tool.result')
     expect(result).toMatchObject({ name: 'search_activities', summary: '命中 1 条', refs: [a.id] })
+    // tool 步落库时带上同一行 summary(HTTP 的快照从库里重建步骤时用)
+    const steps = await store.listSteps(r.runId)
+    expect((steps[1]?.payload as { summary?: string }).summary).toBe('命中 1 条')
   })
 
   it('每落一步就同步 run 的累计用量:中途被强杀也不会停在 0', async () => {

@@ -136,13 +136,15 @@ function usageOf(msg: AssistantMessage): { input: number; output: number; cost: 
 }
 
 /** tool 步的 payload */
-interface ToolStepPayload {
+export interface ToolStepPayload {
   toolCallId: string
   name: string
   args: unknown
   content: string
   isError: boolean
   refs: string[]
+  /** 给人看的一行结果(同 tool.result 事件的 summary);spec 0010 之前落库的步骤没有 */
+  summary?: string | undefined
 }
 
 /** 一次运行的可变状态;新建与恢复共用 */
@@ -430,6 +432,7 @@ async function runToolCall(rt: Runtime, state: RunState, call: ToolCall): Promis
     content: exec.content,
     isError: exec.isError,
     refs: exec.refs,
+    summary: exec.summary,
   }
   await rt.deps.store.addStep({
     runId: state.runId,

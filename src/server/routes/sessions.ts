@@ -1,4 +1,4 @@
-// 会话接口:列表 / 新建 / 详情(含其下运行)。
+// 会话接口:列表 / 新建 / 详情(含其下运行)/ 删除 / 在会话里提问。
 import { Type, uuidv7 } from '@earendil-works/pi-ai'
 import type { Hono } from 'hono'
 import type { ServerDeps } from '../app.js'
@@ -20,9 +20,16 @@ const createBody = Type.Object({
   title: Type.Optional(Type.String({ maxLength: MAX_TITLE })),
 })
 
-/** 注册会话列表 / 新建 / 详情 */
+/** 问题长度上限(字符) */
+const MAX_QUESTION = 8000
+
+const runBody = Type.Object({
+  question: Type.String({ minLength: 1, maxLength: MAX_QUESTION }),
+})
+
+/** 注册会话列表 / 新建 / 详情 / 删除 / 提问 */
 export function registerSessionRoutes(app: Hono, deps: ServerDeps): void {
-  const { store } = deps
+  const { store, runs } = deps
   const now = deps.now ?? (() => new Date())
 
   app.get('/api/sessions', async (c) => {
@@ -50,5 +57,23 @@ export function registerSessionRoutes(app: Hono, deps: ServerDeps): void {
     if (session === undefined) throw new ApiError('not_found', `会话不存在: ${id}`)
     const runs = await store.listRuns({ sessionId: id })
     return ok(c, { session: sessionView(session), runs: runs.reverse().map(runView) })
+  })
+
+  // 删除会话及其运行、步骤;有运行在进行中时拒绝(否则 Loop 还会往已删除的运行里写步骤)
+  app.delete('/api/sessions/:id', async (c) => {
+    const id = c.req.param('id')
+    if (runs.isSessionActive(id)) {
+      throw new ApiError('conflict', '该会话有运行在进行中,请先中断')
+    }
+    if (!(await store.deleteChatSession(id))) throw new ApiError('not_found', `会话不存在: ${id}`)
+    return ok(c, { deleted: true })
+  })
+
+  // 提问:通过并发检查后后台开始运行,立即返回 runId;过程与结果走 /api/runs/:id/events
+  app.post('/api/sessions/:id/runs', async (c) => {
+    const body = await parseBody(c, runBody)
+    const question = body.question.trim()
+    if (question === '') throw new ApiError('bad_request', '请求体不合法: question 不能为空')
+    return ok(c, { runId: await runs.start(c.req.param('id'), question) }, 201)
   })
 }

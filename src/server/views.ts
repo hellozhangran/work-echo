@@ -1,5 +1,7 @@
 // 接口返回的数据形状(DTO):把领域对象转成稳定的 JSON——时间一律 ISO 字符串,缺省值一律 null,
 // 活动只用短 id 标识(spec 0010 §2)。路由与 RunManager 共用,保证 HTTP 响应和 SSE 快照里同一种对象长得一样。
+import type { AssistantMessage } from '@earendil-works/pi-ai'
+import type { ToolStepPayload } from '../agent/loop.js'
 import type { Activity, RawRecord, TokenUsage } from '../core/types.js'
 import type { IngestStatus } from '../ingest/pipeline.js'
 import type {
@@ -235,5 +237,65 @@ export function ingestStatusView(s: IngestStatus): {
     todayBackfill: s.todayBackfill,
     backfillDailyTokens: s.backfillDailyTokens,
     llmAvailable: s.llmAvailable,
+  }
+}
+
+/** 快照里的一步:model 步只带这一步说的话,tool 步带调用与一行结果(完整返回内容走 trace 接口) */
+export type RunStepView =
+  | {
+      seq: number
+      kind: 'model'
+      text: string
+      inputTokens: number
+      outputTokens: number
+      costUsd: number
+      durationMs: number
+    }
+  | {
+      seq: number
+      kind: 'tool'
+      toolCallId: string
+      name: string
+      args: unknown
+      isError: boolean
+      summary: string
+      refs: string[]
+      inputTokens: number
+      outputTokens: number
+      costUsd: number
+      durationMs: number
+    }
+
+/** 老步骤没有落 summary 时,用返回内容首行顶替的长度上限 */
+const SUMMARY_CHARS = 80
+
+/** 模型消息里的文本(model 步的 payload) */
+function messageText(payload: unknown): string {
+  const content = (payload as Partial<AssistantMessage> | null)?.content
+  if (!Array.isArray(content)) return ''
+  return content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('')
+}
+
+/** 落库的步骤 → 快照里的步骤(与 RunManager 从事件归并出的形状一致) */
+export function stepSnapshotView(s: Step): RunStepView {
+  const usage = {
+    inputTokens: s.inputTokens,
+    outputTokens: s.outputTokens,
+    costUsd: s.costUsd,
+    durationMs: s.durationMs,
+  }
+  if (s.kind === 'model')
+    return { seq: s.seq, kind: 'model', text: messageText(s.payload), ...usage }
+  const p = s.payload as ToolStepPayload
+  return {
+    seq: s.seq,
+    kind: 'tool',
+    toolCallId: p.toolCallId,
+    name: p.name,
+    args: p.args,
+    isError: p.isError,
+    summary: p.summary ?? (p.content.split('\n')[0] ?? '').slice(0, SUMMARY_CHARS),
+    refs: p.refs,
+    ...usage,
   }
 }
