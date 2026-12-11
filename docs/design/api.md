@@ -34,8 +34,11 @@
 ### 本机访问守卫
 
 - `Host` 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`,否则 403。
-- 请求带 `Origin` 时,必须是服务自身地址或在 `server.allowedOrigins` 里,否则 403;只对允许的源回显
-  `Access-Control-Allow-Origin`(不用通配符)。允许的源发来的 `OPTIONS` 预检返回 204。
+- 请求来源优先看 `Sec-Fetch-Site`(浏览器自己填、页面脚本改不了的头):
+  - `same-origin` / `none`(地址栏直接打开):同源,直接放行,不看 `Origin`;
+  - `same-site` / `cross-site`:必须带 `Origin`,且是服务自身地址或在 `server.allowedOrigins` 里,否则 403;
+  - 没有这个头(curl、旧客户端):带了 `Origin` 就必须在上面的允许范围内,不带放行。
+- 只对允许的跨源 `Origin` 回显 `Access-Control-Allow-Origin`(不用通配符),同源请求不回显。允许的源发来的 `OPTIONS` 预检返回 204。
 - 写接口(`POST` / `DELETE`)必须带 `Content-Type: application/json`,否则 403——**没有请求体的也要带**(如 abort、resume、删除会话)。
 - 开发期两种接法:Vite 代理 `/api` 到本服务(代理要去掉或改写 `Origin`、`Host`;`pnpm dev:web` 已经这样配好,见 `web/vite.config.ts`);或把 `http://localhost:5173` 配进 `server.allowedOrigins`。
 

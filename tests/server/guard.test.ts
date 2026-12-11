@@ -80,6 +80,92 @@ describe('guard', () => {
     }
   })
 
+  it('Sec-Fetch-Site 为 same-origin / none:视为同源,不看 Origin(浏览器可能发不带端口的 Origin),也不回显 CORS 头', async () => {
+    const app = guarded()
+    for (const site of ['same-origin', 'none', 'Same-Origin']) {
+      const res = await call(app, '/api/ping', {
+        headers: { 'sec-fetch-site': site, origin: 'http://127.0.0.1' },
+      })
+      expect(res.status, site).toBe(200)
+      expect(res.headers.get('access-control-allow-origin')).toBeNull()
+    }
+    // 同源也不带 Origin 的(如地址栏直接打开)
+    const bare = await call(app, '/api/ping', { headers: { 'sec-fetch-site': 'none' } })
+    expect(bare.status).toBe(200)
+  })
+
+  it('Sec-Fetch-Site 为 same-origin:Host 与写接口 Content-Type 校验照旧', async () => {
+    const app = guarded()
+    const site = { 'sec-fetch-site': 'same-origin', origin: 'http://127.0.0.1' }
+    const badHost = await call(app, '/api/ping', {
+      headers: { ...site, host: 'evil.example.com' },
+    })
+    expect(badHost.status).toBe(403)
+    const noType = await call(app, '/api/thing', { method: 'DELETE', headers: site })
+    expect(noType.status).toBe(403)
+    const ok = await call(app, '/api/echo', {
+      method: 'POST',
+      headers: { ...site, 'content-type': 'application/json' },
+      body: '{"a":1}',
+    })
+    expect(ok.status).toBe(200)
+  })
+
+  it('Sec-Fetch-Site 为 cross-site / same-site:Origin 不在允许列表或缺失都 403', async () => {
+    const app = guarded(['http://localhost:5173'])
+    for (const site of ['cross-site', 'same-site']) {
+      const denied = await call(app, '/api/ping', {
+        headers: { 'sec-fetch-site': site, origin: 'http://evil.example' },
+      })
+      expect(denied.status, site).toBe(403)
+      expect(denied.headers.get('access-control-allow-origin')).toBeNull()
+      expect(await denied.json()).toEqual({
+        success: false,
+        error: { code: 'forbidden', message: '不允许的 Origin: http://evil.example' },
+      })
+      // 跨站但没带 Origin(如 <img> 之类的嵌入请求)同样拒绝
+      const missing = await call(app, '/api/ping', { headers: { 'sec-fetch-site': site } })
+      expect(missing.status, site).toBe(403)
+      // 不带端口的 Origin 只在同源时放过,跨站照样要在允许列表里
+      const portless = await call(app, '/api/ping', {
+        headers: { 'sec-fetch-site': site, origin: 'http://127.0.0.1' },
+      })
+      expect(portless.status, site).toBe(403)
+    }
+  })
+
+  it('Sec-Fetch-Site 为 cross-site / same-site 且 Origin 在允许列表:放行并回显', async () => {
+    const app = guarded(['http://localhost:5173'])
+    for (const site of ['cross-site', 'same-site']) {
+      const res = await call(app, '/api/ping', {
+        headers: { 'sec-fetch-site': site, origin: 'http://localhost:5173' },
+      })
+      expect(res.status, site).toBe(200)
+      expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+      expect(res.headers.get('vary')).toContain('Origin')
+    }
+  })
+
+  it('Sec-Fetch-Site 是认不出的值:按跨站处理', async () => {
+    const app = guarded(['http://localhost:5173'])
+    const denied = await call(app, '/api/ping', { headers: { 'sec-fetch-site': 'whatever' } })
+    expect(denied.status).toBe(403)
+    const allowed = await call(app, '/api/ping', {
+      headers: { 'sec-fetch-site': 'whatever', origin: 'http://localhost:5173' },
+    })
+    expect(allowed.status).toBe(200)
+  })
+
+  it('没有 Sec-Fetch-Site(curl、旧客户端):回退到只看 Origin', async () => {
+    const app = guarded(['http://localhost:5173'])
+    expect((await call(app, '/api/ping')).status).toBe(200)
+    const denied = await call(app, '/api/ping', { headers: { origin: 'http://127.0.0.1' } })
+    expect(denied.status).toBe(403)
+    const allowed = await call(app, '/api/ping', { headers: { origin: 'http://localhost:5173' } })
+    expect(allowed.status).toBe(200)
+    expect(allowed.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+  })
+
   it('CORS 头同样加在原始 Response(SSE)和错误响应上', async () => {
     const app = guarded(['http://localhost:5173'])
     const headers = { origin: 'http://localhost:5173' }

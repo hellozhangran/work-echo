@@ -1,6 +1,13 @@
 // 本机访问防护(spec 0010 §6)。工作记录是隐私数据,而任何网页都能向 localhost 发请求,所以:
 // 1. Host 必须是 127.0.0.1:<port> / localhost:<port>(防 DNS rebinding);
-// 2. 带 Origin 的请求必须来自服务自身或 server.allowedOrigins,只对允许的源回显 CORS 头,不用通配符;
+// 2. 请求来源优先看 Sec-Fetch-Site:
+//    - same-origin / none(地址栏直接打开):同源,不再看 Origin;
+//    - same-site / cross-site(以及认不出的值):必须带 Origin,且是服务自身或在 server.allowedOrigins 里;
+//    - 没有这个头(curl、旧客户端):回退到只看 Origin——带了就必须在允许列表里,不带放行。
+//    为什么信 Sec-Fetch-Site:它是浏览器自己填的禁止修改头(forbidden header),页面脚本改不了、也伪造不出,
+//    所以恶意网页发来的请求一定如实带着 cross-site;而同源请求的 Origin 写法各浏览器不一
+//    (有的不带端口,如 `http://127.0.0.1`),拿它和白名单逐字比较会把自己的页面 403 掉。
+//    只对允许的跨源 Origin 回显 CORS 头,不用通配符;同源放行的请求不回显。
 // 3. 写接口(POST / DELETE 等)要求 Content-Type: application/json,挡掉跨站的简单表单请求。
 import type { MiddlewareHandler } from 'hono'
 import type { ServerSettings } from '../config/types.js'
@@ -28,14 +35,24 @@ export function createGuard(
     }
 
     const origin = c.req.header('origin')
-    if (origin !== undefined && !origins.has(origin)) {
-      return fail(c, new ApiError('forbidden', `不允许的 Origin: ${origin}`))
+    const site = c.req.header('sec-fetch-site')?.toLowerCase()
+    /** 浏览器标明的同源请求(含地址栏直接打开):跳过 Origin 校验 */
+    const sameOrigin = site === 'same-origin' || site === 'none'
+    /** 通过校验的跨源 Origin;只有它需要回显 CORS 头 */
+    let corsOrigin: string | undefined
+    if (!sameOrigin) {
+      // 有 Sec-Fetch-Site 且不是同源:必须带 Origin;没有这个头:带了 Origin 才校验
+      const mustHaveOrigin = site !== undefined
+      if (origin === undefined ? mustHaveOrigin : !origins.has(origin)) {
+        return fail(c, new ApiError('forbidden', `不允许的 Origin: ${origin ?? '(空)'}`))
+      }
+      corsOrigin = origin
     }
 
     // 允许的跨源预检:直接应答,不进路由
-    if (origin !== undefined && c.req.method === 'OPTIONS') {
+    if (corsOrigin !== undefined && c.req.method === 'OPTIONS') {
       return c.body(null, 204, {
-        'Access-Control-Allow-Origin': origin,
+        'Access-Control-Allow-Origin': corsOrigin,
         'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
         'Access-Control-Max-Age': '600',
@@ -53,8 +70,8 @@ export function createGuard(
     await next()
 
     // 响应(含 SSE 与错误响应)生成后再回显,只回显请求自己的那个源
-    if (origin !== undefined) {
-      c.res.headers.set('Access-Control-Allow-Origin', origin)
+    if (corsOrigin !== undefined) {
+      c.res.headers.set('Access-Control-Allow-Origin', corsOrigin)
       c.res.headers.append('Vary', 'Origin')
     }
     return undefined
