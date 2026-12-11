@@ -234,6 +234,7 @@ CLI:`wecho eval compare <A> <B> [--fail-on-regression]`。`<A>` / `<B>` 是报�
 - Loop 组装系统提示时用纯函数 `detectQuestionLanguage` 确定性地判断**本次提问**的语言(不调模型):含中日韩文字 → `zh`(中英混合按中文);
   否则英文字母占非空白字符一半以上 → `en`;其余(只有代码 / 数字 / 符号)→ `other`。
   实现时多加了一条:带别的文字的字母(é、ж 之类,即法语、俄语等)也归 `other`,不对它说「你问的是英文」。
+  后续小修:含假名 / 谚文的(日文、韩文提问)改判 `other`,只含汉字的才是 `zh`——原先日文、韩文提问会被要求用中文作答。
 - 系统提示「当前信息」一节、今天日期的下一行加一行明确指令。`en`:「The user asked in English. Write the entire answer in English.
   Tool results are in Chinese — translate and paraphrase them; keep proper nouns, code and quoted originals as-is.」;`zh`:对应的一句中文;
   `other`:不加。作答规则里原来那句通用规则保留。

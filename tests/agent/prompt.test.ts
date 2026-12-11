@@ -126,11 +126,19 @@ describe('detectQuestionLanguage', () => {
     expect(detectQuestionLanguage('  why\n')).toBe('en')
   })
 
-  it('中英混合:含中日韩文字就算中文', () => {
+  it('中英混合:含汉字(无假名、谚文)就算中文', () => {
     expect(detectQuestionLanguage('next-intl 的迁移是怎么做的')).toBe('zh')
     expect(detectQuestionLanguage('How did I fix the 重复退款 bug in tallybrook?')).toBe('zh')
-    expect(detectQuestionLanguage('webhook の署名検証')).toBe('zh')
-    expect(detectQuestionLanguage('결제 webhook')).toBe('zh')
+  })
+
+  it('日文、韩文:含假名 / 谚文不算中文,不下结论', () => {
+    expect(detectQuestionLanguage('webhook の署名検証')).toBe('other')
+    expect(detectQuestionLanguage('先週、課金サービスで何をしましたか?')).toBe('other')
+    expect(detectQuestionLanguage('リファクタリング')).toBe('other')
+    expect(detectQuestionLanguage('결제 webhook')).toBe('other')
+    expect(detectQuestionLanguage('지난주에 결제 서비스에서 무엇을 했나요?')).toBe('other')
+    // 汉字与谚文混排的韩文也不算中文
+    expect(detectQuestionLanguage('決濟 서비스')).toBe('other')
   })
 
   it('只有代码 / 数字 / 符号:判断不出来', () => {

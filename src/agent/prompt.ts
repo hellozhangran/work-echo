@@ -9,19 +9,24 @@ import { localDate, localDateTime, projectName } from './tools/format.js'
 
 export const PROMPT_VERSION = 'v3'
 
-/** 提问的语言:zh 中文(含中日韩文字即算)、en 英文、other 判断不出来(只有代码 / 数字 / 符号,或其他语言) */
+/** 提问的语言:zh 中文(含汉字且没有假名、谚文)、en 英文、other 判断不出来(只有代码 / 数字 / 符号,或日文、韩文等其他语言) */
 export type QuestionLanguage = 'zh' | 'en' | 'other'
 
-const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+const HAN_CHAR = /\p{Script=Han}/u
+/** 平假名、片假名、谚文:出现任意一个就说明是日文 / 韩文,不是中文 */
+const KANA_OR_HANGUL = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 
 /**
  * 确定性地判断一条提问的语言(不调模型):
- * - 含中日韩文字 → zh(中英混合的提问按中文算);
+ * - 含假名 / 谚文 → other(日文、韩文提问,哪怕夹着汉字也不按中文算);
+ * - 含汉字 → zh(中英混合的提问按中文算);
  * - 否则以英文字母为主(占非空白字符的一半以上),且没有别的文字的字母(é、ж 之类)→ en;
  * - 其余 → other:只有代码 / 数字 / 符号,或是别的语言,不下结论,交给作答规则里的通用那句。
  */
 export function detectQuestionLanguage(question: string): QuestionLanguage {
-  if (CJK_CHAR.test(question)) return 'zh'
+  // 先看假名 / 谚文:日文里汉字很常见,只看汉字会把日文误判成中文
+  if (KANA_OR_HANGUL.test(question)) return 'other'
+  if (HAN_CHAR.test(question)) return 'zh'
   const visible = question.replace(/\s/g, '')
   const ascii = visible.match(/[A-Za-z]/g)?.length ?? 0
   const letters = visible.match(/\p{L}/gu)?.length ?? 0
