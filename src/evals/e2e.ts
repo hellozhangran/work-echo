@@ -1,6 +1,7 @@
 // 端到端评测(spec 0012):对每条用例真实跑一次 runAgent,用确定性规则打分——
 // 引用了哪些 session、答案里有没有期望的事实、花了多少步和钱。不做 LLM 评审(P1)。
-// 每条用例新建会话;「今天」注入为用例的 asOf;不注册 refine_on_demand(评测不能改数据,否则结果不可复现)。
+// 每条用例新建会话;「今天」注入为用例的 asOf;不注册 refine_on_demand(评测不能改数据,否则结果不可复现);
+// 也不打开长期记忆(spec 0015):不注入记忆、不注册需要人确认的写操作工具——评测不能停下来等人。
 import { type AgentDeps, runAgent } from '../agent/loop.js'
 import type { AgentSettings } from '../config/types.js'
 import type { LlmModel } from '../llm/index.js'
@@ -80,6 +81,7 @@ async function runCase(
         retriever: opts.retriever,
         model: opts.model,
         settings: opts.settings,
+        memory: false,
         now: caseClock(c.asOf, clock),
         sleep: opts.sleep,
       },

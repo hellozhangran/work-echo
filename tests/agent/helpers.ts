@@ -3,6 +3,7 @@ import {
   type AssistantMessage,
   type Context,
   fauxAssistantMessage,
+  fauxText,
   fauxToolCall,
 } from '@earendil-works/pi-ai'
 import type { AgentDeps } from '../../src/agent/loop.js'
@@ -56,6 +57,25 @@ export function calls(...list: [name: string, args: Record<string, unknown>, id?
   return withUsage(
     fauxAssistantMessage(
       list.map(([name, args, id]) => fauxToolCall(name, args, id !== undefined ? { id } : {})),
+      { stopReason: 'toolUse' },
+    ),
+    100,
+    20,
+    0.001,
+  )
+}
+
+/** 先说一段话、再调用工具的消息(同一条消息里文字在前、工具调用在后) */
+export function sayAndCall(
+  text: string,
+  ...list: [name: string, args: Record<string, unknown>, id?: string][]
+) {
+  return withUsage(
+    fauxAssistantMessage(
+      [
+        fauxText(text),
+        ...list.map(([name, args, id]) => fauxToolCall(name, args, id !== undefined ? { id } : {})),
+      ],
       { stopReason: 'toolUse' },
     ),
     100,

@@ -1,6 +1,8 @@
 // 手写 Agent Loop(spec 0009 §4,ADR 0004):组装上下文 → 流式调用模型 → 落库 → 执行工具回填 → 继续,
 // 直到模型不再调用工具。Loop 不认识 SQL / HTTP:数据走 Store,检索走 Retriever,模型走 LlmModel,对外只发事件。
 // 每一步执行完立即落库,trace 与断点恢复用同一份数据。
+// 人工确认(spec 0015,ADR 0010):遇到需确认的工具调用,落一条确认请求、把运行置为 waiting_approval 后本次执行就结束
+// ——等待是一个持久化的断点,进程里不挂任何东西;用户做了决定后走与 resumeRun 相同的恢复流程接着跑。
 import {
   type AssistantMessage,
   type Context,
@@ -14,9 +16,17 @@ import type { AgentSettings } from '../config/types.js'
 import type { LlmModel } from '../llm/index.js'
 import { compactSession, historyMessages, loadHistory, trimRunMessages } from '../memory/index.js'
 import type { Retriever } from '../retrieval/index.js'
-import type { Citation, RunStatus, RunStopReason, Step, Store } from '../store/types.js'
+import type {
+  Approval,
+  Citation,
+  Run,
+  RunStatus,
+  RunStopReason,
+  Step,
+  Store,
+} from '../store/types.js'
 import { checkCitations } from './citations.js'
-import type { AgentEvent, RunUsage } from './events.js'
+import type { AgentEvent, ApprovalOutcome, PendingApproval, RunUsage } from './events.js'
 import { PROMPT_VERSION, buildSystemPrompt } from './prompt.js'
 import {
   type GroupRefiner,
@@ -35,6 +45,8 @@ export const RETRY_BASE_MS = 1000
 export const FINAL_MAX_TOKENS = 2000
 /** 遗留 running 运行的判定:超过这么久没有新步骤 */
 export const STALE_RUN_MS = 10 * 60 * 1000
+/** 一次运行最多提出几次确认请求;超过的直接回错误结果 */
+export const MAX_APPROVALS_PER_RUN = 2
 
 export const DUPLICATE_CALL_ERROR = '相同调用已执行过,请换参数或直接作答'
 export const LOOP_STOP_ERROR = '相同调用已重复 3 次,停止执行工具'
@@ -44,6 +56,10 @@ const FINAL_INSTRUCTION =
 export const NO_RESULT_ANSWER =
   '本次提问在拿到任何检索结果之前就达到了预算上限,没有可依据的信息作答。请缩小问题范围后重试。'
 const TRUNCATED_NOTE = '\n\n(输出达到长度上限,答案被截断)'
+export const APPROVAL_LIMIT_ERROR = `本次运行的确认次数已用完(最多 ${MAX_APPROVALS_PER_RUN} 次),不能再请求用户确认,请直接作答`
+const APPROVAL_REUSED_ERROR = '这次工具调用的 id 与已处理过的确认请求重复,无法再次请求确认'
+/** 中断等待中的运行时记在确认请求上的拒绝原因 */
+export const ABORT_REASON = '运行被中断'
 
 export interface AgentDeps {
   store: Store
@@ -55,6 +71,11 @@ export interface AgentDeps {
   /** 按需提炼;有才注册 refine_on_demand */
   refineGroup?: GroupRefiner | undefined
   settings: AgentSettings
+  /**
+   * 长期记忆(spec 0015):把记忆注入系统提示,并注册 save_memory / delete_memory 两个需确认的写操作工具。
+   * ask / serve 打开;评测不给(不注入、不注册,提示词文本与没有这项功能时相同)
+   */
+  memory?: boolean | undefined
   now?: (() => Date) | undefined
   /** 退避等待,可注入(测试) */
   sleep?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined
@@ -76,6 +97,26 @@ export interface RunResult {
   invalidCitations: string[]
   usage: RunUsage
   error: string | undefined
+  /** 只在 status 为 waiting_approval 时有:运行停在哪一次确认请求上 */
+  pendingApproval?: PendingApproval | undefined
+}
+
+export type ApprovalErrorCode =
+  | 'not_found'
+  | 'not_waiting'
+  | 'mismatch'
+  | 'already_decided'
+  | 'invalid_args'
+
+/** 做决定时的业务错误:运行不存在 / 不在等待 / 确认请求不匹配 / 已有决定 / 改过的参数不合法 */
+export class ApprovalError extends Error {
+  readonly code: ApprovalErrorCode
+
+  constructor(code: ApprovalErrorCode, message: string) {
+    super(message)
+    this.name = 'ApprovalError'
+    this.code = code
+  }
 }
 
 /** 中断标记错误 */
@@ -145,6 +186,8 @@ export interface ToolStepPayload {
   refs: string[]
   /** 给人看的一行结果(同 tool.result 事件的 summary);spec 0010 之前落库的步骤没有 */
   summary?: string | undefined
+  /** 经过用户确认的调用才有:哪次确认、同意还是拒绝、用户是否改过参数(spec 0015) */
+  approval?: ApprovalOutcome | undefined
 }
 
 /** 一次运行的可变状态;新建与恢复共用 */
@@ -170,6 +213,10 @@ interface RunState {
   /** 触发死循环熔断 */
   loopStopped: boolean
   refinesUsed: number
+  /** 已经落成工具步的确认请求 id:同一条确认不会被用第二次 */
+  usedApprovals: Set<string>
+  /** 提出过确认请求的工具调用 id:带这些调用的模型消息,其文字属于最终答案 */
+  approvalCallIds: Set<string>
 }
 
 /** 运行上下文:依赖 + 事件 + 本次的工具注册表与系统提示 */
@@ -219,6 +266,18 @@ async function sessionRefs(
   return refs
 }
 
+/** 按依赖组装工具注册表(运行时与「校验用户改过的参数」共用同一套工具) */
+function registryOf(deps: AgentDeps, refinesUsed = 0): ToolRegistry {
+  return createToolRegistry(
+    createDefaultTools({
+      refine: deps.refineGroup !== undefined,
+      refinesUsed,
+      semantic: deps.retriever.mode === 'hybrid',
+      memory: deps.memory === true,
+    }),
+  )
+}
+
 /** 组装运行时:系统提示、会话历史、工具注册表 */
 async function createRuntime(state: RunState, opts: RunOptions): Promise<Runtime> {
   const { deps } = opts
@@ -230,14 +289,9 @@ async function createRuntime(state: RunState, opts: RunOptions): Promise<Runtime
     dataUpdatedAt: await deps.store.latestRawTimestamp(),
     projects: await deps.store.listProjects(),
     sessionSummary: session?.summary,
+    memories: deps.memory === true ? await deps.store.listMemories() : undefined,
   })
-  const registry = createToolRegistry(
-    createDefaultTools({
-      refine: deps.refineGroup !== undefined,
-      refinesUsed: state.refinesUsed,
-      semantic: deps.retriever.mode === 'hybrid',
-    }),
-  )
+  const registry = registryOf(deps, state.refinesUsed)
   return {
     deps,
     signal: opts.signal,
@@ -251,6 +305,7 @@ async function createRuntime(state: RunState, opts: RunOptions): Promise<Runtime
       refineGroup: deps.refineGroup,
       now,
       signal: opts.signal,
+      sessionId: state.sessionId,
     },
     systemPrompt,
     history: historyMessages(history.runs, deps.model),
@@ -384,19 +439,144 @@ async function recordModelStep(
   })
 }
 
-/** 执行一个工具调用:死循环检测 → 校验执行 → 落 tool 步、回填消息、发事件 */
-async function runToolCall(rt: Runtime, state: RunState, call: ToolCall): Promise<void> {
-  const stepSeq = state.seq + 1
-  rt.emit({
-    type: 'tool.call',
-    runId: state.runId,
+/** 确认请求 → 事件里的待确认项 */
+function pendingOf(approval: Approval, stepSeq: number): PendingApproval {
+  return {
+    id: approval.id,
+    toolCallId: approval.toolCallId,
+    name: approval.toolName,
+    args: approval.args,
+    summary: approval.summary,
     stepSeq,
-    toolCallId: call.id,
-    name: call.name,
-    args: call.arguments,
-  })
+  }
+}
+
+/** 用户拒绝时回给模型的工具结果(不是错误:工具没出问题,是用户不要) */
+function rejectedExecution(reason: string | undefined): ToolExecution {
+  const why = reason !== undefined && reason !== '' ? `(原因:${reason})` : ''
+  return {
+    content: `用户拒绝了这次操作${why}。不要再次提出,继续回答。`,
+    refs: [],
+    summary: '用户拒绝了这次操作',
+    isError: false,
+  }
+}
+
+/** 用户改过参数后同意:在结果前加一行,让模型知道实际执行的是什么 */
+function editedNote(finalArgs: unknown): string {
+  const content = (finalArgs as { content?: unknown } | null)?.content
+  return typeof content === 'string'
+    ? `用户修改后保存的内容:${content}`
+    : `用户修改了参数,实际执行的是:${JSON.stringify(finalArgs)}`
+}
+
+/** 需确认的调用过闸的结果 */
+type GateOutcome =
+  /** 还没有决定:运行要停下来等 */
+  | { kind: 'waiting'; approval: Approval }
+  /** 不执行,直接是这条结果(校验不过 / 次数用完 / 用户拒绝) */
+  | { kind: 'result'; exec: ToolExecution; outcome?: ApprovalOutcome }
+  /** 用户已同意:用这份参数执行 */
+  | { kind: 'execute'; args: unknown; outcome: ApprovalOutcome }
+
+/**
+ * 需确认的工具调用过闸:按这次调用对应的确认请求的状态分支。新发起与恢复走的是同一段——
+ * 没有记录 → 校验参数、生成说明、落一条 pending(超过每次运行的上限则直接回错误);
+ * pending → 继续等;approved → 放行(用户改过参数就用改过的);rejected → 回「用户拒绝」。
+ */
+async function gateToolCall(rt: Runtime, state: RunState, call: ToolCall): Promise<GateOutcome> {
+  const { store } = rt.deps
+  const approvals = await store.listApprovals(state.runId)
+  const existing = approvals.find((a) => a.toolCallId === call.id)
+  if (existing === undefined) {
+    if (approvals.length >= MAX_APPROVALS_PER_RUN) {
+      return {
+        kind: 'result',
+        exec: {
+          content: APPROVAL_LIMIT_ERROR,
+          refs: [],
+          summary: APPROVAL_LIMIT_ERROR,
+          isError: true,
+        },
+      }
+    }
+    const prepared = await rt.registry.prepareApproval(call, rt.toolCtx)
+    if (!prepared.ok) return { kind: 'result', exec: prepared.failure }
+    const approval: Approval = {
+      id: uuidv7(),
+      runId: state.runId,
+      toolCallId: call.id,
+      toolName: call.name,
+      args: prepared.args,
+      summary: prepared.summary,
+      status: 'pending',
+      finalArgs: undefined,
+      reason: undefined,
+      createdAt: rt.now(),
+      decidedAt: undefined,
+    }
+    await store.createApproval(approval)
+    return { kind: 'waiting', approval }
+  }
+  // 模型给的工具调用 id 与之前某次重复:那条确认已经用掉了,不能拿它的决定来放行这一次
+  if (state.usedApprovals.has(existing.id)) {
+    return {
+      kind: 'result',
+      exec: {
+        content: APPROVAL_REUSED_ERROR,
+        refs: [],
+        summary: APPROVAL_REUSED_ERROR,
+        isError: true,
+      },
+    }
+  }
+  if (existing.status === 'pending') return { kind: 'waiting', approval: existing }
+  if (existing.status === 'rejected') {
+    return {
+      kind: 'result',
+      exec: rejectedExecution(existing.reason),
+      outcome: { id: existing.id, decision: 'rejected', edited: false },
+    }
+  }
+  const edited = existing.finalArgs !== undefined
+  return {
+    kind: 'execute',
+    args: edited ? existing.finalArgs : existing.args,
+    outcome: { id: existing.id, decision: 'approved', edited },
+  }
+}
+
+/**
+ * 执行一个工具调用:死循环检测 → 校验执行 → 落 tool 步、回填消息、发事件。
+ * 需确认的工具(写操作)在执行前过闸:还没有用户的决定时不落步骤,把运行置为 waiting_approval、
+ * 发 run.waiting 并返回待确认项——调用方据此结束本次执行。其余情况返回 undefined。
+ */
+async function runToolCall(
+  rt: Runtime,
+  state: RunState,
+  call: ToolCall,
+): Promise<PendingApproval | undefined> {
+  const stepSeq = state.seq + 1
+  const gated = rt.registry.requiresApproval(call.name)
+  let announced = false
+  /** 发 tool.call(每次调用只发一次) */
+  const announce = (): void => {
+    if (announced) return
+    announced = true
+    rt.emit({
+      type: 'tool.call',
+      runId: state.runId,
+      stepSeq,
+      toolCallId: call.id,
+      name: call.name,
+      args: call.arguments,
+    })
+  }
+  // 普通工具一上来就发 tool.call;需确认的要等有了决定(或确定不用等)才发——还在等的时候工具并没有在执行
+  if (!gated) announce()
   const started = rt.now().getTime()
   let exec: ToolExecution
+  let outcome: ApprovalOutcome | undefined
   if (state.loopStopped) {
     exec = { content: SKIPPED_ERROR, refs: [], summary: SKIPPED_ERROR, isError: true }
   } else {
@@ -413,10 +593,39 @@ async function runToolCall(rt: Runtime, state: RunState, call: ToolCall): Promis
         summary: DUPLICATE_CALL_ERROR,
         isError: true,
       }
-    } else {
+    } else if (!gated) {
       exec = await rt.registry.execute(call, rt.toolCtx, rt.deps.settings.toolTimeoutMs)
+    } else {
+      const gate = await gateToolCall(rt, state, call)
+      if (gate.kind === 'waiting') {
+        // 持久化断点:确认请求已落库,运行标成等待后本次执行到此为止
+        state.approvalCallIds.add(call.id)
+        const pending = pendingOf(gate.approval, stepSeq)
+        await rt.deps.store.updateRun(state.runId, {
+          status: 'waiting_approval',
+          ...totalsOf(state),
+        })
+        rt.emit({ type: 'run.waiting', runId: state.runId, approval: pending })
+        return pending
+      }
+      outcome = gate.outcome
+      if (gate.kind === 'result') {
+        exec = gate.exec
+      } else {
+        announce()
+        // 带上确认 id 执行:写操作工具用它做幂等键,恢复时重放不会写两遍
+        exec = await rt.registry.execute(
+          { ...call, arguments: gate.args as ToolCall['arguments'] },
+          { ...rt.toolCtx, approvalId: gate.outcome.id },
+          rt.deps.settings.toolTimeoutMs,
+        )
+        if (gate.outcome.edited && !exec.isError) {
+          exec = { ...exec, content: `${editedNote(gate.args)}\n${exec.content}` }
+        }
+      }
     }
   }
+  announce()
   const durationMs = rt.now().getTime() - started
   const u = exec.usage ?? { inputTokens: 0, outputTokens: 0, costUsd: 0 }
   state.seq = stepSeq
@@ -426,6 +635,10 @@ async function runToolCall(rt: Runtime, state: RunState, call: ToolCall): Promis
   if (!exec.isError) {
     state.toolResults += 1
     if (call.name === 'refine_on_demand') state.refinesUsed += 1
+  }
+  if (outcome !== undefined) {
+    state.usedApprovals.add(outcome.id)
+    state.approvalCallIds.add(call.id)
   }
   for (const id of exec.refs) state.refs.add(id)
   state.messages.push(toolResultMessage(call, exec, rt.now()))
@@ -437,6 +650,7 @@ async function runToolCall(rt: Runtime, state: RunState, call: ToolCall): Promis
     isError: exec.isError,
     refs: exec.refs,
     summary: exec.summary,
+    ...(outcome !== undefined ? { approval: outcome } : {}),
   }
   await rt.deps.store.addStep({
     runId: state.runId,
@@ -459,6 +673,7 @@ async function runToolCall(rt: Runtime, state: RunState, call: ToolCall): Promis
     isError: exec.isError,
     summary: exec.summary,
     refs: exec.refs,
+    ...(outcome !== undefined ? { approval: outcome } : {}),
   })
   rt.emit({
     type: 'step.usage',
@@ -470,14 +685,24 @@ async function runToolCall(rt: Runtime, state: RunState, call: ToolCall): Promis
     costUsd: u.costUsd,
     durationMs,
   })
+  return undefined
 }
 
-/** 依次执行一批工具调用(串行),每个之后检查中断 */
-async function runToolCalls(rt: Runtime, state: RunState, calls: ToolCall[]): Promise<void> {
+/**
+ * 依次执行一批工具调用(串行),每个之后检查中断。
+ * 遇到要等用户确认的调用就停:它前面的已经执行并落库,后面的留到恢复时再处理;返回待确认项
+ */
+async function runToolCalls(
+  rt: Runtime,
+  state: RunState,
+  calls: ToolCall[],
+): Promise<PendingApproval | undefined> {
   for (const call of calls) {
-    await runToolCall(rt, state, call)
+    const pending = await runToolCall(rt, state, call)
+    if (pending !== undefined) return pending
     if (rt.signal?.aborted === true) throw new AbortedError()
   }
+  return undefined
 }
 
 /** 给模型的上下文:系统提示 + 会话历史 + 本次运行消息(必要时裁剪旧工具结果) */
@@ -492,6 +717,39 @@ function buildContext(rt: Runtime, state: RunState, extra: Message[] = []): Cont
   }
 }
 
+/**
+ * 最终答案 = 提出过确认请求的那些模型消息里的文字 + 最后一条消息的文字。
+ * 提示词要求「先把问题答完,再提出保存」,所以真正的回答常常写在带 save_memory 调用的那条消息里,
+ * 用户确认之后模型只补一句「已记下」;只取最后一条的话,答案、引用和会话历史都会丢掉前面那段。
+ * 没有确认请求的运行(只读场景)不受影响:答案仍只是最后一条消息的文字。
+ */
+function withApprovalParts(state: RunState, finalText: string): string {
+  if (state.approvalCallIds.size === 0) return finalText
+  const parts = state.messages.flatMap((m) => {
+    if (m.role !== 'assistant') return []
+    const asked = toolCallsOf(m).some((c) => state.approvalCallIds.has(c.id))
+    const text = asked ? textOf(m) : ''
+    return text !== '' ? [text] : []
+  })
+  return [...parts, finalText].filter((t) => t !== '').join('\n\n')
+}
+
+/** 运行停在一次确认请求上时的返回值 */
+function waitingResult(rt: Runtime, state: RunState, pending: PendingApproval): RunResult {
+  return {
+    runId: state.runId,
+    sessionId: state.sessionId,
+    status: 'waiting_approval',
+    stopReason: undefined,
+    answer: '',
+    citations: [],
+    invalidCitations: [],
+    usage: usageSummary(state, rt.now()),
+    error: undefined,
+    pendingApproval: pending,
+  }
+}
+
 /** 引用校验 → 更新运行 → 发 run.completed */
 async function complete(
   rt: Runtime,
@@ -501,7 +759,7 @@ async function complete(
 ): Promise<RunResult> {
   const { store } = rt.deps
   const checked = await checkCitations(
-    rawAnswer,
+    withApprovalParts(state, rawAnswer),
     (id) => store.getActivityByShortId(id),
     state.refs,
   )
@@ -555,7 +813,7 @@ function answerOf(msg: AssistantMessage): string {
   return msg.stopReason === 'length' ? `${textOf(msg)}${TRUNCATED_NOTE}` : textOf(msg)
 }
 
-/** 主循环:预算检查 → 调模型 → 落库 → 没有工具调用即作答,否则执行工具继续 */
+/** 主循环:预算检查 → 调模型 → 落库 → 没有工具调用即作答,否则执行工具继续;遇到要等确认的调用就以等待结束 */
 async function drive(rt: Runtime, state: RunState): Promise<RunResult> {
   for (;;) {
     if (rt.signal?.aborted === true) throw new AbortedError()
@@ -565,7 +823,8 @@ async function drive(rt: Runtime, state: RunState): Promise<RunResult> {
     await recordModelStep(rt, state, msg, durationMs)
     const calls = toolCallsOf(msg)
     if (calls.length === 0) return complete(rt, state, answerOf(msg), undefined)
-    await runToolCalls(rt, state, calls)
+    const pending = await runToolCalls(rt, state, calls)
+    if (pending !== undefined) return waitingResult(rt, state, pending)
   }
 }
 
@@ -584,7 +843,18 @@ async function settle(
     invalidCitations: [],
   }
   try {
-    return await work()
+    const result = await work()
+    // 刚进入等待就收到了中断:按「中断等待中的运行」处理,不让它留在等待里
+    if (result.status === 'waiting_approval' && rt.signal?.aborted === true) {
+      const aborted = await abortWaitingRun({
+        store: rt.deps.store,
+        runId: state.runId,
+        now: rt.now,
+        onEvent: rt.emit,
+      })
+      if (aborted) return { ...base, status: 'aborted', usage: result.usage, error: undefined }
+    }
+    return result
   } catch (error: unknown) {
     if (error instanceof AbortedError || rt.signal?.aborted === true) {
       await rt.deps.store.updateRun(state.runId, { status: 'aborted', ...totalsOf(state) })
@@ -626,6 +896,8 @@ function emptyState(
     toolResults: 0,
     loopStopped: false,
     refinesUsed: 0,
+    usedApprovals: new Set(),
+    approvalCallIds: new Set(),
   }
 }
 
@@ -705,6 +977,7 @@ function replaySteps(state: RunState, steps: Step[]): void {
       state.toolResults += 1
       if (p.name === 'refine_on_demand') state.refinesUsed += 1
     }
+    if (p.approval !== undefined) state.usedApprovals.add(p.approval.id)
     for (const id of p.refs) state.refs.add(id)
     state.messages.push({
       role: 'toolResult',
@@ -717,17 +990,29 @@ function replaySteps(state: RunState, steps: Step[]): void {
   }
 }
 
+/** 运行当前待确认的请求(没有为 undefined);stepSeq 是它执行后会落成的步骤序号 */
+export async function pendingApprovalOf(
+  store: Store,
+  runId: string,
+): Promise<PendingApproval | undefined> {
+  const pending = (await store.listApprovals(runId)).find((a) => a.status === 'pending')
+  if (pending === undefined) return undefined
+  const steps = await store.listSteps(runId)
+  return pendingOf(pending, (steps.at(-1)?.seq ?? 0) + 1)
+}
+
 /**
- * 恢复一次中断的运行(只接受 running / interrupted)。从 steps 重建消息与预算计数(不清零);
- * 最后一个 model 步里缺结果的工具调用先补执行,再回到循环;最后一步已是最终答案则直接收尾。
+ * 恢复流程(resumeRun 与 resolveApproval 共用):从 steps 重建消息与预算计数(不清零);
+ * 最后一个 model 步里缺结果的工具调用先补执行——需确认的按它的确认请求的状态分支(见 gateToolCall),
+ * 可能再次停在等待上;然后回到循环。最后一步已是最终答案则直接收尾。
+ * resolved 是刚做的决定(resolveApproval 传入),在 run.started 之后发一条 approval.resolved。
  */
-export async function resumeRun(opts: RunOptions & { runId: string }): Promise<RunResult> {
+async function resumeFrom(
+  run: Run,
+  opts: RunOptions,
+  resolved?: { approvalId: string; decision: 'approved' | 'rejected'; edited: boolean },
+): Promise<RunResult> {
   const { deps } = opts
-  const run = await deps.store.getRun(opts.runId)
-  if (run === undefined) throw new Error(`运行不存在: ${opts.runId}`)
-  if (run.status !== 'running' && run.status !== 'interrupted') {
-    throw new Error(`运行状态为 ${run.status},只能恢复 running / interrupted 的运行`)
-  }
   await deps.store.updateRun(run.id, { status: 'running', stopReason: undefined })
   const steps = await deps.store.listSteps(run.id)
   const state = emptyState(
@@ -738,6 +1023,9 @@ export async function resumeRun(opts: RunOptions & { runId: string }): Promise<R
     await sessionRefs(deps.store, run.sessionId, run.id),
   )
   replaySteps(state, steps)
+  for (const approval of await deps.store.listApprovals(run.id)) {
+    state.approvalCallIds.add(approval.toolCallId)
+  }
   const rt = await createRuntime(state, opts)
   rt.emit({
     type: 'run.started',
@@ -746,6 +1034,7 @@ export async function resumeRun(opts: RunOptions & { runId: string }): Promise<R
     question: run.question,
     model: `${deps.model.provider}/${deps.model.id}`,
   })
+  if (resolved !== undefined) rt.emit({ type: 'approval.resolved', runId: run.id, ...resolved })
   return settle(rt, state, async () => {
     const lastModel = [...steps].reverse().find((s) => s.kind === 'model')
     if (lastModel !== undefined) {
@@ -769,14 +1058,154 @@ export async function resumeRun(opts: RunOptions & { runId: string }): Promise<R
           .filter((s) => s.kind === 'tool')
           .map((s) => (s.payload as ToolStepPayload).toolCallId),
       )
-      await runToolCalls(
+      const pending = await runToolCalls(
         rt,
         state,
         calls.filter((c) => !done.has(c.id)),
       )
+      if (pending !== undefined) return waitingResult(rt, state, pending)
     }
     return drive(rt, state)
   })
+}
+
+/**
+ * 恢复一次运行(只接受 running / interrupted / waiting_approval)。
+ * 对仍在等用户确认的运行是空操作:不改状态、不发事件,只把待确认项带回去;有了决定才会真正往下跑
+ * (做决定走 resolveApproval,它会把运行改回 running)。
+ */
+export async function resumeRun(opts: RunOptions & { runId: string }): Promise<RunResult> {
+  const { deps } = opts
+  const run = await deps.store.getRun(opts.runId)
+  if (run === undefined) throw new Error(`运行不存在: ${opts.runId}`)
+  if (
+    run.status !== 'running' &&
+    run.status !== 'interrupted' &&
+    run.status !== 'waiting_approval'
+  ) {
+    throw new Error(
+      `运行状态为 ${run.status},只能恢复 running / interrupted / waiting_approval 的运行`,
+    )
+  }
+  if (run.status === 'waiting_approval') {
+    const pending = await pendingApprovalOf(deps.store, run.id)
+    if (pending !== undefined) {
+      const now = (deps.now ?? (() => new Date()))()
+      return {
+        runId: run.id,
+        sessionId: run.sessionId,
+        status: 'waiting_approval',
+        stopReason: undefined,
+        answer: '',
+        citations: [],
+        invalidCitations: [],
+        usage: {
+          steps: run.steps,
+          inputTokens: run.inputTokens,
+          outputTokens: run.outputTokens,
+          costUsd: run.costUsd,
+          durationMs: now.getTime() - run.startedAt.getTime(),
+        },
+        error: undefined,
+        pendingApproval: pending,
+      }
+    }
+  }
+  return resumeFrom(run, opts)
+}
+
+export interface ResolveApprovalOptions extends RunOptions {
+  runId: string
+  approvalId: string
+  decision: 'approved' | 'rejected'
+  /** 用户改过的参数(只在同意时有意义);按工具的 schema 校验,与原参数相同则不算修改 */
+  args?: unknown
+  /** 拒绝原因(可选) */
+  reason?: string | undefined
+}
+
+/**
+ * 对一次确认请求做决定,并从断点恢复运行。
+ * 校验不通过(运行不在等待、确认请求不属于它、已有决定、改过的参数不合法)抛 ApprovalError,不改任何状态;
+ * 决定与「运行回到 running」在同一个事务里写入,之后的流程与 resumeRun 相同。
+ */
+export async function resolveApproval(opts: ResolveApprovalOptions): Promise<RunResult> {
+  const { deps } = opts
+  const { store } = deps
+  const run = await store.getRun(opts.runId)
+  if (run === undefined) throw new ApprovalError('not_found', `运行不存在: ${opts.runId}`)
+  if (run.status !== 'waiting_approval') {
+    throw new ApprovalError('not_waiting', `运行不在等待确认(状态 ${run.status})`)
+  }
+  const approval = await store.getApproval(opts.approvalId)
+  if (approval === undefined || approval.runId !== run.id) {
+    throw new ApprovalError('mismatch', `确认请求 ${opts.approvalId} 不属于运行 ${run.id}`)
+  }
+  if (approval.status !== 'pending') {
+    throw new ApprovalError('already_decided', `这条确认请求已经有决定了(${approval.status})`)
+  }
+  // 用户改过的参数与模型给的走同一份 schema;与原参数相同就当没改
+  let finalArgs: unknown
+  if (opts.decision === 'approved' && opts.args !== undefined) {
+    let validated: unknown
+    try {
+      validated = registryOf(deps).validateArgs(approval.toolName, opts.args)
+    } catch (error: unknown) {
+      throw new ApprovalError(
+        'invalid_args',
+        `修改后的参数不合法: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    if (stableStringify(validated) !== stableStringify(approval.args)) finalArgs = validated
+  }
+  const reason = opts.decision === 'rejected' ? opts.reason?.trim() : undefined
+  const decided = await store.decideApproval(
+    approval.id,
+    {
+      status: opts.decision,
+      finalArgs,
+      reason: reason !== undefined && reason !== '' ? reason : undefined,
+      decidedAt: (deps.now ?? (() => new Date()))(),
+    },
+    { runStatus: 'running' },
+  )
+  // 另一个入口(页面 / CLI)抢先做了决定
+  if (!decided) throw new ApprovalError('already_decided', '这条确认请求已经有决定了')
+  return resumeFrom(run, opts, {
+    approvalId: approval.id,
+    decision: opts.decision,
+    edited: finalArgs !== undefined,
+  })
+}
+
+/**
+ * 中断一次等待确认的运行:它的确认请求置为拒绝(原因「运行被中断」),运行置为 aborted,发 run.aborted。
+ * 运行不存在或不在等待返回 false(什么都不做)。
+ */
+export async function abortWaitingRun(opts: {
+  store: Store
+  runId: string
+  now?: (() => Date) | undefined
+  onEvent?: ((event: AgentEvent) => void) | undefined
+}): Promise<boolean> {
+  const { store, runId } = opts
+  const run = await store.getRun(runId)
+  if (run === undefined || run.status !== 'waiting_approval') return false
+  const pending = (await store.listApprovals(runId)).find((a) => a.status === 'pending')
+  if (pending === undefined) {
+    // 没有待确认的请求(不该出现):只把运行本身标成中断
+    await store.updateRun(runId, { status: 'aborted' })
+  } else {
+    const decided = await store.decideApproval(
+      pending.id,
+      { status: 'rejected', reason: ABORT_REASON, decidedAt: (opts.now ?? (() => new Date()))() },
+      { runStatus: 'aborted' },
+    )
+    // 别的入口刚做了决定、运行已经在恢复:不再中断它
+    if (!decided) return false
+  }
+  opts.onEvent?.({ type: 'run.aborted', runId })
+  return true
 }
 
 /** ask / serve 启动时把遗留的 running 运行标为 interrupted(早于本进程启动且 10 分钟无新步骤) */

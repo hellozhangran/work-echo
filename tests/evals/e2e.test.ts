@@ -327,6 +327,37 @@ describe('runE2eEval', () => {
     expect(run?.startedAt.getDate()).toBe(23)
   })
 
+  it('评测里不注册写操作工具,也不注入长期记忆(库里有记忆也一样):评测不能改数据、不能停下来等人', async () => {
+    await store.createMemory({
+      id: 'm1',
+      content: '周报按项目分组',
+      source: 'user',
+      sessionId: undefined,
+      approvalId: undefined,
+      now: new Date(2026, 10, 1),
+    })
+    const question = '最近做了什么?'
+    const { opts, seen } = options([e2eCase({ id: 'plain', question })], {
+      [question]: [answer('没查')],
+    })
+    const result = await runE2eEval(opts)
+    const call = seen.find((s) => s.question === question)
+    const tools = (call?.context.tools ?? []).map((t) => t.name)
+    expect(tools).toEqual([
+      'search_activities',
+      'list_activities',
+      'get_activity',
+      'read_raw',
+      'list_projects',
+    ])
+    expect(tools).not.toContain('save_memory')
+    expect(tools).not.toContain('delete_memory')
+    expect(call?.context.systemPrompt).not.toContain('长期记忆')
+    expect(call?.context.systemPrompt).not.toContain('周报按项目分组')
+    expect(call?.context.systemPrompt).not.toContain('save_memory')
+    expect(result.cases[0]?.status).toBe('completed')
+  })
+
   it('耗时按真实时钟计', async () => {
     let t = 1_000_000
     const question = '重复退款怎么修的?'

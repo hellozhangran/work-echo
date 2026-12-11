@@ -1,6 +1,7 @@
 // 只读场景的基线(spec 0015 验收标准 9):没有触发写操作的运行,对外事件与落库数据不能因为加了确认机制而改变。
 // 快照是在 Loop 加确认机制之前的实现上生成的(见 __snapshots__/),之后的实现必须产出完全相同的结果:
 // 事件序列(类型、字段、顺序)、每一步的 payload 与用量、run 记录(提示词版本号除外)。
+// 每个场景跑两遍:memory 关闭与打开,两遍都要和这份快照一致。改 Loop 时不要更新快照(不要加 -u)。
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AgentEvent } from '../../src/agent/events.js'
 import { type AgentDeps, type RunResult, resumeRun, runAgent } from '../../src/agent/loop.js'
@@ -31,6 +32,9 @@ async function capture(store: Store, result: RunResult, events: AgentEvent[]): P
     { [result.runId]: '<run>', [result.sessionId]: '<session>' },
   )
 }
+
+/** memory 打开时「未知工具」错误里可用工具清单多出来的那一段 */
+const MEMORY_TOOLS_IN_LIST = ', save_memory, delete_memory'
 
 type Scenario = (store: Store, extra: Partial<AgentDeps>) => Promise<unknown>
 
@@ -165,7 +169,21 @@ describe('只读场景基线:事件与落库数据与加确认机制之前一致
 
   for (const [name, scenario] of Object.entries(SCENARIOS)) {
     it(name, async () => {
-      expect(await scenario(store, {})).toMatchSnapshot()
+      // memory 关闭(评测、默认):与基线逐字段相同
+      const off = await scenario(store, {})
+      expect(off).toMatchSnapshot()
+      // memory 打开(ask / serve):多了记忆注入与两个写操作工具,但只要没触发写操作,对外结果仍与基线相同。
+      // 唯一的差别是有意的:模型调了不存在的工具时,错误结果里「可用工具」的清单多出这两个工具名——
+      // 比较前把这一处抹掉,其余必须逐字段相同
+      const other = createSqliteStore(':memory:')
+      try {
+        const on = await scenario(other, { memory: true })
+        const text = JSON.stringify(on)
+        if (name.includes('未知工具')) expect(text).toContain(MEMORY_TOOLS_IN_LIST)
+        expect(JSON.parse(text.split(MEMORY_TOOLS_IN_LIST).join('')) as unknown).toEqual(off)
+      } finally {
+        await other.close()
+      }
     })
   }
 })
