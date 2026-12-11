@@ -1,5 +1,6 @@
 // 5 个只读工具:检索、按时间列、取详情、读原文、列项目(spec 0009 §3)。
 import { Type } from '@earendil-works/pi-ai'
+import { commitLine } from '../../core/commit.js'
 import type { Activity } from '../../core/types.js'
 import { localDayEnd, localDayStart } from '../../retrieval/index.js'
 import {
@@ -120,7 +121,8 @@ export const getActivity: AgentTool<typeof getParams> = {
       `项目: ${a.project ?? '-'}`,
       `类型: ${a.type}`,
       `标签: ${a.tags.length > 0 ? a.tags.join(', ') : '-'}`,
-      `轮次数: ${a.rawIds.length}`,
+      // git 活动归纳的是提交,不是对话轮次
+      a.source === 'git' ? `提交数: ${a.rawIds.length}` : `轮次数: ${a.rawIds.length}`,
       `摘要来源: ${isRuleRefined(a) ? '规则摘要(信息有限,可用 read_raw 看原文或 refine_on_demand 重新提炼)' : 'LLM 摘要'}`,
       `概要: ${a.summary}`,
       `经过:\n${a.detail !== '' ? a.detail : '(无)'}`,
@@ -147,24 +149,35 @@ export const readRaw: AgentTool<typeof readRawParams> = {
   async execute(args, ctx) {
     const a = await mustGetActivity(ctx, args.id)
     const raws = await ctx.store.getRawsByIds(a.rawIds)
+    // git 活动(spec 0017):一「轮」是一条提交,清单显示短哈希 + 标题,原文是提交说明 + 改动文件;措辞跟着换
+    const git = a.source === 'git'
     if (args.turn === undefined) {
       const lines = raws.map(
         (r, i) =>
-          `${i + 1}. ${localDateTime(r.timestamp)} ${clipText(r.content.split('\n')[0] ?? '', 100)}`,
+          `${i + 1}. ${localDateTime(r.timestamp)} ${clipText(git ? commitLine(r.content) : (r.content.split('\n')[0] ?? ''), 100)}`,
       )
       const { text } = joinLinesWithin(lines)
       return {
-        content: `${actRef(a)} 共 ${raws.length} 轮:\n${text}`,
+        content: git
+          ? `${actRef(a)} 共 ${raws.length} 个提交(turn 传序号可看该提交的说明与改动文件):\n${text}`
+          : `${actRef(a)} 共 ${raws.length} 轮:\n${text}`,
         refs: [a.id],
-        summary: `${raws.length} 轮清单`,
+        summary: git ? `${raws.length} 个提交清单` : `${raws.length} 轮清单`,
       }
     }
     const raw = raws[args.turn - 1]
-    if (raw === undefined) throw new Error(`该活动只有 ${raws.length} 轮,turn 超出范围`)
+    if (raw === undefined) {
+      throw new Error(
+        git
+          ? `该活动只有 ${raws.length} 个提交,turn 超出范围`
+          : `该活动只有 ${raws.length} 轮,turn 超出范围`,
+      )
+    }
+    const heading = git ? `第 ${args.turn} 个提交` : `第 ${args.turn} 轮`
     return {
-      content: `${actRef(a)} 第 ${args.turn} 轮(${localDateTime(raw.timestamp)}):\n${clipWithNotice(raw.content, args.maxChars ?? 3000)}`,
+      content: `${actRef(a)} ${heading}(${localDateTime(raw.timestamp)}):\n${clipWithNotice(raw.content, args.maxChars ?? 3000)}`,
       refs: [a.id],
-      summary: `第 ${args.turn} 轮原文`,
+      summary: git ? `第 ${args.turn} 个提交的原文` : `第 ${args.turn} 轮原文`,
     }
   },
 }

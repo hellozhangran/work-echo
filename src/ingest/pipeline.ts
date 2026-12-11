@@ -873,6 +873,8 @@ export async function refineTick(
 export interface IngestStatus {
   lastCollectAt: Date | undefined
   latestDataAt: Date | undefined
+  /** 各来源的原始记录数(claude / codex 是轮数,git 是提交数) */
+  rawBySource: Record<Source, number>
   waiting: number
   recentPending: number
   backfillPending: number
@@ -885,7 +887,7 @@ export interface IngestStatus {
   llmAvailable: boolean
 }
 
-/** 汇总 status:数据新鲜度、各档组数、今日用量与补历史预算 */
+/** 汇总 status:数据新鲜度、各来源的原始记录数、各档组数、今日用量与补历史预算 */
 export async function getStatus(deps: PipelineDeps): Promise<IngestStatus> {
   const { store } = deps
   const now = nowOf(deps)
@@ -911,6 +913,7 @@ export async function getStatus(deps: PipelineDeps): Promise<IngestStatus> {
   return {
     lastCollectAt: lastCollect !== undefined ? new Date(lastCollect) : undefined,
     latestDataAt: await store.latestRawTimestamp(),
+    rawBySource: await store.countRawBySource(),
     waiting: plan.waiting.length,
     recentPending: plan.recent.length,
     backfillPending: plan.backfill.length,

@@ -9,6 +9,7 @@ import {
   formatInt,
   formatShortDate,
   formatStamp,
+  isGitSource,
   isRuleRefined,
   localeOf,
   prettyJson,
@@ -89,6 +90,12 @@ describe('文本', () => {
   it('isRuleRefined', () => {
     expect(isRuleRefined('rule:v2')).toBe(true)
     expect(isRuleRefined('deepseek/deepseek-v4-flash')).toBe(false)
+  })
+
+  it('isGitSource', () => {
+    expect(isGitSource('git')).toBe(true)
+    expect(isGitSource('claude')).toBe(false)
+    expect(isGitSource('codex')).toBe(false)
   })
 
   it('truncate', () => {

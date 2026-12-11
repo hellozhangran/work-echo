@@ -92,6 +92,7 @@
     "ingest": {
       "lastCollectAt": "2026-03-02T09:30:00.000Z",
       "latestDataAt": "2026-03-02T09:12:41.000Z",
+      "rawBySource": { "claude": 5120, "codex": 310, "git": 86 },
       "waiting": 1,
       "recentPending": 2,
       "backfillPending": 14,
@@ -112,8 +113,9 @@
 - `initialized`:`false` 时只采集不提炼,前端应引导到初始化(见 §7)。
 - `llmRefineEnabled`(M5 新增):用户有没有关掉 LLM 提炼(见 §7 的 `POST /api/ingest/llm`)。为 `false` 时提炼与补历史都按规则走,
   `ingest.llmAvailable` 也是 `false`,各档数量按没有 LLM 统计。它只表示用户的选择:为 `true` 但没配 key 时 `ingest.llmAvailable` 仍是 `false`。
-- `ingest`:同 `wecho status`。`waiting` 等待静置、`recentPending` 近期待提炼、`backfillPending` 待补历史、`done` 已完成,单位都是「组」(一个 session 一组);
-  `today` 是今天的提炼用量,`todayBackfill` 是其中补历史的部分。
+- `ingest`:同 `wecho status`。`waiting` 等待静置、`recentPending` 近期待提炼、`backfillPending` 待补历史、`done` 已完成,单位都是「组」
+  (一个 session 一组;同一仓库同一天的 git 提交一组);`today` 是今天的提炼用量,`todayBackfill` 是其中补历史的部分。
+  `rawBySource`(spec 0017 新增):各来源的原始记录数,`claude` / `codex` 是对话轮数,`git` 是提交数;三个键总是都有,没有记录为 0。
 - `models.chat` 为 `null` 表示没有可用的 chat 档模型,提问接口会返回 409。
 - `chatToday`:今天(本地日)开始的运行的合计;已删除会话的运行不计入。
 - `embedding`(spec 0014 新增):向量索引的状态。`total` 活动总数,`embedded` 已有当前模型向量的活动数;
@@ -188,6 +190,10 @@
 
 `refinedBy` 以 `rule:` 开头的是规则摘要(信息有限),LLM 摘要是 `llm:<provider>/<model>`。`turnCount` 是关联的对话轮次数。
 
+`source` 是活动的来源:`claude` / `codex` 来自 AI 编程会话,`git` 来自 git 提交(spec 0017:同一仓库同一天的本人提交归纳成 1~3 条活动,
+`project` 是仓库根路径)。git 活动的 `turnCount` 是关联的提交数,`refinedBy` 在后面带说明版本(`llm:<provider>/<model>+git:v1`、`rule:v2+git:v1`),
+仍然可以用「是否以 `rule:` 开头」判断规则摘要。
+
 ### `GET /api/activities/:shortId`
 
 列表项的全部字段,外加:
@@ -202,10 +208,12 @@
 ```
 
 `turns[].preview` 是该轮原文首行(最多 120 字),`chars` 是该轮原文字符数。
+git 活动里每一项是一条提交(按提交时间正序):`preview` 是「短哈希 标题」,`timestamp` 是作者时间。
 
 ### `GET /api/activities/:shortId/raw?turn`
 
 不带 `turn` 返回全部轮次,带 `turn`(从 1 起)只返回那一轮;超出范围 404。
+git 活动的 `content` 是该提交的短哈希、说明全文与改动文件列表(路径 + 增删行数),不含 diff 正文。
 
 ```json
 {

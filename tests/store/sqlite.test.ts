@@ -321,6 +321,14 @@ describe('git 采集用到的读方法(spec 0017)', () => {
     expect(await store.listProjects()).toEqual([])
   })
 
+  it('countRawBySource:各来源的原始记录数,没有记录的来源为 0', async () => {
+    expect(await store.countRawBySource()).toEqual({ claude: 0, codex: 0, git: 0 })
+    await store.saveRaw(makeRaw('s1:0'))
+    await store.saveRaw(makeRaw('s1:1'))
+    await store.saveRaw(makeRaw('r1:abc', { source: 'git' }))
+    expect(await store.countRawBySource()).toEqual({ claude: 2, codex: 0, git: 1 })
+  })
+
   it('listGroupStates:没有文件游标的组(git),lastActivityAt 就是组内最后一条记录的时间', async () => {
     const early = new Date('2026-07-22T09:00:00')
     const late = new Date('2026-07-22T17:30:00')

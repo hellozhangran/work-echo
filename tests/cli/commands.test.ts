@@ -388,6 +388,7 @@ describe('格式化', () => {
     const status = {
       lastCollectAt: new Date('2026-07-22T10:05:00'),
       latestDataAt: new Date('2026-07-22T10:00:00'),
+      rawBySource: { claude: 1234, codex: 56, git: 78 },
       waiting: 1,
       recentPending: 2,
       backfillPending: 3,
@@ -400,12 +401,13 @@ describe('格式化', () => {
     }
     const lines = formatStatus(status)
     expect(lines[0]).toContain('2026-07-22 10:05')
-    expect(lines[2]).toBe(
+    expect(lines[2]).toBe('原始记录: claude 1,234 轮 | codex 56 轮 | git 78 条提交')
+    expect(lines[3]).toBe(
       '等待静置: 1 组 | 近期待提炼: 2 组 | 待补历史: 3 组 | LLM 失败: 4 组 | 已完成: 5 组',
     )
-    expect(lines[3]).toBe('今日用量: 1,500 token / $1.50 | 补历史预算: 150 / 500,000 token')
-    expect(lines[4]).toBe('LLM: 可用')
-    expect(formatStatus({ ...status, backfillDailyTokens: 0 })[3]).toContain('补历史预算: 已关闭')
+    expect(lines[4]).toBe('今日用量: 1,500 token / $1.50 | 补历史预算: 150 / 500,000 token')
+    expect(lines[5]).toBe('LLM: 可用')
+    expect(formatStatus({ ...status, backfillDailyTokens: 0 })[4]).toContain('补历史预算: 已关闭')
   })
 
   it('formatCollect / formatTick:无工作返回 undefined', () => {

@@ -13,6 +13,7 @@ import {
   formatInt,
   formatShortDate,
   formatStamp,
+  isGitSource,
   isRuleRefined,
   projectName,
 } from '../lib/format.js'
@@ -31,7 +32,7 @@ interface ActivityRowProps {
   score?: number | undefined
 }
 
-/** 活动列表的一行:等宽时间、标题(下方一行项目 · 概要)、类型标签 */
+/** 活动列表的一行:等宽时间、标题(git 活动前面有来源标记;下方一行项目 · 概要)、类型标签 */
 function ActivityRow({ activity, when, score }: ActivityRowProps): ReactNode {
   const { t } = useT()
   const project = projectName(activity.project)
@@ -40,6 +41,11 @@ function ActivityRow({ activity, when, score }: ActivityRowProps): ReactNode {
       <Link to={`/activity/${encodeURIComponent(activity.shortId)}`}>
         <time dateTime={activity.timestamp}>{when}</time>
         <span className="t">
+          {isGitSource(activity.source) && (
+            <span className="srcmark" title={t('activity.source.gitTitle')}>
+              {t('activity.source.git')}
+            </span>
+          )}
           {activity.title}
           {isRuleRefined(activity.refinedBy) && (
             <span className="flag">{t('activity.byRule')}</span>

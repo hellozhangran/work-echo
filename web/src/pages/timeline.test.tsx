@@ -38,6 +38,14 @@ const C = activity('cccccccccc', '梳理对账任务', at(1, 20), {
   type: 'research',
 })
 
+/** 一条 git 活动(一个仓库一天的提交) */
+const G = activity('dddddddddd', '实现对账任务按商户分片', at(1, 9), {
+  source: 'git',
+  project: '/Users/demo/code/ledger',
+  type: 'coding',
+  refinedBy: 'llm:deepseek/deepseek-v4-flash+git:v1',
+})
+
 const PROJECTS = [
   {
     project: '/Users/demo/code/shop-api',
@@ -80,6 +88,8 @@ describe('时间线页', () => {
     expect(groups[0]?.querySelector('h2')?.textContent).toContain('3月2日')
     expect(groups[0]?.querySelector('h2')?.textContent).toContain('2 条')
     expect(container.querySelectorAll('.flag')).toHaveLength(1)
+    // 会话活动没有来源标记
+    expect(container.querySelectorAll('.srcmark')).toHaveLength(0)
     expect(container.querySelector('a[href="/activity/aaaaaaaaaa"] time')?.textContent).toBe(
       '08:30',
     )
@@ -93,6 +103,25 @@ describe('时间线页', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /全部/ }))
     await waitFor(() => expect(container.querySelectorAll('li.doc')).toHaveLength(3))
+  })
+
+  it('git 活动有来源标记「git」,会话活动没有;检索结果里也一样', async () => {
+    server({
+      'GET /api/activities': () => [A, C, G],
+      'GET /api/search': () => [{ ...G, score: 3.2 }],
+    })
+    const { container } = renderApp('/timeline')
+    await screen.findByText('实现对账任务按商户分片')
+    const marks = container.querySelectorAll('.srcmark')
+    expect(marks).toHaveLength(1)
+    expect(marks[0]?.textContent).toBe('git')
+    expect(marks[0]?.closest('a')?.getAttribute('href')).toBe('/activity/dddddddddd')
+    expect(marks[0]?.getAttribute('title')).toContain('git 提交')
+    cleanup()
+
+    renderApp('/timeline?q=%E5%88%86%E7%89%87')
+    await screen.findByText('3.20')
+    expect(document.querySelectorAll('.srcmark')).toHaveLength(1)
   })
 
   it('搜索:输入后调检索接口并显示结果(带相关度),清空回到时间线;快捷键 / 聚焦搜索框', async () => {
@@ -208,6 +237,60 @@ describe('活动详情页', () => {
     fireEvent.click(screen.getByText('加个幂等键'))
     expect(await screen.findByText(/用订单号 \+ 回调序号/)).toBeTruthy()
     expect(s.of('GET', '/api/activities/aaaaaaaaaa/raw')[0]?.path).toContain('turn=2')
+  })
+
+  it('git 活动:元信息里有来源标记,清单叫「提交清单」,每项是短哈希 + 标题;规则摘要的说明是提交版的', async () => {
+    const gitDetail: ActivityDetail = {
+      ...G,
+      detail: '先加分片,再修边界。',
+      turns: [
+        {
+          turn: 1,
+          timestamp: at(1, 9),
+          preview: 'aaa11111 feat: 对账任务支持按商户分片',
+          chars: 96,
+        },
+        {
+          turn: 2,
+          timestamp: at(1, 10),
+          preview: 'bbb22222 fix: 分片边界漏了最后一个商户',
+          chars: 88,
+        },
+      ],
+    }
+    const s = installServer({
+      'GET /api/status': () => STATUS,
+      'GET /api/activities/dddddddddd': () => gitDetail,
+      'GET /api/activities/dddddddddd/raw': () => ({
+        shortId: 'dddddddddd',
+        turnCount: 2,
+        turns: [
+          {
+            turn: 1,
+            timestamp: at(1, 9),
+            content: 'commit aaa11111\nfeat: 对账任务支持按商户分片\n\n改动文件(共 1 个,+80 −12):',
+          },
+        ],
+      }),
+    })
+    const { container } = renderApp('/activity/dddddddddd')
+    await screen.findByRole('heading', { level: 1 })
+    expect(container.querySelector('.meta .srcmark')?.textContent).toBe('git')
+    expect(screen.getByText('提交清单 · 2')).toBeTruthy()
+    expect(screen.queryByText(/逐轮清单/)).toBeNull()
+    expect(screen.queryByText(/规则生成的摘要/)).toBeNull()
+
+    fireEvent.click(screen.getByText('aaa11111 feat: 对账任务支持按商户分片'))
+    expect(await screen.findByText(/改动文件\(共 1 个/)).toBeTruthy()
+    expect(s.of('GET', '/api/activities/dddddddddd/raw')[0]?.path).toContain('turn=1')
+    cleanup()
+
+    installServer({
+      'GET /api/status': () => STATUS,
+      'GET /api/activities/dddddddddd': () => ({ ...gitDetail, refinedBy: 'rule:v2+git:v1' }),
+    })
+    renderApp('/activity/dddddddddd')
+    expect(await screen.findByText(/只列出了各提交的标题/)).toBeTruthy()
   })
 
   it('规则摘要有说明;活动不存在时显示原因', async () => {

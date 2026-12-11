@@ -973,6 +973,17 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
       return row.t !== null ? new Date(row.t) : undefined
     },
 
+    async countRawBySource(): Promise<Record<Source, number>> {
+      const counts: Record<Source, number> = { claude: 0, codex: 0, git: 0 }
+      const rows = db
+        .prepare('SELECT source, COUNT(*) AS n FROM raw_records GROUP BY source')
+        .all() as { source: string; n: number }[]
+      for (const row of rows) {
+        if (row.source in counts) counts[row.source as Source] = row.n
+      }
+      return counts
+    },
+
     async getRawsByIds(ids: string[]): Promise<RawRecord[]> {
       if (ids.length === 0) return []
       const placeholders = ids.map(() => '?').join(', ')

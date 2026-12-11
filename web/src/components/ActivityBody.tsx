@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 import { useT } from '../i18n/index.js'
 import { api, errorMessage } from '../lib/api.js'
-import { formatInt, formatStamp, isRuleRefined, projectName } from '../lib/format.js'
+import { formatInt, formatStamp, isGitSource, isRuleRefined, projectName } from '../lib/format.js'
 import type { Activity, ActivityDetail, TurnInfo } from '../lib/types.js'
 import { Markdown } from './Markdown.js'
 
@@ -9,7 +9,7 @@ export interface ActivityMetaProps {
   activity: Activity
 }
 
-/** 活动的元信息行:时间 · 项目 · 类型 · 标签 · 摘要来源(规则 / LLM) */
+/** 活动的元信息行:时间 · 项目 · 来源标记(只有 git 活动有)· 类型 · 标签 · 摘要来源(规则 / LLM) */
 export function ActivityMeta({ activity }: ActivityMetaProps): ReactNode {
   const { t } = useT()
   const rule = isRuleRefined(activity.refinedBy)
@@ -23,6 +23,11 @@ export function ActivityMeta({ activity }: ActivityMetaProps): ReactNode {
         </>
       )}
       <span className="sep">·</span>
+      {isGitSource(activity.source) && (
+        <span className="srcmark" title={t('activity.source.gitTitle')}>
+          {t('activity.source.git')}
+        </span>
+      )}
       <span className="tag">{activity.type}</span>
       {activity.tags.map((tag) => (
         <span key={tag} className="tag">
@@ -104,14 +109,18 @@ export interface ActivityBodyProps {
 
 /**
  * 活动正文(详情页与右侧面板共用):元信息、概要、完整经过(Markdown)、逐轮清单(可展开原文)。
+ * git 活动里清单的每一项是一条提交(短哈希 + 标题,展开是说明与改动文件),标题与规则摘要的说明跟着换。
  * 规则摘要会标明信息有限。标题由外层决定大小,这里不渲染。
  */
 export function ActivityBody({ activity }: ActivityBodyProps): ReactNode {
   const { t } = useT()
+  const git = isGitSource(activity.source)
   return (
     <div className="activity">
       <ActivityMeta activity={activity} />
-      {isRuleRefined(activity.refinedBy) && <p className="note">{t('activity.ruleNote')}</p>}
+      {isRuleRefined(activity.refinedBy) && (
+        <p className="note">{t(git ? 'activity.ruleNoteGit' : 'activity.ruleNote')}</p>
+      )}
       {activity.summary.trim() !== '' && <p className="lead">{activity.summary}</p>}
       {activity.detail.trim() !== '' && (
         <section>
@@ -122,7 +131,9 @@ export function ActivityBody({ activity }: ActivityBodyProps): ReactNode {
         </section>
       )}
       <section>
-        <p className="label">{t('activity.turns', { n: activity.turns.length })}</p>
+        <p className="label">
+          {t(git ? 'activity.commits' : 'activity.turns', { n: activity.turns.length })}
+        </p>
         {activity.turns.length === 0 ? (
           <p className="note">{t('activity.noTurns')}</p>
         ) : (

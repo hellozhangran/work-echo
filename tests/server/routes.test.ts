@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { META_SETUP_DONE } from '../../src/ingest/pipeline.js'
 import type { ActivityView, RunView, SessionView, TurnView } from '../../src/server/views.js'
-import { seedActivity } from '../agent/helpers.js'
+import { seedActivity, seedGitActivity } from '../agent/helpers.js'
 import { type TestApp, createTestApp } from './helpers.js'
 
 describe('查询路由', () => {
@@ -52,6 +52,7 @@ describe('查询路由', () => {
         ingest: {
           lastCollectAt: null,
           latestDataAt: null,
+          rawBySource: { claude: 0, codex: 0, git: 0 },
           waiting: 0,
           recentPending: 0,
           backfillPending: 0,
@@ -266,6 +267,32 @@ describe('查询路由', () => {
           chars: '用户: ga 第二轮'.length,
         },
       ])
+    })
+
+    it('git 活动:来源是 git,轮次清单里每项是一条提交(短哈希 + 标题);状态里按来源计数', async () => {
+      await seedThree()
+      const g = await seedGitActivity(t.store, 'repo1:2026-07-22')
+      const body = await t.json<ActivityView & { detail: string; turns: TurnView[] }>(
+        `/api/activities/${g.shortId}`,
+      )
+      expect(body.data.source).toBe('git')
+      expect(body.data.turnCount).toBe(2)
+      expect(body.data.turns.map((x) => x.preview)).toEqual([
+        'aaa11111 feat: 对账任务支持按商户分片',
+        'bbb22222 fix: 分片边界漏了最后一个商户',
+      ])
+      const raw = await t.json<{ turns: { content: string }[] }>(
+        `/api/activities/${g.shortId}/raw?turn=1`,
+      )
+      expect(raw.data.turns[0]?.content).toContain('commit aaa11111\nfeat: 对账任务支持按商户分片')
+      // 列表项也带来源
+      const list = await t.json<ActivityView[]>('/api/activities')
+      expect(list.data.map((x) => x.source).sort()).toEqual(['claude', 'claude', 'claude', 'git'])
+      // 三条会话活动各 2 轮,一条 git 活动 2 条提交
+      const status = await t.json<{ ingest: { rawBySource: Record<string, number> } }>(
+        '/api/status',
+      )
+      expect(status.data.ingest.rawBySource).toEqual({ claude: 6, codex: 0, git: 2 })
     })
 
     it('原文:不给 turn 返回全部轮次,给 turn 只返回那一轮', async () => {

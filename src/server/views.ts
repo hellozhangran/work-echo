@@ -3,7 +3,8 @@
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import type { ApprovalOutcome, PendingApproval } from '../agent/events.js'
 import { type ToolStepPayload, pendingApprovalOf } from '../agent/loop.js'
-import type { Activity, RawRecord, TokenUsage } from '../core/types.js'
+import { commitLine } from '../core/commit.js'
+import type { Activity, RawRecord, Source, TokenUsage } from '../core/types.js'
 import type { IngestStatus } from '../ingest/pipeline.js'
 import type { EmbeddingStatus } from '../retrieval/status.js'
 import type {
@@ -59,7 +60,7 @@ export function activityView(a: Activity): ActivityView {
   }
 }
 
-/** 轮次清单的一项:序号从 1 起,preview 是该轮首行 */
+/** 轮次清单的一项:序号从 1 起,preview 是该轮首行(git 活动里一「轮」是一条提交,preview 是「短哈希 标题」) */
 export interface TurnView {
   turn: number
   timestamp: string
@@ -82,7 +83,10 @@ export function activityDetailView(
     turns: raws.map((r, i) => ({
       turn: i + 1,
       timestamp: r.timestamp.toISOString(),
-      preview: (r.content.split('\n')[0] ?? '').slice(0, PREVIEW_CHARS),
+      preview: (r.source === 'git'
+        ? commitLine(r.content)
+        : (r.content.split('\n')[0] ?? '')
+      ).slice(0, PREVIEW_CHARS),
       chars: r.content.length,
     })),
   }
@@ -258,6 +262,8 @@ export function jobView(j: Job): {
 export function ingestStatusView(s: IngestStatus): {
   lastCollectAt: string | null
   latestDataAt: string | null
+  /** 各来源的原始记录数(claude / codex 是轮数,git 是提交数) */
+  rawBySource: Record<Source, number>
   waiting: number
   recentPending: number
   backfillPending: number
@@ -271,6 +277,7 @@ export function ingestStatusView(s: IngestStatus): {
   return {
     lastCollectAt: iso(s.lastCollectAt),
     latestDataAt: iso(s.latestDataAt),
+    rawBySource: s.rawBySource,
     waiting: s.waiting,
     recentPending: s.recentPending,
     backfillPending: s.backfillPending,

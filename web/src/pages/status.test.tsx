@@ -66,6 +66,11 @@ describe('状态页', () => {
       '向量索引 1,200 / 1,234·qwen3-embedding:0.6b·可用',
     )
 
+    // 原始记录一行:按来源列条数
+    expect(container.querySelector('.note.raw-sources')?.textContent).toBe(
+      '原始记录·claude 5,120 轮·codex 310 轮·git 86 条提交',
+    )
+
     const rows = await waitFor(() => {
       const found = container.querySelectorAll('table.grid tbody tr')
       expect(found).toHaveLength(2)

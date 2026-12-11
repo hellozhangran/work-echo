@@ -253,6 +253,19 @@ button:disabled {
   vertical-align: 1px;
 }
 
+/* 来源标记(只有 git 活动有):等宽小字,保持小写;时间线的标题前与详情页的元信息行共用 */
+.srcmark {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 0 5px;
+  font: 500 10px / 16px var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 3px;
+  vertical-align: 2px;
+}
+
 .tag.hot {
   color: var(--accent);
   border-color: var(--accent);

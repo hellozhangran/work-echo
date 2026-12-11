@@ -985,6 +985,7 @@ describe('pipeline(内存 store + 假时钟)', () => {
     expect(status).toMatchObject({
       lastCollectAt: NOW,
       latestDataAt: new Date(NOW.getTime() - 5 * MIN),
+      rawBySource: { claude: 3, codex: 0, git: 0 },
       waiting: 1,
       recentPending: 1,
       backfillPending: 1,

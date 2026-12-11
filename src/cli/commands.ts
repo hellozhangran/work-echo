@@ -187,6 +187,7 @@ export function formatStatus(s: IngestStatus, opts: { llmRefineOff?: boolean } =
   return [
     `最近一次采集检查: ${s.lastCollectAt !== undefined ? formatTime(s.lastCollectAt) : '从未'}`,
     `最新数据时间:     ${s.latestDataAt !== undefined ? formatTime(s.latestDataAt) : '无'}`,
+    `原始记录: claude ${fmtInt(s.rawBySource.claude)} 轮 | codex ${fmtInt(s.rawBySource.codex)} 轮 | git ${fmtInt(s.rawBySource.git)} 条提交`,
     `等待静置: ${s.waiting} 组 | 近期待提炼: ${s.recentPending} 组 | 待补历史: ${s.backfillPending} 组 | LLM 失败: ${s.llmFailed} 组 | 已完成: ${s.done} 组`,
     `今日用量: ${fmtUsage(s.today)} | 补历史预算: ${budget}`,
     opts.llmRefineOff === true
@@ -205,7 +206,7 @@ export function formatEmbeddingStatus(e: EmbeddingStatus): string {
 }
 
 /**
- * status:打印数据新鲜度、各档组数、今日用量,以及向量索引的覆盖情况(给了 embedding 时)。
+ * status:打印数据新鲜度、各来源的原始记录数、各档组数、今日用量,以及向量索引的覆盖情况(给了 embedding 时)。
  * LLM 提炼被用户关闭时按「没有 LLM」统计各档(与 serve 的实际行为一致)。
  */
 export async function runStatus(

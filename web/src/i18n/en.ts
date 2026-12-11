@@ -135,8 +135,13 @@ export const en: Messages = {
   'activity.byLlm': 'LLM summary',
   'activity.ruleNote':
     'This summary was produced by rules and only carries basics such as the first line of each prompt. An LLM pass adds the full account.',
+  'activity.ruleNoteGit':
+    'This summary was produced by rules and only lists the commit subjects. An LLM pass groups them into what was actually done.',
+  'activity.source.git': 'git',
+  'activity.source.gitTitle': 'From git commits (one repository, one day)',
   'activity.detail': 'Full account',
   'activity.turns': 'Turns · {n}',
+  'activity.commits': 'Commits · {n}',
   'activity.noTurns': 'No conversation turns are linked',
   'activity.chars': '{n} chars',
   'timeline.heading': 'The *Timeline*',
@@ -186,7 +191,10 @@ export const en: Messages = {
   'status.lastCollect': 'last collection check',
   'status.data.title': 'Data',
   'status.data.note':
-    'Counts are in groups, one per session. Groups that are still settling are refined once the conversation has been quiet for a while.',
+    'Counts are in groups: one per session, and one per repository per day of git commits. Groups that are still settling are refined once the conversation (or the commits) has been quiet for a while.',
+  'status.raw.label': 'Raw records',
+  'status.raw.turns': '{n} turns',
+  'status.raw.commits': '{n} commits',
   'status.done': 'Done',
   'status.waiting': 'Settling',
   'status.recentPending': 'To refine',

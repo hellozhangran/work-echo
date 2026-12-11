@@ -72,6 +72,7 @@ export const STATUS: Status = {
   ingest: {
     lastCollectAt: '2026-03-02T09:30:00.000Z',
     latestDataAt: '2026-03-02T09:12:41.000Z',
+    rawBySource: { claude: 5120, codex: 310, git: 86 },
     waiting: 1,
     recentPending: 2,
     backfillPending: 14,

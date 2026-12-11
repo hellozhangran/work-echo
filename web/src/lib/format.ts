@@ -101,6 +101,11 @@ export function isRuleRefined(refinedBy: string): boolean {
   return refinedBy.startsWith('rule:')
 }
 
+/** 是否来自 git 提交的活动(一个仓库一天的提交归纳成的;其余来自 AI 编程会话) */
+export function isGitSource(source: string): boolean {
+  return source === 'git'
+}
+
 /** 截断并加省略号 */
 export function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text

@@ -354,6 +354,8 @@ export interface Store {
   deleteMeta(key: string): Promise<void>
   /** 最新一条 raw 的时间(数据新鲜度) */
   latestRawTimestamp(): Promise<Date | undefined>
+  /** 各来源的原始记录数(会话是轮数,git 是提交数);没有记录的来源为 0 */
+  countRawBySource(): Promise<Record<Source, number>>
   /** 按 id 取 raw(详情页轮次清单 / 原文下钻),时间正序 */
   getRawsByIds(ids: string[]): Promise<RawRecord[]>
   /** 按日期/项目列出活动,时间倒序 */

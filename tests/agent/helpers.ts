@@ -9,6 +9,7 @@ import {
 import type { AgentDeps } from '../../src/agent/loop.js'
 import { DEFAULT_AGENT } from '../../src/config/index.js'
 import type { AgentSettings } from '../../src/config/types.js'
+import { formatCommitContent } from '../../src/core/commit.js'
 import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { Activity } from '../../src/core/types.js'
 import type { LlmModel, StreamCallOptions } from '../../src/llm/index.js'
@@ -165,6 +166,62 @@ export async function seedActivity(
     ...overrides,
   }
   await store.replaceGroupActivities('claude', groupId, hashGroup(raws), [activity])
+  const [saved] = await store.getActivitiesByIds([activity.id])
+  if (saved === undefined) throw new Error('seed 失败')
+  return saved
+}
+
+/**
+ * 写入一条 git 活动(来源 git,一个仓库一天的若干条提交);commits 是 [完整哈希, 标题] 列表,
+ * 返回落库后的活动(带短 id)
+ */
+export async function seedGitActivity(
+  store: Store,
+  groupId: string,
+  overrides: Partial<Activity> = {},
+  commits: [hash: string, subject: string][] = [
+    ['aaa11111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'feat: 对账任务支持按商户分片'],
+    ['bbb22222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'fix: 分片边界漏了最后一个商户'],
+  ],
+): Promise<Activity> {
+  const ts = overrides.timestamp ?? new Date('2026-07-22T10:00:00')
+  const project = overrides.project ?? '/Users/me/code/ledger-service'
+  const raws = commits.map(([hash, subject], i) => {
+    const authoredAt = new Date(ts.getTime() + i * 60_000)
+    return makeRawRecord({
+      source: 'git',
+      sourceId: `${groupId}:${hash}`,
+      groupId,
+      timestamp: authoredAt,
+      project,
+      content: formatCommitContent({
+        hash,
+        authorEmail: 'demo@example.com',
+        authoredAt,
+        subject,
+        body: '',
+        files: [{ path: 'src/reconcile/job.ts', added: 3, deleted: 1 }],
+      }),
+      raw: {},
+    })
+  })
+  for (const r of raws) await store.saveRaw(r)
+  const activity: Activity = {
+    id: `act:git:${groupId}:0`,
+    rawIds: raws.map((r) => r.id),
+    source: 'git',
+    timestamp: ts,
+    project,
+    title: `提交 ${groupId}`,
+    summary: `概要 ${groupId}`,
+    detail: `经过 ${groupId}`,
+    type: 'coding',
+    tags: [],
+    refinedBy: 'llm:deepseek/x+git:v1',
+    refinedAt: ts,
+    ...overrides,
+  }
+  await store.replaceGroupActivities('git', groupId, hashGroup(raws), [activity])
   const [saved] = await store.getActivitiesByIds([activity.id])
   if (saved === undefined) throw new Error('seed 失败')
   return saved

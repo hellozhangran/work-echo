@@ -12,7 +12,7 @@ import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
-import { seedActivity } from './helpers.js'
+import { seedActivity, seedGitActivity } from './helpers.js'
 
 describe('工具', () => {
   let store: Store
@@ -87,6 +87,48 @@ describe('工具', () => {
     const turn = await run('read_raw', { id: a.shortId, turn: 2, maxChars: 100 })
     expect(turn.content).toContain('已截断,还有')
     expect((await run('read_raw', { id: a.shortId, turn: 3 })).content).toContain('只有 2 轮')
+  })
+
+  it('git 活动:检索得到;get_activity 写「提交数」;read_raw 清单是短哈希 + 标题,指定序号返回提交说明与文件列表', async () => {
+    const a = await seedGitActivity(store, 'repo1:2026-07-22', {
+      title: '实现对账任务按商户分片',
+      summary: '加了分片并修了边界',
+    })
+    const hit = await run('search_activities', { query: '分片' })
+    expect(hit.content).toContain(
+      `[act:${a.shortId}] 2026-07-22 ledger-service 实现对账任务按商户分片`,
+    )
+
+    const detail = await run('get_activity', { id: a.shortId })
+    expect(detail.content).toContain('提交数: 2')
+    expect(detail.content).not.toContain('轮次数')
+
+    const list = await run('read_raw', { id: a.shortId })
+    expect(list.content).toBe(
+      [
+        `[act:${a.shortId}] 共 2 个提交(turn 传序号可看该提交的说明与改动文件):`,
+        '1. 2026-07-22 10:00 aaa11111 feat: 对账任务支持按商户分片',
+        '2. 2026-07-22 10:01 bbb22222 fix: 分片边界漏了最后一个商户',
+      ].join('\n'),
+    )
+    expect(list.summary).toBe('2 个提交清单')
+    expect(list.refs).toEqual([a.id])
+
+    const one = await run('read_raw', { id: a.shortId, turn: 2 })
+    expect(one.content).toBe(
+      [
+        `[act:${a.shortId}] 第 2 个提交(2026-07-22 10:01):`,
+        'commit bbb22222',
+        'fix: 分片边界漏了最后一个商户',
+        '',
+        '改动文件(共 1 个,+3 −1):',
+        'src/reconcile/job.ts +3 −1',
+      ].join('\n'),
+    )
+    expect(one.summary).toBe('第 2 个提交的原文')
+    const beyond = await run('read_raw', { id: a.shortId, turn: 3 })
+    expect(beyond.isError).toBe(true)
+    expect(beyond.content).toContain('只有 2 个提交')
   })
 
   it('list_projects:项目名、路径、活动数、最近日期;无数据', async () => {

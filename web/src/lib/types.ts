@@ -20,6 +20,8 @@ export interface TokenUsage {
 export interface IngestStatus {
   lastCollectAt: string | null
   latestDataAt: string | null
+  /** 各来源的原始记录数:claude / codex 是对话轮数,git 是提交数 */
+  rawBySource: { claude: number; codex: number; git: number }
   /** 等待静置的组数 */
   waiting: number
   /** 近期待提炼 */
@@ -105,6 +107,7 @@ export interface Job {
 
 export interface Activity {
   shortId: string
+  /** 来源:claude / codex(会话)或 git(提交) */
   source: string
   timestamp: string
   project: string | null

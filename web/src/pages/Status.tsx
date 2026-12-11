@@ -426,6 +426,16 @@ export function StatusPage(): ReactNode {
             </div>
           </dl>
           <p className="note">{t('status.data.note')}</p>
+          {/* 原始记录一行:按来源列条数(会话是轮数,git 是提交数) */}
+          <p className="note raw-sources">
+            {t('status.raw.label')}
+            <span className="sep">·</span>
+            claude <b>{t('status.raw.turns', { n: formatInt(ingest.rawBySource.claude, lang) })}</b>
+            <span className="sep">·</span>
+            codex <b>{t('status.raw.turns', { n: formatInt(ingest.rawBySource.codex, lang) })}</b>
+            <span className="sep">·</span>
+            git <b>{t('status.raw.commits', { n: formatInt(ingest.rawBySource.git, lang) })}</b>
+          </p>
           {/* 向量索引一行:已覆盖 / 总数 · 模型 · 可用 / 不可用(原因) */}
           <p className="note embedding">
             {t('status.embedding.label')}
