@@ -74,12 +74,13 @@ export function RunView({
 
       {(steps.length > 0 || state.retry !== null) && (
         <ol className="steps" aria-label={t('run.steps')}>
-          {steps.map((step) =>
+          {/* 序号按展示顺序连续编号;真实 seq 含不显示的模型步,会跳号(逐步的真实序号看 trace 页) */}
+          {steps.map((step, i) =>
             step.kind === 'tool' ? (
-              <StepCard key={step.seq} step={step} loadContent={loadStepContent} />
+              <StepCard key={step.seq} step={step} index={i + 1} loadContent={loadStepContent} />
             ) : (
               <li key={step.seq} className="step aside">
-                <span className="step-seq">{String(step.seq).padStart(2, '0')}</span>
+                <span className="step-seq">{String(i + 1).padStart(2, '0')}</span>
                 <span className="step-say">{step.text}</span>
               </li>
             ),

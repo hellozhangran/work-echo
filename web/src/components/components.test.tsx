@@ -78,7 +78,7 @@ describe('StepCard', () => {
   }
 
   it('收起时显示工具名、参数摘要、结果摘要与耗时', () => {
-    renderUi(<StepCard step={step} loadContent={async () => ''} />)
+    renderUi(<StepCard step={step} index={1} loadContent={async () => ''} />)
     const head = screen.getByRole('button')
     expect(head.textContent).toContain('search_activities')
     expect(head.textContent).toContain('query: "退款", limit: 5')
@@ -87,9 +87,17 @@ describe('StepCard', () => {
     expect(head.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('序号显示的是展示顺序(index),不是含模型步的真实 seq;取内容仍用真实 seq', () => {
+    const loadContent = vi.fn(async () => '')
+    const { container } = renderUi(<StepCard step={step} index={1} loadContent={loadContent} />)
+    expect(container.querySelector('.step-seq')?.textContent).toBe('01')
+    fireEvent.click(screen.getByRole('button'))
+    expect(loadContent).toHaveBeenCalledWith(2)
+  })
+
   it('点击展开:显示完整参数,并加载返回内容;再点收起', async () => {
     const loadContent = vi.fn(async () => '[act:3f9a1c07be] 修复退款回调重复入账')
-    renderUi(<StepCard step={step} loadContent={loadContent} />)
+    renderUi(<StepCard step={step} index={1} loadContent={loadContent} />)
     const head = screen.getByRole('button')
     fireEvent.click(head)
     expect(head.getAttribute('aria-expanded')).toBe('true')
@@ -107,6 +115,7 @@ describe('StepCard', () => {
     renderUi(
       <StepCard
         step={step}
+        index={1}
         loadContent={async () => {
           throw new Error('运行不存在')
         }}
@@ -121,6 +130,7 @@ describe('StepCard', () => {
     renderUi(
       <StepCard
         step={{ ...step, pending: true, summary: '', durationMs: null }}
+        index={1}
         loadContent={loadContent}
       />,
     )
@@ -134,6 +144,7 @@ describe('StepCard', () => {
     const { container } = renderUi(
       <StepCard
         step={{ ...step, isError: true, summary: '工具超时' }}
+        index={1}
         loadContent={async () => ''}
       />,
     )
@@ -422,6 +433,47 @@ describe('RunView', () => {
     })
     renderUi(<RunView state={retrying} {...props} />)
     expect(screen.getByText(/重试中\(第 2 次\)/)).toBeTruthy()
+  })
+
+  it('步骤序号按展示顺序连续编号(01、02…),不跟着含模型步的 seq 跳号;展开取内容用真实 seq', () => {
+    const usage = { inputTokens: 1, outputTokens: 1, costUsd: 0, durationMs: 1 }
+    const tool = (seq: number, name: string) => ({
+      seq,
+      kind: 'tool' as const,
+      toolCallId: `c${seq}`,
+      name,
+      args: {},
+      isError: false,
+      summary: '',
+      refs: [],
+      ...usage,
+    })
+    const loadStepContent = vi.fn(async () => '')
+    const state = stateOf(
+      snapshot({
+        steps: [
+          // 只调工具、没说话的模型步不显示
+          { seq: 1, kind: 'model', text: '', ...usage },
+          tool(2, 'search_activities'),
+          { seq: 3, kind: 'model', text: '再看一下详情', ...usage },
+          tool(4, 'get_activity'),
+        ],
+        pendingToolCall: { stepSeq: 6, toolCallId: 'c6', name: 'get_raw', args: {} },
+      }),
+      { type: 'model.retry', runId: 'r1', attempt: 2, error: '503' },
+    )
+    const { container } = renderUi(
+      <RunView state={state} {...props} loadStepContent={loadStepContent} />,
+    )
+    const numbers = [...container.querySelectorAll('.step-seq')].map((el) => el.textContent)
+    // 工具、旁白、工具、进行中的工具,最后是重试提示(不占序号)
+    expect(numbers).toEqual(['01', '02', '03', '04', '··'])
+    const items = [...container.querySelectorAll('ol.steps > li')].map((li) => li.textContent)
+    expect(items[1]).toContain('再看一下详情')
+    expect(items[2]).toContain('get_activity')
+
+    fireEvent.click(screen.getByRole('button', { name: /get_activity/ }))
+    expect(loadStepContent).toHaveBeenCalledWith(4)
   })
 
   it('说了话又接着调工具的模型步显示为旁白', () => {

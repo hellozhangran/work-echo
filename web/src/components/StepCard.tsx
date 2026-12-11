@@ -6,6 +6,8 @@ import type { ToolStepState } from '../lib/run-reducer.js'
 
 export interface StepCardProps {
   step: ToolStepState
+  /** 展示序号:在对话页步骤流里排第几(从 1 起,连续);真实的 step.seq 含模型步,会跳号,只用来取内容 */
+  index: number
   /** 取这一步的完整返回内容(展开时才调用) */
   loadContent: (seq: number) => Promise<string>
 }
@@ -20,7 +22,7 @@ type Content =
  * 工具调用卡片:一行等宽的 `工具名(参数摘要)`,右侧是结果摘要与耗时;点击展开看完整参数与返回内容。
  * 进行中显示「运行中」,出错的用强调色并带文字标记(不只靠颜色)。
  */
-export function StepCard({ step, loadContent }: StepCardProps): ReactNode {
+export function StepCard({ step, index, loadContent }: StepCardProps): ReactNode {
   const { t } = useT()
   const [open, setOpen] = useState(false)
   const [content, setContent] = useState<Content>({ state: 'idle' })
@@ -50,7 +52,7 @@ export function StepCard({ step, loadContent }: StepCardProps): ReactNode {
         aria-controls={bodyId}
         onClick={toggle}
       >
-        <span className="step-seq">{String(step.seq).padStart(2, '0')}</span>
+        <span className="step-seq">{String(index).padStart(2, '0')}</span>
         <span className="step-call">
           <b>{step.name}</b>({summarizeArgs(step.args)})
         </span>
