@@ -1,5 +1,8 @@
 # 设计:TUI 交互查阅界面
 
+> **已废弃(2026-12-11)**:定位升级为工作记忆 Agent 后,TUI 已删除,查阅改由 Web 前端承担。
+> 见 [ADR 0004](../../design/decisions/0004-work-memory-agent-handwritten-loop.md)、[ADR 0005](../../design/decisions/0005-service-and-event-protocol.md)。本 spec 仅作历史记录。
+
 > 承接同目录 requirements.md。
 
 ## 思路

@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Changed(2026-12-11,M0:定位升级为工作记忆 Agent)
+- 定位从"采集 → 提炼 → CLI 查阅"升级为开发者工作记忆 Agent(ADR 0004~0008),
+  docs 按新定位改写:vision / requirements / roadmap(P0/P1/P2)/ architecture,
+  完整技术方案见 `docs/design/agent-memory-plan.html`。
+- 目录调整:`src/collectors`、`src/refiner` 迁入 `src/ingest/`,测试与 fixtures 迁入 `tests/ingest/`。
+- `wecho` 无参数改为打印帮助。
+
+### Added(2026-12-11,M0)
+- `src/llm/` LLM 配置层:provider 注册表(anthropic / deepseek)+ chat / batch 两档模型;
+  解析优先级 `--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` > 默认。
+  `--model` 指定的 provider 无 key 直接报错;env / config 的无 key 回退并提示。
+- refiner 改从 batch 档取模型,`refine --model` 映射到 batch 档。
+
+### Removed(2026-12-11,M0)
+- TUI(spec 0005 废弃)、`@earendil-works/pi-tui` 依赖、空目录 `src/daemon` `src/ipc` `src/agent`。
+
 ### Changed(2026-07-23,详情层修订 spec 0006)
 - Activity 增加 detail(完整经过):详情页此前只是列表信息重复,零增量;
   现在四层信息结构 title / summary / detail / 原文下钻各司其职。

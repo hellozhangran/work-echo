@@ -1,0 +1,552 @@
+<!doctype html>
+<!--
+  技术方案 HTML 模板 · tech-design-html skill
+  用法:复制本文件 → 改 title/header → 用下面的组件填充 main → mermaid 图先用 mmdc 验证再嵌入。
+  组件速查见同目录 reference.md。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>work-echo · 开发者工作记忆 Agent 技术方案</title>
+  <style>
+    :root {
+      --bg: #f8faf7;
+      --surface: #ffffff;
+      --ink: #17202e;
+      --muted: #667085;
+      --line: #d8ded5;
+      --soft: #eef3ea;
+      --blue: #2563eb;
+      --teal: #0f766e;
+      --green: #16803c;
+      --amber: #b45309;
+      --red: #c62828;
+      --violet: #6d28d9;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.64;
+    }
+
+    header {
+      padding: 34px 44px 24px;
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+    }
+
+    main {
+      width: min(1420px, calc(100vw - 48px));
+      margin: 0 auto;
+      padding: 28px 0 76px;
+    }
+
+    h1 { margin: 0 0 10px; font-size: 32px; line-height: 1.2; }
+    h2 {
+      margin: 42px 0 16px;
+      padding-left: 12px;
+      border-left: 4px solid var(--teal);
+      font-size: 24px;
+    }
+    h3 { margin: 22px 0 10px; font-size: 18px; }
+    p { margin: 8px 0 12px; }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: #1d4ed8;
+      background: #eef2ff;
+      border: 1px solid #dbe4ff;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 0.92em;
+    }
+
+    pre.code {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+      margin: 12px 0 22px;
+      tab-size: 2;
+    }
+    pre.code .c { color: #7c8aa5; }  /* 注释 */
+    pre.code .k { color: #93c5fd; }  /* 关键字 */
+    pre.code .s { color: #86efac; }  /* 字符串/值 */
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      margin: 14px 0 22px;
+      font-size: 14px;
+    }
+    th, td { border: 1px solid var(--line); padding: 10px 12px; text-align: left; vertical-align: top; }
+    th { background: var(--soft); font-weight: 700; }
+
+    .meta { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 14px; }
+
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; }
+    .panel h3 { margin-top: 0; }
+
+    .badge {
+      display: inline-flex; align-items: center; min-height: 24px;
+      border-radius: 999px; padding: 2px 9px; color: #fff; background: var(--blue);
+      font-size: 12px; font-weight: 700; white-space: nowrap;
+    }
+    .badge.teal { background: var(--teal); }
+    .badge.green { background: var(--green); }
+    .badge.amber { background: var(--amber); }
+    .badge.red { background: var(--red); }
+    .badge.violet { background: var(--violet); }
+    .badge.gray { background: #64748b; }
+
+    .diagram {
+      background: #fff; border: 1px solid var(--line); border-radius: 8px;
+      padding: 16px; overflow-x: auto; margin: 12px 0 24px;
+    }
+    .diagram .mermaid { min-width: 760px; text-align: center; }
+
+    .note {
+      margin: 12px 0 18px; padding: 12px 14px;
+      border-left: 4px solid var(--amber); border-radius: 8px;
+      background: #fff7ed; color: #3b2a16;
+    }
+    .ok-note { border-left-color: var(--green); background: #f0fdf4; color: #17321f; }
+    .risk-note { border-left-color: var(--red); background: #fef2f2; color: #3c1515; }
+
+    .source-list { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+    ul.tight { margin: 8px 0 14px; padding-left: 20px; }
+    ul.tight li { margin: 4px 0; }
+
+    @media (max-width: 1100px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .two-col { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 720px) {
+      header { padding: 24px 20px 18px; }
+      main { width: min(100% - 28px, 1420px); }
+      .grid { grid-template-columns: 1fr; }
+      h1 { font-size: 26px; }
+      h2 { font-size: 21px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>work-echo · 开发者工作记忆 Agent 技术方案</h1>
+    <div class="meta">
+      <span>生成日期：2026-12-11</span>
+      <span>范围：从「session 采集 → 提炼 → CLI 查阅」升级为可对话、可被其他 Agent 调用的工作记忆 Agent</span>
+      <span>依据：work-echo 现有代码 + 本轮方案讨论已定决策</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="note ok-note">
+      核心结论：保留数据管道（采集 / 提炼 / 存储），在其上新建 <strong>手写 Agent Loop + 检索与记忆 + Evals + 本地服务（HTTP+SSE）</strong> 四个核心层；渲染层可替换，P0 先做 Web 页面，P2 再套 mygo 原生壳。P0 约 2 周，交付一个能屏幕共享演示的面试 Demo。
+    </div>
+
+    <section class="grid">
+      <article class="panel">
+        <h3>新定位</h3>
+        <p><span class="badge teal">工作记忆 Agent</span></p>
+        <p>用对话回忆、追溯、整理自己做过的事；也通过 MCP 给 Claude Code / Codex 调用。</p>
+      </article>
+      <article class="panel">
+        <h3>核心层优先</h3>
+        <p><span class="badge violet">Loop · Memory · Eval</span></p>
+        <p>面试考点都在核心层；UI 只消费统一事件协议，随时可换。</p>
+      </article>
+      <article class="panel">
+        <h3>老代码取舍</h3>
+        <p><span class="badge green">留管道</span> <span class="badge red">删 TUI</span></p>
+        <p>约 1100 行数据管道保留迁入 <code>ingest/</code>，TUI 等约 1000 行删除或重写。</p>
+      </article>
+      <article class="panel">
+        <h3>节奏</h3>
+        <p><span class="badge amber">P0 ≈ 2 周</span></p>
+        <p>M0 清理 → M1 Ingest → M2 检索 → M3 Agent → M4 Server → M5 Web → M6 Eval。</p>
+      </article>
+    </section>
+
+    <h2>1. 定位与用户场景</h2>
+    <table>
+      <thead><tr><th>场景</th><th>示例提问</th><th>考验的能力</th></tr></thead>
+      <tbody>
+        <tr><td>回忆</td><td>上周我都干了啥？12 月 3 号做了什么？</td><td>按时间筛选、汇总</td></tr>
+        <tr><td>追溯</td><td>R2 计费那块我折腾过哪些？当时为啥这么定？怎么解决的？</td><td>跨 session / 多天多步检索、带引用作答</td></tr>
+        <tr><td>产出</td><td>把这周写成日报；把支付防重经历整理成英文面试讲稿（STAR）</td><td>长文组织、写操作（P1，需人工确认）</td></tr>
+        <tr><td>被 Agent 调用</td><td>Claude Code 新会话：这个仓库我上次做到哪了？</td><td>MCP 暴露工具（P1）</td></tr>
+      </tbody>
+    </table>
+
+    <h2>2. 总体架构</h2>
+    <div class="diagram">
+      <pre class="mermaid">
+flowchart TD
+  subgraph Clients["客户端（只消费事件协议）"]
+    WEB["Web UI · React+Vite（P0）"]
+    MYGO["mygo 原生壳（P2）"]
+    CLI["CLI · serve / setup / ask"]
+    MCPC["Claude Code / Codex（P1 · MCP）"]
+  end
+  subgraph Service["wecho serve · 本地 Node 服务"]
+    SRV["server/ · Hono HTTP + SSE"]
+    AG["agent/ · 手写 Loop · 熔断 · 恢复"]
+    TOOLS["tools · 只读工具（P0）· 写工具+HITL（P1）"]
+    MEM["memory/ · 会话压缩 · 长期事实（P1）"]
+    RET["retrieval/ · FTS5 + 向量（P1）+ RRF"]
+    LLM["llm/ · provider 注册表 · chat / batch 分档"]
+    ING["ingest/ · collectors + refiner + 调度"]
+  end
+  STORE[("store/ · SQLite")]
+  OLL["Ollama · qwen3-embedding:0.6b"]
+  EV["evals/ · Golden Dataset · 打分 · 报告"]
+  WEB --> SRV
+  MYGO --> SRV
+  CLI --> SRV
+  MCPC -->|"stdio"| TOOLS
+  SRV --> AG
+  AG --> TOOLS
+  AG --> MEM
+  AG --> LLM
+  TOOLS --> RET
+  TOOLS --> ING
+  ING --> LLM
+  RET --> OLL
+  RET --> STORE
+  MEM --> STORE
+  ING --> STORE
+  AG --> STORE
+  EV --> AG
+      </pre>
+    </div>
+    <ul class="tight">
+      <li>依赖只能自上而下；<code>core/</code> 不依赖任何层；<code>agent/</code> 只认工具接口，不直接写 SQL。</li>
+      <li>所有客户端（Web / mygo / CLI）只消费同一套 HTTP + SSE 事件协议；MCP 走 stdio 直接复用只读工具。</li>
+      <li><code>evals/</code> 独立运行：Golden Dataset → 驱动 Agent → 打分 → 报告。</li>
+    </ul>
+
+    <h2>3. 老代码取舍</h2>
+    <table>
+      <thead><tr><th>处理</th><th>模块</th><th>理由</th></tr></thead>
+      <tbody>
+        <tr><td><span class="badge green">保留并迁移</span></td><td><code>collectors/</code> → <code>ingest/collectors/</code></td><td>Claude/Codex jsonl 解析踩坑沉淀（子代理/元消息过滤、斜杠命令归一化、大事件裁剪）+ fixtures 测试；增量方式由 mtime 改为文件游标。</td></tr>
+        <tr><td><span class="badge green">保留并迁移</span></td><td><code>refiner/</code> → <code>ingest/refiner/</code></td><td>session 粒度提炼、强制 toolChoice、调好的 prompt；<code>RuleRefiner</code> 正好作降级兜底。provider 表抽到 <code>llm/</code>。</td></tr>
+        <tr><td><span class="badge green">保留扩展</span></td><td><code>core/</code> <code>store/</code> <code>config/</code></td><td>RawRecord / Activity 模型合理，Activity 即长期记忆单元；表结构与迁移机制可用，往上加表。</td></tr>
+        <tr><td><span class="badge green">保留</span></td><td>工程底座</td><td>Biome / Vitest（覆盖率 80%）/ Lefthook / CI / docs 体系。</td></tr>
+        <tr><td><span class="badge red">删除</span></td><td><code>tui/</code>、空的 <code>daemon/</code> <code>ipc/</code> <code>agent/</code>、<code>pi-tui</code> 依赖</td><td>新 UI 走 HTML，TUI 不消费事件协议，留着拖维护。</td></tr>
+        <tr><td><span class="badge amber">重写</span></td><td><code>cli/</code> <code>index.ts</code></td><td>编排下沉到服务层；CLI 变薄入口：<code>serve</code> / <code>setup</code> / <code>ask</code>。</td></tr>
+        <tr><td><span class="badge violet">新增</span></td><td><code>llm/</code> <code>server/</code> <code>agent/</code> <code>memory/</code> <code>retrieval/</code> <code>web/</code> <code>evals/</code></td><td>新架构核心层。</td></tr>
+      </tbody>
+    </table>
+    <pre class="code">src/
+├── core/        <span class="c"># 领域模型（保留）</span>
+├── store/       <span class="c"># SQLite（保留 + 新表）</span>
+├── config/      <span class="c"># 配置 + 数据目录 ~/.wecho/</span>
+├── llm/         <span class="c"># 新：provider 注册表 + 按用途分档</span>
+├── ingest/
+│   ├── collectors/  <span class="c"># 迁入</span>
+│   ├── refiner/     <span class="c"># 迁入</span>
+│   └── pipeline     <span class="c"># 新：setup / 持续采集 / 按需提炼共用编排</span>
+├── retrieval/   <span class="c"># 新：FTS5 + 向量 + RRF</span>
+├── memory/      <span class="c"># 新：会话压缩 + 长期事实</span>
+├── agent/       <span class="c"># 新：手写 Loop + tools</span>
+├── server/      <span class="c"># 新：Hono HTTP + SSE</span>
+└── cli/         <span class="c"># 重写：serve / setup / ask</span>
+web/             <span class="c"># 新：React + Vite</span>
+evals/           <span class="c"># 新：数据集 + runner + 报告（真实数据 gitignore）</span></pre>
+
+    <h2>4. 模块设计</h2>
+
+    <h3>4.1 Ingest 数据管道：Setup 与持续采集</h3>
+    <div class="diagram">
+      <pre class="mermaid">
+flowchart LR
+  subgraph Setup["Setup 首次回溯"]
+    S1["采集最近 90 天 raw<br/>本地读文件 零成本"] --> S2["预估提炼成本<br/>用户确认"]
+    S2 --> S3["立即提炼最近 7 天<br/>从新到旧 限并发"]
+  end
+  subgraph Live["持续采集 serve 常驻"]
+    L1["监听文件变化<br/>+ 定时兜底"] --> L2["按文件游标<br/>只读新增"]
+    L2 --> L3{"session 静置<br/>30 分钟?"}
+    L3 -->|"否"| L1
+    L3 -->|"是"| L4["提炼"]
+  end
+  S3 --> ACT[("activities")]
+  L4 --> ACT
+  OLD["7 天以前 只有 raw"] --> B1["后台补历史<br/>便宜模型 每日预算"]
+  OLD --> B2["Agent 命中时<br/>按需提炼"]
+  B1 --> ACT
+  B2 --> ACT
+  ACT --> EMB["FTS 索引 / 向量 P1"]
+      </pre>
+    </div>
+    <div class="two-col">
+      <div class="panel">
+        <h3>Setup（首次回溯）</h3>
+        <ul class="tight">
+          <li>raw 采集最近 90 天（本地读文件，零成本）。</li>
+          <li><strong>默认只立即提炼最近 7 天</strong>，跑前给出 session 数 / token / 费用预估，用户确认。</li>
+          <li>从新到旧、限并发；中断后靠 group hash 自动续跑。</li>
+          <li>进度经 <code>job.progress</code> 事件推到页面。</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3>持续采集（serve 常驻）</h3>
+        <ul class="tight">
+          <li>监听 <code>~/.claude/projects</code>、<code>~/.codex/sessions</code> 变化 + 定时兜底。</li>
+          <li>新增 <code>file_cursors</code> 按文件记录已读位置，只读增量。</li>
+          <li><strong>session 静置 30 分钟后才提炼</strong>，避免进行中的 session 反复重提炼烧钱。</li>
+          <li>页面显示「数据更新到几点」，Agent 也知道数据新鲜度。</li>
+        </ul>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>本机实测</th><th>session 数</th><th>原始大小</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>7 天</td><td>49</td><td>619MB</td><td rowspan="3">提炼时单 session 输入封顶 4 万字符，成本有上限：90 天约 400 万 token，Haiku 约 4～5 美元、DeepSeek 不到 1 美元；瓶颈是串行耗时（1 小时以上），故默认 7 天 + 降级。</td></tr>
+        <tr><td>30 天</td><td>200</td><td>1.9GB</td></tr>
+        <tr><td>90 天</td><td>256</td><td>2.2GB</td></tr>
+      </tbody>
+    </table>
+    <div class="note">降级三档：① 7 天外只存 raw，后台用便宜模型 + 每日 token 上限慢慢补；② Agent 检索命中未提炼 session 时现场按需提炼（计入本次 run 预算）；③ 无 key 或超预算退回 <code>RuleRefiner</code>，保证至少可查。</div>
+
+    <h3>4.2 存储（在 raw_records + activities 之上新增）</h3>
+    <table>
+      <thead><tr><th>表</th><th>用途</th><th>阶段</th></tr></thead>
+      <tbody>
+        <tr><td><code>activities_fts</code></td><td>FTS5 全文索引，trigram 分词，中文可搜</td><td>P0</td></tr>
+        <tr><td><code>chat_sessions</code> / <code>messages</code></td><td>对话会话，可续</td><td>P0</td></tr>
+        <tr><td><code>runs</code> / <code>steps</code></td><td>每次 Agent 运行与每一步（模型调用 / 工具调用 / usage）；<strong>同时是 trace 与断点恢复的数据源</strong></td><td>P0</td></tr>
+        <tr><td><code>file_cursors</code> / <code>jobs</code></td><td>采集游标、后台任务状态</td><td>P0</td></tr>
+        <tr><td><code>activity_vec</code></td><td>sqlite-vec 向量表</td><td>P1</td></tr>
+        <tr><td><code>memories</code></td><td>长期事实记忆（如「R2 = 实时视频通话」）</td><td>P1</td></tr>
+      </tbody>
+    </table>
+
+    <h3>4.3 Agent Loop（手写）</h3>
+    <div class="diagram">
+      <pre class="mermaid">
+stateDiagram-v2
+  [*] --> running
+  running --> running: 工具调用 结果回填 继续
+  running --> completed: 无工具调用 输出带引用答案
+  running --> failed: 重试耗尽
+  running --> aborted: 用户中断
+  running --> budget_exceeded: 步数 token 成本超限 或死循环
+  running --> waiting_approval: 写操作需确认（P1）
+  waiting_approval --> running: 确认 拒绝 修改
+  completed --> [*]
+  failed --> [*]
+  aborted --> [*]
+  budget_exceeded --> [*]
+      </pre>
+    </div>
+    <ul class="tight">
+      <li><strong>循环</strong>：组装上下文 → pi-ai 流式调用 chat 档模型 → 有工具调用则执行并回填 → 继续；无工具调用即最终答案。pi-ai 只当模型调用层，不用 pi-agent-core。</li>
+      <li><strong>结构化约束</strong>：工具参数 typebox schema 校验，失败把错误回传模型自我修正。</li>
+      <li><strong>重试</strong>：模型调用失败指数退避重试。</li>
+      <li><strong>熔断</strong>：最大步数 / token 预算 / 成本预算任一超限即停；同工具同参数第二次调用视为死循环拦截。</li>
+      <li><strong>中断</strong>：AbortSignal，前端可随时停。</li>
+      <li><strong>持久化与恢复</strong>：每步落库，进程重启可从 <code>steps</code> 重建上下文继续。</li>
+      <li><strong>引用</strong>：答案结论必须标 <code>[[act:&lt;id&gt;]]</code>，前端渲染为可点链接，eval 据此做确定性校验。</li>
+      <li><strong>可测</strong>：pi-ai 自带 faux provider 模拟模型，重试 / 熔断 / 死循环等分支写确定性单测。</li>
+    </ul>
+
+    <h3>4.4 工具集</h3>
+    <table>
+      <thead><tr><th>工具</th><th>作用</th><th>阶段</th></tr></thead>
+      <tbody>
+        <tr><td><code>search_activities(query, dateRange?, project?)</code></td><td>关键词（P1 起混合）检索</td><td>P0</td></tr>
+        <tr><td><code>list_activities(dateRange, project?)</code></td><td>按时间 / 项目列出</td><td>P0</td></tr>
+        <tr><td><code>get_activity(id)</code></td><td>详情 + 轮次清单</td><td>P0</td></tr>
+        <tr><td><code>read_raw(activityId | groupId, range?)</code></td><td>原文下钻（截断）</td><td>P0</td></tr>
+        <tr><td><code>list_projects()</code></td><td>项目清单</td><td>P0</td></tr>
+        <tr><td><code>refine_on_demand(groupId)</code></td><td>现场提炼未提炼 session（只写派生数据）</td><td>P0</td></tr>
+        <tr><td><code>run_collect_refine</code> / <code>write_report</code> / <code>remember</code></td><td>写操作，需人工确认（HITL）</td><td>P1</td></tr>
+      </tbody>
+    </table>
+    <p>工具结果统一截断，并告知模型「还有多少未显示」，控制上下文体积。</p>
+
+    <h3>4.5 Context 与 Memory</h3>
+    <div class="two-col">
+      <div class="panel"><h3>短期（P0）</h3><ul class="tight"><li>会话历史超阈值时，用 batch 档模型把旧轮次压成摘要（Compaction），保留最近 K 轮原文。</li></ul></div>
+      <div class="panel"><h3>长期（P1）</h3><ul class="tight"><li>工作数据本身：Activity。</li><li>用户事实记忆：Agent 提议 → 用户确认 → 写入 <code>memories</code> → 注入 system prompt。</li></ul></div>
+    </div>
+
+    <h3>4.6 检索</h3>
+    <ul class="tight">
+      <li>P0：SQLite FTS5（trigram 分词）关键词检索。</li>
+      <li>P1：本地 Ollama <code>qwen3-embedding:0.6b</code>（约 640MB）生成向量 → sqlite-vec → 与关键词结果 RRF 融合，可选 Rerank。</li>
+      <li>Embedder 是接口，可换 API；Ollama 不可用时自动退回纯关键词。</li>
+    </ul>
+
+    <h3>4.7 LLM 配置层（<code>src/llm/</code>）</h3>
+    <table>
+      <thead><tr><th>用途（role）</th><th>默认</th><th>备选</th><th>用在哪</th></tr></thead>
+      <tbody>
+        <tr><td><code>chat</code></td><td>Anthropic Sonnet</td><td>DeepSeek</td><td>Agent 对话：多步工具调用，离不开模型</td></tr>
+        <tr><td><code>batch</code></td><td>Anthropic Haiku</td><td>DeepSeek</td><td>提炼、会话压缩；无 key 时提炼退回 RuleRefiner</td></tr>
+        <tr><td><code>judge</code>（P1）</td><td>待定</td><td>—</td><td>LLM-as-Judge 评测</td></tr>
+      </tbody>
+    </table>
+    <ul class="tight">
+      <li>Provider 注册表：每家一项（pi-ai 工厂 + key 环境变量），接新厂商只加一项。</li>
+      <li>解析优先级：环境变量 <code>WECHO_CHAT_MODEL</code> / <code>WECHO_BATCH_MODEL</code> &gt; <code>~/.wecho/config.json</code> &gt; 默认值；所配 provider 无 key 时按注册表找有 key 的。</li>
+      <li>调用方只按 role 取模型，不感知厂商。Embedding 不走此层（本地 Ollama，独立接口）。</li>
+    </ul>
+
+    <h3>4.8 Server 与统一事件协议</h3>
+    <div class="diagram">
+      <pre class="mermaid">
+sequenceDiagram
+  participant U as Web UI
+  participant S as server
+  participant A as Agent Loop
+  participant M as LLM chat 档
+  participant T as Tools
+  participant D as SQLite
+  U->>S: POST 发送消息
+  S->>A: 创建 run
+  S-->>U: 返回 runId
+  U->>S: GET runs 事件流 SSE
+  A-->>U: run.started
+  A->>M: 组装上下文 流式调用
+  M-->>U: text.delta
+  M->>A: 要调用 search_activities
+  A-->>U: tool.call
+  A->>T: 执行工具
+  T->>D: 检索
+  T->>A: 截断后的结果
+  A-->>U: tool.result
+  A->>D: 本步落库 trace 与恢复点
+  A->>M: 继续下一步
+  M->>A: 最终答案 带 act 引用
+  A-->>U: run.completed 答案与引用列表
+      </pre>
+    </div>
+    <table>
+      <thead><tr><th>接口</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>POST /chat/sessions/:id/messages</code></td><td>发消息，返回 runId</td></tr>
+        <tr><td><code>GET /runs/:id/events</code></td><td>SSE 事件流；断线可从 <code>steps</code> 回放</td></tr>
+        <tr><td><code>POST /runs/:id/abort</code></td><td>中断</td></tr>
+        <tr><td>活动 / 项目 / 原文 / setup / jobs 查询</td><td>Timeline、详情、Setup 页面用</td></tr>
+      </tbody>
+    </table>
+    <p>事件：<code>run.started</code> · <code>text.delta</code> · <code>tool.call</code> · <code>tool.result</code> · <code>step.usage</code> · <code>run.completed</code>（答案 + 引用列表）· <code>run.failed</code> · <code>job.progress</code> · P1 <code>approval.required</code>。</p>
+
+    <h3>4.9 Web UI（P0）</h3>
+    <ul class="tight">
+      <li>React + Vite + TS；视觉沿用 作者自有文档站 编辑风（衬线标题、细线、等宽元信息）。</li>
+      <li>页面：<strong>Chat</strong>（流式、工具调用卡片、引用可点、可中断）· <strong>Timeline</strong>（按天 / 项目分组）· <strong>Activity 详情</strong>（下钻原文）· <strong>Setup / 同步状态</strong> · <strong>Trace</strong>（步骤、token、耗时、成本）。</li>
+      <li>界面中英双语（字典文件，默认跟随系统 / 浏览器）；数据内容不翻译，Agent 回答跟随提问语言。</li>
+    </ul>
+
+    <h3>4.10 Evals 与 Trace</h3>
+    <table>
+      <thead><tr><th>层</th><th>方法</th><th>阶段</th></tr></thead>
+      <tbody>
+        <tr><td>数据集</td><td>Golden Dataset（JSONL：问题 + 期望命中 activity + 关键事实）；公开仓库另附虚构演示数据集</td><td>P0</td></tr>
+        <tr><td>检索层</td><td>Recall@k、MRR</td><td>P0</td></tr>
+        <tr><td>端到端 · 确定性</td><td>引用 ID 存在且出自本次检索；日期 / 项目不编错</td><td>P0</td></tr>
+        <tr><td>端到端 · 语义</td><td>LLM-as-Judge：事实正确性、完整度</td><td>P1</td></tr>
+        <tr><td>回归</td><td>报告带模型 / prompt 版本 / git sha，两次报告对比</td><td>P0 出报告，P1 对比</td></tr>
+        <tr><td>Trace</td><td>runs / steps 落库，页面查看；可选接 Langfuse</td><td>P0</td></tr>
+      </tbody>
+    </table>
+    <div class="note risk-note"><strong>隐私边界</strong>：session 里大量公司内容。真实数据库、Golden Dataset、trace、eval 报告只留本机（gitignore）；仓库只放虚构演示数据，面试官 clone 即可跑。</div>
+
+    <h2>5. 分期与里程碑</h2>
+    <table>
+      <thead><tr><th>里程碑</th><th>内容</th><th>估时</th></tr></thead>
+      <tbody>
+        <tr><td>M0 清理与基线</td><td>提交 spec 0006 基线；删 TUI / 空目录 / pi-tui；collectors、refiner 迁入 <code>ingest/</code>；抽 <code>llm/</code> 配置层；按新定位改写 docs + 新增 ADR</td><td>1 天</td></tr>
+        <tr><td>M1 Ingest</td><td>pipeline 下沉、文件游标、setup（7 天档）、持续采集 + 静置、分档降级、job 进度</td><td>2 天</td></tr>
+        <tr><td>M2 检索</td><td>FTS5 trigram + search 工具</td><td>0.5 天</td></tr>
+        <tr><td>M3 Agent</td><td>Loop、只读工具、熔断、持久化恢复、会话压缩、trace、<code>wecho ask</code></td><td>3 天</td></tr>
+        <tr><td>M4 Server</td><td>Hono API、SSE 事件协议、断线回放</td><td>1 天</td></tr>
+        <tr><td>M5 Web</td><td>Chat / Timeline / 详情 / Setup / Trace，中英双语</td><td>3 天</td></tr>
+        <tr><td>M6 Eval</td><td>演示数据集、Golden Dataset、检索层 + 确定性断言评测、报告</td><td>2 天</td></tr>
+      </tbody>
+    </table>
+    <div class="two-col">
+      <div class="panel"><h3><span class="badge violet">P1</span> 补齐全部考点</h3><ul class="tight"><li>MCP server（stdio）</li><li>向量混合检索 + 长期事实记忆</li><li>写操作工具 + HITL（<code>waiting_approval</code> 断点恢复）</li><li>LLM-as-Judge + 回归对比</li><li>后台补历史</li></ul></div>
+      <div class="panel"><h3><span class="badge gray">P2</span> 产品化</h3><ul class="tight"><li>mygo 原生壳（webview 模式，复用 Web 前端）</li><li>git 提交采集</li><li>英文 README（主）+ <code>README.zh-CN.md</code></li><li>英文面试讲稿</li></ul></div>
+    </div>
+
+    <h2>6. 已定决策</h2>
+    <table>
+      <thead><tr><th>决策</th><th>结论</th></tr></thead>
+      <tbody>
+        <tr><td>重点</td><td>先做底层核心（Loop / Memory / Eval / 服务），渲染层可替换</td></tr>
+        <tr><td>Agent Loop</td><td>自己手写，pi-ai 只当模型调用层</td></tr>
+        <tr><td>UI 路线</td><td>P0 Web（React + Vite），P2 mygo webview 壳；不选 SwiftUI</td></tr>
+        <tr><td>模型分档</td><td>对话 Sonnet、批量 Haiku，DeepSeek 共同备选；LLM 配置独立成层</td></tr>
+        <tr><td>Embedding</td><td>本地 Ollama <code>qwen3-embedding:0.6b</code>，接口可替换</td></tr>
+        <tr><td>语言</td><td>界面中英双语；README 英文为主 + 中文版；内容随用户数据</td></tr>
+        <tr><td>写操作 / HITL</td><td>放 P1，P0 只读</td></tr>
+        <tr><td>Setup 范围</td><td>raw 90 天，默认立即提炼 7 天，其余降级</td></tr>
+        <tr><td>老代码</td><td>留管道，删 TUI，重写 CLI</td></tr>
+        <tr><td>数据隐私</td><td>仓库只放虚构演示数据，真实数据只留本机</td></tr>
+        <tr><td>协作方式</td><td>work-echo-8a 出方案 + review，执行者 work-echo-02 写代码</td></tr>
+      </tbody>
+    </table>
+
+    <h2>7. 开放问题</h2>
+    <ul class="tight">
+      <li>session 静置时长：方案按 30 分钟写，可配置，待确认。</li>
+      <li><code>judge</code> 档用哪个模型（P1 再定）。</li>
+      <li>仓库目前无 remote，何时推 GitHub、仓库名与公开时机。</li>
+    </ul>
+
+    <h2>8. 当前进展</h2>
+    <div class="note">M0 已拆为两段：先「提交基线 + 删除清理 + 目录迁移」并 commit（已派给 work-echo-02），review 通过后再做 LLM 配置层与文档改写。</div>
+
+    <h2>9. 代码依据</h2>
+    <ul class="source-list">
+      <li><code>src/collectors/claude.ts</code>：jsonl 解析、轮次切分、mtime 粗过滤增量（:175）。</li>
+      <li><code>src/refiner/llm.ts</code>：PROVIDERS 写死（:21）、输入上限 <code>MAX_LLM_INPUT_CHARS</code> = 40k、强制工具调用。</li>
+      <li><code>src/refiner/rule.ts</code>：无 LLM 兜底提炼。</li>
+      <li><code>src/store/sqlite.ts</code> / <code>src/store/types.ts</code>：两表 schema、迁移、按组替换活动。</li>
+      <li><code>src/cli/commands.ts</code>：串行 refine 编排（待下沉）。</li>
+      <li><code>docs/design/decisions/0001~0003</code>：raw/refined 双层、better-sqlite3、session 粒度提炼。</li>
+    </ul>
+  </main>
+
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({
+      startOnLoad: true,
+      securityLevel: "strict",
+      theme: "base",
+      themeVariables: {
+        fontFamily: "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+        primaryColor: "#f8fafc",
+        primaryTextColor: "#17202e",
+        primaryBorderColor: "#94a3b8",
+        lineColor: "#64748b",
+        secondaryColor: "#ecfdf5",
+        tertiaryColor: "#fff7ed",
+        noteBkgColor: "#fffbeb",
+        noteTextColor: "#17202e"
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,27 +1,34 @@
 # 路线图
 
-> now / next / later。只排方向,不排死期。
+> 按 P0 / P1 / P2 分期。完整技术方案(架构图、模块设计、里程碑估时)见
+> [agent-memory-plan.html](../design/agent-memory-plan.html)。
 
-## Now(MVP)
+## 已完成:MVP 闭环(2026-07)
 
-把核心闭环跑通:**采集 → 提炼 → 存储 → 查阅**。(2026-07-22 除 git 采集外全部完成)
+采集 → 提炼 → 存储 → CLI 查阅(collect / refine / list / search),session 粒度提炼(ADR 0003)。
 
-- [x] 数据模型 + SQLite 两层存储(raw / refined)
-- [x] 采集器:Claude Code session、Codex session
-- [x] LLM 提炼器(pi-ai)+ content_hash 缓存
-- [x] CLI:`list`(按日期)、`search`(关键词)
-- [ ] git 提交采集(捎带,spec 0004)
+## P0(约 2 周):可演示的工作记忆 Agent
 
-## Next
+- [ ] **M0 基线与清理**:提交 spec 0006 基线;删 TUI / 空目录 / pi-tui;collectors、refiner 迁入 `src/ingest/`;抽 `src/llm/` 配置层;按新定位改写 docs + ADR 0004~0008
+- [ ] **M1 Ingest 服务化**:pipeline 下沉;文件游标增量;setup 采集 90 天 raw、只立即提炼最近 7 天;持续采集监听 + session 静置 30 分钟再提炼;分档降级与按需提炼;job 进度
+- [ ] **M2 检索**:FTS5 trigram + search 工具
+- [ ] **M3 Agent Loop(手写)**:只读工具;熔断(步数/token/成本);死循环检测;中断;每步落库可恢复;会话压缩;trace;`[[act:id]]` 引用;`wecho ask`
+- [ ] **M4 Server**:Hono HTTP + SSE 统一事件协议,断线回放
+- [ ] **M5 Web**:React + Vite;Chat / Timeline / 详情 / Setup / Trace;中英双语;视觉沿用 作者自有文档站 风格
+- [ ] **M6 Evals**:虚构演示数据集 + Golden Dataset;Recall@k / MRR;确定性断言;报告
 
-- [ ] pi-tui 富交互查阅界面(已拆 spec 0005,不依赖 daemon,优先做)
-- [ ] 常驻 daemon:定时增量采集
-- [ ] CLI ↔ daemon IPC(Unix socket)
-- [ ] 提炼质量打磨(更好的 prompt / 结构化输出)
+## P1:补齐 Agent 能力
 
-## Later
+- [ ] MCP server(stdio,复用只读工具)
+- [ ] 向量混合检索:本地 Ollama `qwen3-embedding:0.6b` + sqlite-vec + RRF;Ollama 不可用退回纯 FTS
+- [ ] 长期事实记忆(Agent 提议 → 用户确认 → 写入)
+- [ ] 写操作工具 + HITL(waiting_approval 断点恢复)
+- [ ] LLM-as-Judge 与回归对比(judge 档模型届时再定)
+- [ ] 后台补历史(便宜模型 + 每日预算)
 
-- [ ] 语义检索(embedding):自然语言提问
-- [ ] Google Chat 等聊天记录采集
-- [ ] 自动日报 / 周报(LLM 沿时间轴归纳)
-- [ ] 自动回写本仓库的 `work/journal/`(产品反哺自身)
+## P2:产品化
+
+- [ ] mygo 原生壳(webview 模式,复用 Web 前端)
+- [ ] git 提交采集
+- [ ] 英文 README(主)+ README.zh-CN.md
+- [ ] 面试讲稿

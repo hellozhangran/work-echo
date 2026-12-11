@@ -4,12 +4,13 @@
 
 ## 项目
 
-**echo** — 一个本地工具:抓取开发痕迹(Claude/Codex session、git 提交)→ LLM 提炼成活动摘要 → 按时间存储 → CLI 查阅。解决"AI 开发量大、回想不起做过什么"的问题。
+**echo** — 开发者工作记忆 Agent:抓取开发痕迹(Claude/Codex session)→ LLM 提炼成活动 → 本地存储与检索 → 对话式 Agent 带引用回答"我做过什么"。解决"AI 开发量大、回想不起做过什么"的问题。
 
-纯 TypeScript / ESM,LLM 调用用 [pi](https://github.com/earendil-works/pi) 框架的 pi-ai。
-愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md)。
+纯 TypeScript / ESM,LLM 调用用 [pi](https://github.com/earendil-works/pi) 框架的 pi-ai(只当模型调用层,Agent Loop 手写,见 ADR 0004)。
+愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md),
+完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
-当前状态:**MVP 闭环已完成(collect / refine / list / search),git 采集与阶段二未做。**
+当前状态:**M0 进行中**。数据管道(collect / refine / list / search)与 LLM 配置层已就位;Agent / Server / Web / Evals 未开工。
 
 ## 开工前先读 docs（重要）
 
@@ -33,6 +34,19 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 | 测试 | `pnpm test` / `pnpm test:cov` |
 | 构建 | `pnpm build` |
 | 一键全检 | `pnpm check` |
+| 本地跑 CLI | `pnpm cli <command>`(等同 `wecho <command>`) |
+
+CLI 子命令(M0 现状,M1/M3 换成 `serve / setup / ask`):
+
+| 命令 | 作用 |
+| --- | --- |
+| `wecho` / `wecho -h` | 打印帮助 |
+| `wecho collect [--since]` | 采集 Claude / Codex session 到 raw 层 |
+| `wecho refine [--rule] [--model] [--limit]` | 提炼 raw → 活动;`--model` 指定 batch 档模型 |
+| `wecho list [--date] [--project] [--limit]` | 按时间倒序列活动 |
+| `wecho search <关键词>` | 搜索活动 |
+
+LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` 的 `llm.chat` / `llm.batch` > 默认(见 ADR 0007)。key 用 `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`。
 
 ## 硬性规范
 
@@ -40,7 +54,7 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 - **改完必跑** `pnpm check`(lint + typecheck + test),绿了才算完成。
 - **类型严格**:tsconfig 已开 strict 全家桶,不要用 `any` 绕过,不要 `// @ts-ignore`。
 - **ESM 导入**:相对导入写 `.js` 扩展(NodeNext 规范),例:`import { x } from './a.js'`。
-- **测试先行**:新功能/修 bug 先写测试(Vitest),覆盖率门槛 80%;采集器/解析类用 `tests/fixtures/` 样本驱动。
+- **测试先行**:新功能/修 bug 先写测试(Vitest),覆盖率门槛 80%;采集器/解析类用 `tests/ingest/fixtures/` 样本驱动。
 - **提交规范**:Conventional Commits,由 commit-msg 钩子强制。`<type>(<scope>): <描述>`,type ∈ feat/fix/refactor/docs/test/chore/perf/ci/build/style/revert。
 
 ## 工作方式
@@ -49,24 +63,23 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 - **先方案后代码**:复杂改动先说思路再动手,不确定就问,别猜。
 - **不写无关代码**:只改任务需要的部分。
 - **面向接口**:采集器/提炼器/存储都有 `types.ts` 契约,实现照契约来,新增数据源/换实现不影响其他层。
+- **隐私**:真实数据、Golden Dataset、trace、eval 报告只留本机,仓库只放虚构演示数据(ADR 0008)。
 
 ## 分层(`src/`)
 
-| 层 | 职责 | 依赖 |
+| 层 | 职责 | 状态 |
 | --- | --- | --- |
-| `core/` | 领域模型 RawRecord / Activity + 归一化 | 不依赖任何层 |
-| `collectors/` | 采集 claude/codex/git → RawRecord | core |
-| `refiner/` | RawRecord → Activity(RuleRefiner / LlmRefiner via pi-ai) | core |
-| `store/` | SQLite 两层 raw_records + activities | core |
-| `cli/` | list / search,编排各层 | 全部 |
-| `config/` | 配置 + 数据目录(~/.wecho/) | — |
-| `daemon/` `ipc/` | 阶段二:常驻 + IPC | — |
+| `core/` | 领域模型 RawRecord / Activity + 归一化,不依赖任何层 | 已有 |
+| `store/` | SQLite:raw_records + activities | 已有 |
+| `config/` | 配置 + 数据目录 `~/.wecho/`(含 `config.json`) | 已有 |
+| `llm/` | provider 注册表 + chat / batch 分档,按 role 取模型 | 已有(M0) |
+| `ingest/collectors/` | 采集 Claude / Codex → RawRecord | 已有 |
+| `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
+| `cli/` | 子命令编排(M1 起编排下沉到 ingest pipeline / server) | 已有 |
+| `retrieval/` | FTS5 检索;P1 向量 + RRF | M2 |
+| `agent/` `memory/` | 手写 Agent Loop + 工具;会话压缩 | M3 |
+| `server/` | Hono HTTP + SSE 统一事件协议 | M4 |
 
-关键决策:采集与提炼解耦,raw 与 refined 都保留——见 [ADR 0001](./docs/design/decisions/0001-keep-raw-and-refined.md)。
+仓库根另有 `web/`(M5,React + Vite)与 `evals/`(M6)。测试目录镜像 `src/`,采集样本在 `tests/ingest/fixtures/`。
 
-## 接入 pi(实现提炼器时)
-
-```bash
-pnpm add @earendil-works/pi-ai
-# 阶段二再加:@earendil-works/pi-agent-core @earendil-works/pi-tui
-```
+依赖只能自上而下;`agent/` 只认工具接口,不直接写 SQL。关键决策:采集与提炼解耦、raw 与 refined 都保留([ADR 0001](./docs/design/decisions/0001-keep-raw-and-refined.md));定位与架构见 ADR 0004~0008。
