@@ -38,7 +38,7 @@ src/
 │   ├── collectors/ # Claude / Codex 采集器
 │   ├── refiner/    # LlmRefiner(batch 档)/ RuleRefiner(兜底)
 │   └── pipeline    # M1:setup / 持续采集 / 按需提炼共用编排
-├── retrieval/      # M2:FTS5;P1 加向量 + RRF(ADR 0006)
+├── retrieval/      # M2:FTS5;P1 向量 + RRF 混合检索(ADR 0006,spec 0014,已有)
 ├── memory/         # M3:会话压缩;P1 长期事实
 ├── agent/          # M3:手写 Loop + tools
 ├── server/         # M4:Hono HTTP + SSE(接口清单见 api.md)
@@ -55,7 +55,7 @@ evals/              # M6:数据集 + runner + 报告(真实数据 gitignore,ADR 
   解析优先级 `--model` > `WECHO_<ROLE>_MODEL` > `config.json` > 默认。见 [ADR 0007](./decisions/0007-llm-config-layer-and-tiers.md)。
 - **Agent Loop**:pi-ai 只当模型调用层,不用 pi-agent-core;熔断(步数/token/成本)、死循环检测、
   AbortSignal 中断、每步落库可恢复、答案带 `[[act:id]]` 引用。
-- **检索**:P0 FTS5 trigram;P1 本地 embedding + sqlite-vec + RRF,不可用时退回 FTS。
+- **检索**:P0 FTS5(应用侧 CJK 二元切分,ADR 0009);P1 本地 embedding + sqlite-vec + RRF(已有,spec 0014),不可用时退回 FTS。
 - **事件协议**:`run.started · text.delta · tool.call · tool.result · step.usage · run.completed · run.failed · job.progress`(P1 加 `approval.required`)。
 - **隐私**:真实数据、Golden Dataset、trace、eval 报告只留本机。见 [ADR 0008](./decisions/0008-data-privacy-local-only.md)。
 

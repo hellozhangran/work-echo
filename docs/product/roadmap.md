@@ -20,7 +20,7 @@
 ## P1:补齐 Agent 能力
 
 - [x] MCP server(stdio,复用只读工具)——`wecho mcp`(spec 0013)
-- [ ] 向量混合检索:本地 Ollama `qwen3-embedding:0.6b` + sqlite-vec + RRF;Ollama 不可用退回纯 FTS
+- [x] 向量混合检索:本地 Ollama `qwen3-embedding:0.6b` + sqlite-vec + RRF;Ollama 不可用退回纯 FTS(spec 0014)
 - [ ] 长期事实记忆(Agent 提议 → 用户确认 → 写入)
 - [ ] 写操作工具 + HITL(waiting_approval 断点恢复)
 - [ ] LLM-as-Judge 与回归对比(judge 档模型届时再定)

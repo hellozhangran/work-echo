@@ -46,6 +46,8 @@
 ## 存储与目录
 
 - 引擎:SQLite(better-sqlite3,ADR 0002);schema 版本走 `PRAGMA user_version`,迁移见 `src/store/sqlite.ts`。
+- 活动向量(schema v6,spec 0014):`activity_embeddings` 表,每条活动一行(`activity_id` / `model` / `dim` / `text_hash` / `embedding` BLOB,float32 小端、已归一化 / `created_at`)。
+  普通表,距离用 sqlite-vec 的标量函数现算;活动重提炼后内容变了(`text_hash` 对不上)的向量在同一事务里删掉,由索引器重新生成。
 - 数据目录:`~/.wecho/`(或遵循 `XDG_DATA_HOME`),DB 文件 `~/.wecho/wecho.db`。
 - 不进 git 仓库,属用户本地数据。
 

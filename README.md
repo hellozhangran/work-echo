@@ -7,6 +7,7 @@
 > `serve` 同时提供本机 HTTP + SSE 接口([接口清单](./docs/design/api.md))和 Web 页面:对话、时间线、活动详情、trace、状态与初始化,中英双语。
 > 自带一套虚构的演示数据(`demo init`)和评测(`eval`:检索 Recall@k / MRR,端到端引用与事实指标),见 [evals/README.md](./evals/README.md)。
 > `mcp` 把同一套只读工具经 MCP(stdio)交给 Claude Code、Cursor 这类外部 Agent,见下面的「接入外部 Agent」。
+> 检索是关键词 + 本机向量的混合检索(换个说法、英文问中文记录也能找到);向量由本机 Ollama 生成,不装也能用,见下面的「语义检索」。
 
 ## 快速开始
 
@@ -19,7 +20,7 @@ pnpm build                   # 构建服务端与 Web 页面(web/dist);不构建
 pnpm cli serve               # 常驻:自动跟上新 session,静置 30 分钟后提炼;浏览器打开 http://127.0.0.1:4319 使用 Web 页面(Ctrl-C 退出)
 pnpm cli status              # 数据更新到几点、还有多少没提炼、今天花了多少
 pnpm cli list --limit 20     # 按时间倒序查阅
-pnpm cli search 关键词       # 搜标题/摘要/标签/项目
+pnpm cli search 关键词       # 搜标题/摘要/标签/项目(装了 Ollama 时同时按语义找)
 pnpm cli ask "上周我在计费上做了什么"   # 问工作记忆:Agent 多步检索,带引用作答
 pnpm cli runs                # 最近的提问记录;runs show <runId> 看逐步 trace
 ```
@@ -38,6 +39,24 @@ pnpm cli eval --max-cost 0.5                      # 再跑端到端(真实 Agent
 ```
 
 `wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
+
+## 语义检索(可选,本机 Ollama)
+
+默认只用关键词检索。装上 [Ollama](https://ollama.com) 并拉一个 embedding 模型后,检索会自动变成「关键词 + 向量」两路融合:
+用和当时不一样的说法提问、用英文问中文记录(或反过来)也能找到。向量在本机生成、存在本机的 SQLite 里,不花钱,数据不出本机。
+
+```bash
+brew install ollama                    # 或从 ollama.com 下载安装;装好后让它在后台运行(ollama serve,或打开 Ollama 应用)
+ollama pull qwen3-embedding:0.6b       # 约 640 MB,只需一次
+pnpm cli index                         # 为已有的活动生成向量;之后 serve 每次提炼完会自动补,不用再手动跑
+pnpm cli status                        # 最后一行:向量索引 已覆盖 / 总数 | 模型 | 可用 / 不可用(原因)
+```
+
+- **不装也能用**:Ollama 没装、没启动或模型没拉时,检索自动退回纯关键词,不报错;查询最多因此多等 2 秒,之后 60 秒内不再尝试。
+- `~/.wecho/config.json` 的 `retrieval` 段可以调:`mode`(`auto` 默认;`keyword` 完全关闭向量)、`embedding.model`、`embedding.baseUrl`、
+  `embedTimeoutMs`、`minSimilarity`(向量结果的相似度下限,默认 0.35)等。换了模型后运行 `wecho index --rebuild`。
+- `embedding.baseUrl` 默认是本机 `http://127.0.0.1:11434`。**改成别的机器的地址,意味着活动的标题、概要和详情会发到那台机器。**
+- `pnpm cli eval --retrieval-only --retriever keyword` 与 `--retriever hybrid` 可以对比两种方式在演示集上的指标。
 
 ## 接入外部 Agent(MCP)
 

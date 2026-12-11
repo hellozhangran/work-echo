@@ -41,7 +41,8 @@ WECHO_DATA_DIR=~/.wecho-demo wecho serve
 ## 跑评测
 
 ```bash
-wecho eval --retrieval-only            # 只测检索:不调 LLM、不花钱、结果确定
+wecho eval --retrieval-only            # 只测检索:不调 LLM、不花钱
+wecho eval --retrieval-only --retriever keyword   # 指定检索方式;keyword 的结果是确定的,hybrid 要本机 Ollama
 wecho eval --max-cost 0.5              # 检索 + 端到端(要 chat 档模型的 key)
 wecho eval --limit 5 --verbose         # 两类各只跑前 5 条,并把每条的答案原文打印到终端
 wecho eval --dataset ~/my-golden.jsonl # 用私有评测集评测本机的真实数据
@@ -51,11 +52,13 @@ wecho eval --dataset ~/my-golden.jsonl # 用私有评测集评测本机的真实
 - 给了 `--dataset`:评测数据目录(`~/.wecho` 或 `WECHO_DATA_DIR`)里的真实数据,但先把库复制到临时目录,在副本上跑,
   评测产生的会话与运行都写在副本里,真实库不会被写入。
 - 端到端默认并发 2、累计费用上限 1 美元(`--concurrency`、`--max-cost`);到上限后不再发起新用例,报告里列出没跑的。
+- `--retriever keyword|hybrid` 指定检索方式;不给时跟随 `config.json` 的 `retrieval` 段(默认 `auto`:本机 Ollama 可用就是混合检索,不可用则说明后用关键词)。
+  选 hybrid 时载入数据后先生成向量,Ollama 不可用就报错退出,不会悄悄退回关键词。报告里记下检索方式与 embedding 模型。
 - 评测里的 Agent 不注册 `refine_on_demand`(评测不应该改变数据)。
 - 报告写到 `<数据目录>/evals/<时间>-<评测集名>.json` 与同名 `.md`:模型、提示词版本、代码的 git 提交、评测集的 sha256、起止时间、
   汇总指标、逐条结果。报告里只有用例 id 和指标,**不含问题与答案原文**。
 
-检索评测同时是回归门槛:`pnpm check` 会跑 `tests/evals/demo-retrieval.test.ts`,Recall@5 与 MRR 低于写死的门槛就失败。
+检索评测同时是回归门槛:`pnpm check` 会跑 `tests/evals/demo-retrieval.test.ts`(固定用关键词检索,不依赖 Ollama),Recall@5 与 MRR 低于写死的门槛就失败。
 演示评测集的查询偏关键词式、数据量小,它用来发现检索改坏了,不代表真实数据上的效果。
 
 ## 评测集格式
@@ -114,4 +117,6 @@ JSONL,每行一条用例,空行忽略。格式有误时报「第 N 行: 原因�
   检索评测不受影响;演示评测集里按日期问的端到端用例(`time` 类)在这些时区可能对不上期望。
 - **反例靠措辞判断**:反例通过与否看答案里有没有「没查到」之类的说法,是关键词匹配。答案换了一种没列进去的说法会被判不通过;
   反过来,答案里碰巧出现了这类词、实际却编了内容,也可能被判通过。要更准得靠 LLM 评审(还没做)。
+- **混合检索的数字不进 CI**:它依赖本机 Ollama 与 embedding 模型,`pnpm check` 只跑关键词检索的门槛。
+  混合检索在演示集上的实测(检索指标对比、端到端结果、相似度下限的取值依据)记在 `docs/specs/0014-hybrid-retrieval/design.md` 末尾。
 - **端到端结果有波动**:同一份数据、同一个模型,两次运行个别用例的结果可能不同;看趋势,不要盯单条。

@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,P1 向量混合检索 spec 0014)
+- 混合检索:关键词(FTS5)之外加一路本机向量检索,两路各取 50 条候选后按 RRF 融合(k = 60)。`search`、`ask`、页面搜索、MCP 的检索工具都走它。
+  向量由本机 Ollama 的 `qwen3-embedding:0.6b` 生成(1024 维),存在 SQLite 的 `activity_embeddings` 表(schema v6,只新增这张表),
+  距离用 sqlite-vec 的标量函数现算,不建近似索引;时间 / 项目过滤对向量一路同样生效。数据不出本机。
+- 不装 Ollama 也照常用:向量化失败或超时(默认 2 秒)时本次只返回关键词结果,之后 60 秒内不再尝试,日志只提示一次;
+  sqlite-vec 加载失败时程序照常启动、检索为纯关键词。`retrieval.mode` 设为 `keyword` 则完全不加载向量相关逻辑。
+- 向量自动补齐:`serve` 每次提炼之后、`setup` 结束时、`demo init` 时;活动重提炼后内容变了的向量会作废重算。
+  `wecho index [--rebuild]` 手动补齐 / 重建(`--rebuild` 在 Ollama 不可用时不会清空已有向量)。
+- `wecho status`、`/api/status` 的 `embedding` 字段、状态页多一行:向量索引已覆盖的活动数 / 总数、模型、是否可用与原因。
+- `wecho eval --retriever keyword|hybrid`:检索评测可指定方式(默认跟随配置),报告里记下检索方式与 embedding 模型;
+  指定 hybrid 而 Ollama 不可用时报错退出,不悄悄退回关键词。CI 的检索门槛仍是关键词检索,不依赖 Ollama。
+- `config.json` 新增 `retrieval` 段:`mode`(`auto` / `keyword`)、`embedding.baseUrl` / `embedding.model`、`embedTimeoutMs`、`candidates`、`rrfK`、`minSimilarity`(默认 0.35)。
+- 混合检索时,检索工具的描述多一句「支持语义相近的说法与跨语言」;系统提示没改。
+- 演示集实测(本机,26 条活动):检索 Recall@5 从 0.9375 到 1.0000、MRR 从 0.9323 到 0.9844,此前漏掉的同义词用例(r15)与跨语言用例(r12、r32)都能召回,没有用例变差;
+  端到端两次都是 20 / 21(关键词模式此前是 21 / 21),反例一项有变差的迹象。数字、相似度下限的依据与降级实测见 spec 0014 的 design「真机验收记录」。
+- 新增依赖 `sqlite-vec`。
+
 ### Added(2026-12-11,P1 MCP server spec 0013)
 - `wecho mcp`:stdio 传输的 MCP server,让 Claude Code、Cursor、Claude Desktop 这类外部 Agent 在自己的对话里查工作记忆。
   进程由 MCP 客户端拉起,stdin 关闭或收到 SIGINT / SIGTERM 时关库并以 0 退出;没有参数,数据目录沿用 `WECHO_DATA_DIR`。

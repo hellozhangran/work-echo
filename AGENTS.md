@@ -11,7 +11,7 @@
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
 当前状态:**P0(M0~M6)已全部完成,下一步 P1**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))、Web 界面(`web/`,构建后由 `serve` 托管)、评测与虚构演示数据(`wecho eval` / `wecho demo init`,数据在 `evals/`,见 [evals/README.md](./evals/README.md))已就位。
-P1 已完成:MCP server(`wecho mcp`,stdio,把只读工具暴露给外部 Agent,spec 0013)。
+P1 已完成:MCP server(`wecho mcp`,stdio,把只读工具暴露给外部 Agent,spec 0013);向量混合检索(本机 Ollama 向量 + sqlite-vec + RRF,Ollama 不可用时退回关键词,`wecho index`,spec 0014)。
 
 ## 开工前先读 docs（重要）
 
@@ -46,14 +46,15 @@ CLI 子命令(M6 现状;`list` / `search` 仍保留):
 | `wecho` / `wecho -h` | 打印帮助 |
 | `wecho setup [--days] [--refine-days] [--yes] [--rule] [--model]` | 首次回溯:采集 raw,近期组预估费用后 LLM 提炼,更早的规则提炼 |
 | `wecho serve [--port <n>] [--no-http] [--rule] [--model]` | 常驻:监听 + 定时采集,静置后提炼,空闲补历史;同时在 `127.0.0.1:<端口>`(默认 4319)提供 HTTP + SSE 接口并托管 Web 页面(需先 `pnpm build`),`--no-http` 只做采集提炼 |
-| `wecho status` | 数据新鲜度、各档组数、今日用量与补历史预算 |
+| `wecho status` | 数据新鲜度、各档组数、今日用量与补历史预算、向量索引覆盖情况 |
+| `wecho index [--rebuild]` | 为缺向量的活动生成向量(本机 Ollama);`--rebuild` 清空后全部重算(Ollama 不可用时不清空)。平时不用手动跑:`serve` 提炼后、`setup`、`demo init` 会自动补 |
 | `wecho list [--date] [--project] [--limit]` | 按时间倒序列活动 |
 | `wecho search <关键词…> [--from] [--to] [--project] [--limit]` | 全文检索活动,按相关度排序 |
 | `wecho ask "<问题>" [--session <id>] [--model] [--json]` | 问工作记忆:Agent 多步检索后流式给出带引用的答案;`--session` 追问,`--json` 逐行输出事件 |
 | `wecho ask --resume <runId>` | 恢复一次中断(被强杀)的运行,从最后一个已完成的步骤继续 |
 | `wecho runs [--session <id>] [--limit]` | 列出最近的运行(id、时间、状态、步数、费用、问题首行) |
 | `wecho runs show <runId>` | 一次运行的逐步 trace(每步类型、工具与参数、token、耗时、费用) |
-| `wecho eval [--retrieval-only] [--limit] [--max-cost] [--concurrency] [--verbose] [--model]` | 评测:默认用演示集评测演示数据(临时库,用完即删);检索层 Recall@k / MRR,端到端跑真实 Agent Loop;报告写到 `<数据目录>/evals/` |
+| `wecho eval [--retrieval-only] [--retriever keyword\|hybrid] [--limit] [--max-cost] [--concurrency] [--verbose] [--model]` | 评测:默认用演示集评测演示数据(临时库,用完即删);检索层 Recall@k / MRR,端到端跑真实 Agent Loop;`--retriever` 指定检索方式(默认跟随配置;hybrid 要本机 Ollama,不可用时报错退出);报告写到 `<数据目录>/evals/` |
 | `wecho eval --dataset <路径>` | 用私有评测集评测本机真实数据,在库的副本上跑,不写真实库 |
 | `wecho demo init [--dir <路径>]` | 把虚构演示数据载入独立目录(默认 `~/.wecho-demo`),时间平移到最新一条在昨天;之后 `WECHO_DATA_DIR=<目录> wecho serve` |
 | `wecho mcp` | MCP server(stdio):由 Claude Code / Cursor 等客户端拉起,暴露 5 个只读工具;不采集、不提炼、不调 LLM、不拿锁,可与 `serve` 并存;stdout 只走协议,日志写 stderr;无参数,数据目录用 `WECHO_DATA_DIR` |
@@ -61,6 +62,8 @@ CLI 子命令(M6 现状;`list` / `search` 仍保留):
 ingest 参数在 `~/.wecho/config.json` 的 `ingest` 段(setupDays / refineDays / settleMinutes / concurrency / backfillDailyTokens),见 spec 0007。
 Agent 参数在 `agent` 段(maxSteps / maxTokens / maxCostUsd / toolTimeoutMs / historyMaxChars / runMaxChars),见 spec 0009。
 服务参数在 `server` 段(port / allowedOrigins / maxConcurrentRuns),见 spec 0010。
+检索参数在 `retrieval` 段(mode: `auto` / `keyword`、embedding.baseUrl / embedding.model、embedTimeoutMs / candidates / rrfK / minSimilarity),见 spec 0014。
+默认 `auto`:本机 Ollama(`qwen3-embedding:0.6b`)可用就是关键词 + 向量的混合检索,不可用自动退回关键词;测试与 CI 不依赖 Ollama(用假 Embedder)。
 采集源目录可用 `sources` 段(claude / codex)覆盖,默认 `~/.claude/projects`、`~/.codex/sessions`;演示目录靠它只读自己的演示 session,见 spec 0012。
 
 LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` 的 `llm.chat` / `llm.batch` > 默认(见 ADR 0007)。key 用 `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`。
@@ -88,14 +91,14 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | 层 | 职责 | 状态 |
 | --- | --- | --- |
 | `core/` | 领域模型 RawRecord / Activity + 归一化,不依赖任何层 | 已有 |
-| `store/` | SQLite:raw_records + activities(含短 id)+ 全文索引 + 会话 / 运行 / 步骤 | 已有 |
+| `store/` | SQLite:raw_records + activities(含短 id)+ 全文索引 + 活动向量(sqlite-vec 标量距离函数,加载失败则降级)+ 会话 / 运行 / 步骤 | 已有 |
 | `config/` | 配置 + 数据目录 `~/.wecho/`(含 `config.json`) | 已有 |
 | `llm/` | provider 注册表 + chat / batch 分档,按 role 取模型;`complete` / `stream` | 已有(M0,M3 加流式) |
 | `ingest/collectors/` | 采集 Claude / Codex → RawRecord(listFiles + collectFile) | 已有 |
 | `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
 | `ingest/pipeline` `scheduler` `lock` | 采集游标 / 分档 / 提炼 / 预算 / 失败退避;serve 调度;setup·serve 互斥 | 已有(M1) |
 | `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `runs` 在 `cli/agent.ts`,`serve` 的启动与退出编排在 `cli/serve.ts`,`mcp` 的在 `cli/mcp.ts` | 已有 |
-| `retrieval/` | `Retriever` 接口;FTS5 关键词检索(CJK 二元切分);P1 向量 + RRF | 已有(M2) |
+| `retrieval/` | `Retriever` 接口与 `createRetriever`(按配置选实现);FTS5 关键词检索(CJK 二元切分);`Embedder` 接口 + Ollama 实现、向量索引器、混合检索(RRF 融合、相似度下限、降级与冷却) | 已有(M2,P1 加向量) |
 | `agent/` | 手写 Loop(`runAgent` / `resumeRun`)、事件协议、系统提示、引用校验;`agent/tools/` 6 个工具 | 已有(M3) |
 | `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪 | 已有(M3) |
 | `evals/` | 评测集加载与校验、指标(纯函数)、检索评测、端到端评测、报告;演示数据的载入与时间平移(`demo.ts`) | 已有(M6) |

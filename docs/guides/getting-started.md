@@ -18,6 +18,31 @@ LLM key 二选一(自动挑,Anthropic 优先):
 
 数据存在 `~/.wecho/wecho.db`(可用 `WECHO_DATA_DIR` 改)。
 
+### 语义检索(可选)
+
+默认只用关键词检索。想让「换个说法」「英文问中文记录」也能找到,装 [Ollama](https://ollama.com) 并拉一个 embedding 模型:
+
+```bash
+brew install ollama                    # 或从 ollama.com 下载安装;装好后让它在后台运行(ollama serve,或打开 Ollama 应用)
+ollama pull qwen3-embedding:0.6b       # 约 640 MB,只需一次
+wecho index                            # 为已有的活动生成向量(开发机实测每条约 0.16 秒,视机器而定);之后 serve 提炼完会自动补
+```
+
+- 向量在本机生成、存在本机库里,不花钱,数据不出本机。检索时关键词与向量两路的结果会融合在一起。
+- 不装也能用:Ollama 没装、没启动或模型没拉时,检索自动退回纯关键词,不报错(查询最多多等 2 秒,之后 60 秒内不再尝试)。
+  `wecho status` 的「向量索引」一行和状态页会写明当前可不可用、为什么。
+- 配置在 `~/.wecho/config.json` 的 `retrieval` 段:
+
+  | 键 | 默认 | 说明 |
+  | --- | --- | --- |
+  | `mode` | `auto` | `auto`:能用向量就混合,不能就关键词;`keyword`:只用关键词,不加载向量相关逻辑 |
+  | `embedding.baseUrl` | `http://127.0.0.1:11434` | Ollama 地址。**改成非本机地址,意味着活动的标题、概要和详情会发到那台机器** |
+  | `embedding.model` | `qwen3-embedding:0.6b` | 换模型后运行 `wecho index --rebuild` |
+  | `embedTimeoutMs` | 2000 | 单次查询向量化的超时(毫秒) |
+  | `candidates` | 50 | 两路各取多少条候选再融合 |
+  | `rrfK` | 60 | RRF 融合的常数 |
+  | `minSimilarity` | 0.35 | 向量结果的余弦相似度下限;调高则少带不相关的结果,也会漏掉一些相关的 |
+
 ## 2. 日常用法
 
 直接敲 `wecho`(开发期 `pnpm cli`)打印帮助。首次先 `setup`,之后开着 `serve`:
@@ -27,7 +52,7 @@ wecho setup                  # 采集近 90 天 session;近 7 天先报预估费
 wecho serve                  # 常驻:新 session 静置 30 分钟后自动提炼,空闲时按预算补历史;同时提供本机 HTTP 接口
 wecho status                 # 数据新鲜度、待提炼组数、今日用量
 wecho list --date 2026-07-22 # 看某天做了什么
-wecho search 登录            # 全文检索标题/摘要/详情/标签/项目
+wecho search 登录            # 检索标题/摘要/详情/标签/项目(装了 Ollama 时同时按语义找)
 wecho ask "上周我在登录上做了什么"   # 问工作记忆:Agent 自己多步检索,给出带引用的答案
 ```
 
@@ -39,15 +64,16 @@ wecho ask "上周我在登录上做了什么"   # 问工作记忆:Agent 自己�
 | --- | --- | --- |
 | `setup` | 首次回溯采集 + 提炼 | `--days <n>` `--refine-days <n>` `--yes` `--rule` `--model <值>` |
 | `serve` | 常驻采集 + 静置后提炼 + 补历史,并提供本机 HTTP + SSE 接口 | `--port <n>` `--no-http` `--rule` `--model <值>` |
-| `status` | 数据新鲜度、各档组数、今日用量 | |
+| `status` | 数据新鲜度、各档组数、今日用量、向量索引覆盖情况 | |
+| `index` | 为缺向量的活动生成向量(要本机 Ollama);平时由 serve / setup 自动补 | `--rebuild`(清空后全部重算) |
 | `list` | 按时间倒序列活动 | `--date YYYY-MM-DD` `--project <路径>` `--limit <n>` |
-| `search <词…>` | 全文检索活动(相关度排序) | `--from` / `--to` / `--project` / `--limit <n>` |
+| `search <词…>` | 检索活动(相关度排序;向量可用时是关键词 + 语义的混合检索) | `--from` / `--to` / `--project` / `--limit <n>` |
 | `ask "<问题>"` | Agent 多步检索后流式作答,结论带 `[[act:短id]]` 引用 | `--session <id>` `--model <值>` `--json` |
 | `ask --resume <runId>` | 恢复一次中断的运行 | `--model <值>` `--json` |
 | `runs` | 列出最近的运行 | `--session <id>` `--limit <n>` |
 | `runs show <runId>` | 一次运行的逐步 trace | |
 | `demo init` | 把虚构的演示数据载入独立目录 | `--dir <路径>`(默认 `~/.wecho-demo`) |
-| `eval` | 评测检索与 Agent,写报告 | `--retrieval-only` `--dataset <路径>` `--limit <n>` `--max-cost <美元>` `--concurrency <n>` `--verbose` `--model <值>` |
+| `eval` | 评测检索与 Agent,写报告 | `--retrieval-only` `--retriever keyword\|hybrid` `--dataset <路径>` `--limit <n>` `--max-cost <美元>` `--concurrency <n>` `--verbose` `--model <值>` |
 | `mcp` | MCP server(stdio),给 Claude Code / Cursor 等外部 Agent 查工作记忆;由客户端拉起 | 无(数据目录用 `WECHO_DATA_DIR`) |
 
 ## 4. 提问(ask)
@@ -151,12 +177,14 @@ WECHO_DATA_DIR=~/.wecho-demo wecho ask "上周我在退款上做了什么"
 ## 8. 评测(eval)
 
 ```bash
-wecho eval --retrieval-only              # 只测检索:Recall@1/5/10、MRR;不调 LLM,结果确定
+wecho eval --retrieval-only              # 只测检索:Recall@1/5/10、MRR;不调 LLM
+wecho eval --retrieval-only --retriever keyword   # 指定检索方式:keyword 结果确定;hybrid 要本机 Ollama,不可用时报错退出
 wecho eval --max-cost 0.5                # 检索 + 端到端;端到端跑真实的 Agent,要 chat 档模型的 key
 wecho eval --limit 5 --verbose           # 两类各跑前 5 条,并打印每条的答案原文
 wecho eval --dataset ~/.wecho/evals/golden.jsonl   # 用自己写的评测集评测本机的真实数据
 ```
 
+- 不给 `--retriever` 时跟随配置:默认(`auto`)下 Ollama 可用就是混合检索,不可用则说明后用关键词;输出与报告里都会写明用的是哪种。
 - 不给 `--dataset` 时评测的是演示数据:在临时目录建库,评测完删除,和你的数据无关。DeepSeek 跑完整演示集约 0.03 美元。
 - 给了 `--dataset` 时评测数据目录里的真实数据,但在库的副本上跑,真实库不会被写入(评测产生的会话不会出现在页面里)。
 - 端到端每条用例打印一行:是否通过、引用召回 / 精确、事实命中数、步数、费用、耗时;最后是汇总。
@@ -198,7 +226,7 @@ Cursor、Claude Desktop 等用 JSON 配置的客户端(Cursor 是 `~/.cursor/mcp
 没有全局安装(`wecho` 不在 PATH 里)时,先 `pnpm build`,然后 `command` 写 `node`、`args` 写 `["<仓库绝对路径>/dist/index.js", "mcp"]`;
 Claude Code 对应的是 `claude mcp add wecho -- node <仓库绝对路径>/dist/index.js mcp`。
 
-- 提供 5 个只读工具,和 `ask` 的 Agent 用的是同一套:`search_activities`(关键词检索)、`list_activities`(按日期范围列出)、
+- 提供 5 个只读工具,和 `ask` 的 Agent 用的是同一套:`search_activities`(检索;向量可用时是关键词 + 语义的混合检索)、`list_activities`(按日期范围列出)、
   `get_activity`(看一条活动的详情)、`read_raw`(看原始对话)、`list_projects`(有哪些项目)。活动在结果里以 `[act:<短id>]` 标识。
 - 外部 Agent 改不了你的数据:没有写操作,也不提供会调用 LLM 的按需提炼。`wecho mcp` 本身不调用任何 LLM,不花钱。
 - 它只读现有数据,不采集、不提炼。数据新不新由 `wecho serve` 负责,两者可以同时运行;数据目录里还没有活动时先 `wecho setup`。
