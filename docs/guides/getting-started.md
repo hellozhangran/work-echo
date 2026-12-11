@@ -66,9 +66,42 @@ wecho ask "…" --json                          # 逐行输出事件 JSON(提示
 - Ctrl-C 中断本次提问。进程被强杀的运行可以接着跑:`wecho runs` 找到 runId,再 `wecho ask --resume <runId>`。
 - `wecho runs show <runId>` 看这次提问每一步调了什么、花了多少。
 
-## 5. 本机 HTTP 服务(serve)
+## 5. Web 页面
 
-`wecho serve` 启动后会打印访问地址(默认 `http://127.0.0.1:4319`)。Web 页面还没做(M5),目前可以直接调接口,
+```bash
+pnpm build      # 构建一次:服务端 dist/ + 页面 web/dist(只改了前端可以只跑 pnpm build:web)
+wecho serve     # 启动后打印访问地址,浏览器打开 http://127.0.0.1:4319
+```
+
+页面由 `serve` 直接托管,不用另起前端进程;没构建过 `web/dist` 时打开地址只会看到一段说明文字。页面不向外网发请求。
+
+| 页面 | 地址 | 能做什么 |
+| --- | --- | --- |
+| 对话 | `/` | 提问;过程中能看到 Agent 每一步调了什么工具、查到多少;答案里的引用标记点开是对应的活动;运行中可停止,左侧切换 / 新建 / 删除会话 |
+| 时间线 | `/timeline` | 按天翻看活动,左侧按项目过滤,搜索框(快捷键 `/`)全文检索 |
+| 活动详情 | `/activity/<短id>` | 完整经过、逐轮清单,点开某一轮看原始对话;标明是规则摘要还是 LLM 摘要 |
+| Trace | `/runs/<runId>` | 一次提问的逐步记录:工具与参数、token、耗时、费用(从对话页每次运行下面的「查看 trace」进来) |
+| 状态 | `/status` | 数据更新到几点、各档待处理数量、今日用量、当前模型、最近任务;首次初始化也在这里 |
+
+- **首次使用**:没跑过 `setup` 的新库,页面顶部会提示「尚未初始化」。到状态页看预估,选「用 LLM 初始化」或「只用规则初始化」。
+  预估只覆盖最近 7 天的首次提炼;之后 `serve` 还会按每日预算(默认 50 万 token)补更早的历史。
+- **只用规则**:选了「只用规则初始化」后不再调 LLM 提炼,重启 `serve` 也一样;要用 LLM 时在状态页「LLM 提炼」处开启(会产生费用),
+  或运行 `wecho setup` 并确认使用 LLM。
+- **中断的提问**:服务被强杀时没跑完的提问,重启后在对话页显示「已中断」,点「继续」接着跑。
+- **语言与外观**:默认跟随浏览器语言,顶栏可切换 中文 / EN;浅色 / 深色跟随系统。活动内容本身不翻译。
+- **提示条**:连不上服务、没有可用的对话模型(要配 `ANTHROPIC_API_KEY` 或 `DEEPSEEK_API_KEY`)、尚未初始化时,页面顶部会有说明。
+
+开发前端时开两个终端:
+
+```bash
+pnpm cli serve     # 本机服务,默认 4319
+pnpm dev:web       # Vite 开发服务器 http://127.0.0.1:5173,热更新;/api 请求代理到 4319
+WECHO_API_PORT=5000 pnpm dev:web   # serve 用了 --port 5000 时
+```
+
+## 6. 本机 HTTP 服务(serve)
+
+`wecho serve` 启动后会打印访问地址(默认 `http://127.0.0.1:4319`)。除了上面的页面,也可以直接调接口,
 完整清单见 [docs/design/api.md](../design/api.md)。
 
 ```bash
@@ -87,16 +120,17 @@ curl -N http://127.0.0.1:4319/api/runs/<runId>/events
 ```
 
 - **只在本机可用**:只监听 127.0.0.1;`Host` 不是 `127.0.0.1` / `localhost` 的请求、来自其他网站(`Origin` 不在允许列表)的请求一律 403。
-  前端开发服务器要跨源访问时,把它的地址加进 `config.json` 的 `server.allowedOrigins`(如 `["http://localhost:5173"]`)。
+  `pnpm dev:web` 走代理,不需要额外配置;别的前端开发服务器要跨源访问时,把它的地址加进 `config.json` 的 `server.allowedOrigins`(如 `["http://localhost:5173"]`)。
 - **首次使用可以直接 serve**:没跑过 `setup` 的新库,serve 只采集、不调 LLM,日志会提示「尚未初始化」。
-  先 `GET /api/ingest/estimate` 看预估费用,再 `POST /api/ingest/setup`(`{"useLlm":true}`,或 `false` 只用规则)确认后才开始提炼;
+  在状态页确认,或者直接调接口:先 `GET /api/ingest/estimate` 看预估费用,再 `POST /api/ingest/setup`(`{"useLlm":true}`,或 `false` 只用规则)确认后才开始提炼;
   也可以退出后照旧运行 `wecho setup`。已经有活动的库不受影响。
+  选了 `false` 之后一直只用规则(重启也是),用 `POST /api/ingest/llm`(`{"enabled":true}`)重新开启。
 - **提问用 chat 档模型**:由 `WECHO_CHAT_MODEL` 或 `config.json` 的 `llm.chat` 决定(serve 的 `--model` 只管提炼用的 batch 档)。
   没有可用的 key 时服务照常启动,只有提问接口返回 409。同时进行的提问数上限是 `server.maxConcurrentRuns`(默认 2)。
 - **退出**:Ctrl-C 后停止接新请求,进行中的提问标为 `aborted`,等正在提炼的那一组完成后退出。
   进程被强杀时,进行中的提问会在下次启动时标为 `interrupted`,可以 `POST /api/runs/<runId>/resume` 或 `wecho ask --resume <runId>` 接着跑。
 
-## 6. 工作原理(一句话)
+## 7. 工作原理(一句话)
 
 采集器把 session 按"你的一次提问"切段存进 raw 层(保真、去重),
 提炼器把每段送 LLM 得到标题/摘要/类型/标签存进 refined 层,`list`/`search` 只读 refined 层。

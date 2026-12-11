@@ -10,7 +10,7 @@
 愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md),
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
-当前状态:**M4 已完成,下一步 M5(Web)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))已就位;Web / Evals 未开工。
+当前状态:**M5 已完成,下一步 M6(Evals)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))、Web 界面(`web/`,构建后由 `serve` 托管)已就位;Evals 未开工。
 
 ## 开工前先读 docs（重要）
 
@@ -29,20 +29,21 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 | --- | --- |
 | 安装依赖 | `pnpm install` |
 | 开发（watch） | `pnpm dev` |
-| 类型检查 | `pnpm typecheck` |
+| 前端开发 | `pnpm dev:web`(Vite,`/api` 代理到本机 4319;先另开终端跑 `pnpm cli serve`,换了端口用 `WECHO_API_PORT`) |
+| 类型检查 | `pnpm typecheck`(服务端 + `web/` 两套 tsconfig) |
 | Lint + 格式 | `pnpm lint` / `pnpm lint:fix` |
 | 测试 | `pnpm test` / `pnpm test:cov` |
-| 构建 | `pnpm build` |
+| 构建 | `pnpm build`(服务端 `dist/` + 前端 `web/dist`);只构建前端用 `pnpm build:web` |
 | 一键全检 | `pnpm check` |
 | 本地跑 CLI | `pnpm cli <command>`(等同 `wecho <command>`) |
 
-CLI 子命令(M4 现状;`list` / `search` 保留到 M5):
+CLI 子命令(M5 现状;`list` / `search` 仍保留):
 
 | 命令 | 作用 |
 | --- | --- |
 | `wecho` / `wecho -h` | 打印帮助 |
 | `wecho setup [--days] [--refine-days] [--yes] [--rule] [--model]` | 首次回溯:采集 raw,近期组预估费用后 LLM 提炼,更早的规则提炼 |
-| `wecho serve [--port <n>] [--no-http] [--rule] [--model]` | 常驻:监听 + 定时采集,静置后提炼,空闲补历史;同时在 `127.0.0.1:<端口>`(默认 4319)提供 HTTP + SSE 接口,`--no-http` 只做采集提炼 |
+| `wecho serve [--port <n>] [--no-http] [--rule] [--model]` | 常驻:监听 + 定时采集,静置后提炼,空闲补历史;同时在 `127.0.0.1:<端口>`(默认 4319)提供 HTTP + SSE 接口并托管 Web 页面(需先 `pnpm build`),`--no-http` 只做采集提炼 |
 | `wecho status` | 数据新鲜度、各档组数、今日用量与补历史预算 |
 | `wecho list [--date] [--project] [--limit]` | 按时间倒序列活动 |
 | `wecho search <关键词…> [--from] [--to] [--project] [--limit]` | 全文检索活动,按相关度排序 |
@@ -64,6 +65,7 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 - **类型严格**:tsconfig 已开 strict 全家桶,不要用 `any` 绕过,不要 `// @ts-ignore`。
 - **ESM 导入**:相对导入写 `.js` 扩展(NodeNext 规范),例:`import { x } from './a.js'`。
 - **测试先行**:新功能/修 bug 先写测试(Vitest),覆盖率门槛 80%;采集器/解析类用 `tests/ingest/fixtures/` 样本驱动。
+  前端测试放在 `web/src/**/*.test.ts(x)`(jsdom 项目),覆盖率只统计 `web/src/lib` 与 `web/src/i18n`。
 - **提交规范**:Conventional Commits,由 commit-msg 钩子强制。`<type>(<scope>): <描述>`,type ∈ feat/fix/refactor/docs/test/chore/perf/ci/build/style/revert。
 
 ## 工作方式
@@ -91,6 +93,16 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪 | 已有(M3) |
 | `server/` | Hono 应用(`createApp`)、按资源拆分的路由、本机访问守卫、RunManager(托管运行 + 快照)、SSE、静态托管 `web/dist`;路由不写业务逻辑、不写 SQL | 已有(M4) |
 
-仓库根另有 `web/`(M5,React + Vite)与 `evals/`(M6)。测试目录镜像 `src/`,采集样本在 `tests/ingest/fixtures/`。
+仓库根的 `web/`(M5,已有;React + Vite + TS,依赖放在根 `package.json`):
+
+| 目录 | 职责 |
+| --- | --- |
+| `web/src/lib/` | 接口封装 `api.ts`、事件流 `sse.ts`、运行状态 reducer `run-reducer.ts`(纯函数)、引用解析 `citations.ts`、格式化、类型 |
+| `web/src/i18n/` | 中英字典(键由类型保证一致)与 `useT`;界面文案都走字典,不在组件里写死 |
+| `web/src/hooks/` `components/` `pages/` | 状态与订阅、展示组件、五个页面(对话 / 时间线 / 活动详情 / trace / 状态) |
+| `web/src/styles/` | 纯 CSS + CSS 变量(暖纸色、衬线标题、等宽元信息),不用 CSS 框架与组件库 |
+
+前端只通过 `/api` 取数,不含业务逻辑;页面不向外网发请求(字体随包分发,Markdown 不渲染原始 HTML、不自动加载图片)。
+`evals/`(M6)未开工。测试目录镜像 `src/`,采集样本在 `tests/ingest/fixtures/`。
 
 依赖只能自上而下;`agent/` 只认工具接口,不直接写 SQL。关键决策:采集与提炼解耦、raw 与 refined 都保留([ADR 0001](./docs/design/decisions/0001-keep-raw-and-refined.md));定位与架构见 ADR 0004~0008。

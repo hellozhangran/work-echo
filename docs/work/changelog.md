@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,M5 Web 界面 spec 0011)
+- `web/`(React + Vite + TypeScript):`pnpm build` 产出 `web/dist`,`wecho serve` 直接托管,浏览器打开服务地址即可用,不用另起前端进程。
+  开发期 `pnpm dev:web`(Vite,把 `/api` 代理到本机服务;serve 换了端口时用 `WECHO_API_PORT` 对上)。
+- 对话页(`/`、`/chat/:sessionId`):会话列表(新建 / 切换 / 删除)、提问后逐步显示工具调用卡片(可展开看参数与返回内容)和流式答案,
+  答案里的 `[[act:短id]]` 渲染成可点的引用标记,点开侧边活动面板;结束后显示引用列表与用量;运行中可停止;刷新后靠事件流快照接上。
+- 时间线页(`/timeline`):按天分组、按项目过滤、滚动加载、搜索(快捷键 `/`)。活动详情页(`/activity/:shortId`):Markdown 经过、逐轮清单与原文、标明规则摘要 / LLM 摘要。
+- Trace 页(`/runs/:runId`):逐步的类型、工具与参数、token、耗时、费用与合计,可展开看每步完整内容。
+- 状态页(`/status`):数据更新时间、各档数量、今日用量、当前模型、最近任务;未初始化时显示预估并提供「用 LLM 初始化」/「只用规则初始化」,进行中显示进度。
+- 全局提示条:连不上服务、没有对话模型、尚未初始化。中英双语(跟随浏览器,可手动切换并记住),浅色 / 深色跟随系统;字体随包分发,页面不向外网发请求。
+- 中断的运行(`interrupted`,或事件流只有快照)显示「已中断」和「继续」按钮,调 resume 后接着跑。
+- 「只用规则初始化」的选择持久化:`POST /api/ingest/setup` 带 `useLlm: false` 时记下 `meta.llm_refine_off`,重启 serve 后提炼与补历史仍只用规则;
+  新接口 `POST /api/ingest/llm { enabled }` 开关,`GET /api/status` 新增 `llmRefineEnabled`;状态页有对应的开关。
+- 状态页的初始化预估写明费用范围:只覆盖最近 N 天的首次提炼,之后还会按每日预算补历史。
+- 前端测试:Vitest 增加 jsdom 项目;`pnpm check` 包含前端类型检查与测试;覆盖率统计纳入 `web/src/lib` 与 `web/src/i18n`。
+
+### Changed(2026-12-11,M5)
+- `POST /api/ingest/setup` 的 `useLlm: false` 从「本次 serve 进程内有效」改成持久有效(见上);`useLlm: true` 会清掉关闭标记。
+- `wecho setup` 在确认使用 LLM 时清掉关闭标记;`wecho status` 在标记存在时显示「LLM: 已关闭」并按没有 LLM 统计各档。
+- `pnpm build` 同时构建服务端与前端;`pnpm typecheck` 检查两套 tsconfig;lefthook 的 pre-commit 覆盖 `tsx` / `css`。
+- 新依赖:`react`、`react-dom`、`react-router-dom`、`react-markdown`、`remark-gfm`、`@fontsource/instrument-serif`、`@fontsource/ibm-plex-mono`;
+  开发依赖 `vite`、`@vitejs/plugin-react`、`@types/react`、`@types/react-dom`、`jsdom`、`@testing-library/react`。
+
 ### Added(2026-12-11,M4 本地服务 HTTP + SSE spec 0010)
 - `wecho serve` 同时在 `127.0.0.1:<端口>`(默认 4319)提供 HTTP + SSE 接口,启动日志打印访问地址;`--port <n>` 换端口,
   `--no-http` 只做采集提炼;端口被占用时报错退出。接口清单与事件字段见 `docs/design/api.md`。

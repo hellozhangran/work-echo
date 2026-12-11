@@ -4,7 +4,7 @@
 解决"用 AI 开发后产出太多、回想不起自己做过什么"的问题。纯 TypeScript,LLM 调用走 [pi](https://github.com/earendil-works/pi)。
 
 > 当前:`setup / serve / status` 采集提炼服务化完成,`list / search` 查阅,`ask` 对话式提问(手写 Agent Loop,带引用作答;CLI 名 `wecho`)。
-> `serve` 同时提供本机 HTTP + SSE 接口([接口清单](./docs/design/api.md)),Web 页面在路上。
+> `serve` 同时提供本机 HTTP + SSE 接口([接口清单](./docs/design/api.md))和 Web 页面:对话、时间线、活动详情、trace、状态与初始化,中英双语。
 
 ## 快速开始
 
@@ -13,13 +13,16 @@ pnpm install          # 安装依赖（自动装好 git hooks）
 cp .env.example .env  # 填 DEEPSEEK_API_KEY 或 ANTHROPIC_API_KEY(不配则提炼退回规则兜底)
 
 pnpm cli setup               # 首次回溯:采集近 90 天 session,近 7 天预估费用后 LLM 提炼
-pnpm cli serve               # 常驻:自动跟上新 session,静置 30 分钟后提炼;同时在 http://127.0.0.1:4319 提供接口(Ctrl-C 退出)
+pnpm build                   # 构建服务端与 Web 页面(web/dist);不构建也能用 CLI,只是没有页面
+pnpm cli serve               # 常驻:自动跟上新 session,静置 30 分钟后提炼;浏览器打开 http://127.0.0.1:4319 使用 Web 页面(Ctrl-C 退出)
 pnpm cli status              # 数据更新到几点、还有多少没提炼、今天花了多少
 pnpm cli list --limit 20     # 按时间倒序查阅
 pnpm cli search 关键词       # 搜标题/摘要/标签/项目
 pnpm cli ask "上周我在计费上做了什么"   # 问工作记忆:Agent 多步检索,带引用作答
 pnpm cli runs                # 最近的提问记录;runs show <runId> 看逐步 trace
 ```
+
+也可以跳过 `setup` 直接 `serve`:页面会先显示费用预估,确认后才开始提炼。
 
 `wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
 
@@ -29,9 +32,10 @@ pnpm cli runs                # 最近的提问记录;runs show <runId> 看逐步
 | --- | --- |
 | `pnpm cli` | 运行 CLI(一次性,源码直跑) |
 | `pnpm dev` | tsx watch 运行入口(开发用,不会退出) |
-| `pnpm build` | tsup 打包到 `dist/` |
+| `pnpm dev:web` | Vite 开发服务器(前端热更新,`/api` 代理到本机 4319;需另开终端跑 `pnpm cli serve`) |
+| `pnpm build` | tsup 打包到 `dist/`,并构建 Web 页面到 `web/dist`(只构建前端:`pnpm build:web`) |
 | `pnpm start` | 运行打包产物 |
-| `pnpm typecheck` | tsc 类型检查 |
+| `pnpm typecheck` | tsc 类型检查(服务端 + 前端) |
 | `pnpm lint` / `pnpm lint:fix` | Biome 检查 / 自动修复 |
 | `pnpm test` / `pnpm test:cov` | Vitest 测试 / 带覆盖率 |
 | `pnpm check` | lint + typecheck + test 一键全检 |
@@ -67,6 +71,8 @@ src/
 ├── config/       # 配置 + 数据目录
 ├── daemon/       # 常驻服务(阶段二)
 └── ipc/          # CLI <-> daemon(阶段二)
+
+web/              # Web 页面(React + Vite),构建到 web/dist 由 serve 托管
 
 docs/             # 文档体系,见 docs/README.md
 ├── product/      # 愿景 / 需求 / 路线图

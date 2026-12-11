@@ -1,6 +1,6 @@
 # 本地服务接口(HTTP + SSE)
 
-> `wecho serve` 提供的全部接口,给 M5 前端对照。设计见 [spec 0010](../specs/0010-http-sse-server/design.md),
+> `wecho serve` 提供的全部接口,Web 前端(`web/src/lib/api.ts`、`types.ts`)照此实现。设计见 [spec 0010](../specs/0010-http-sse-server/design.md),
 > 运行事件的语义见 [spec 0009](../specs/0009-agent-loop/design.md) §2。
 > 本文所有示例数据都是虚构的。
 
@@ -37,14 +37,14 @@
 - 请求带 `Origin` 时,必须是服务自身地址或在 `server.allowedOrigins` 里,否则 403;只对允许的源回显
   `Access-Control-Allow-Origin`(不用通配符)。允许的源发来的 `OPTIONS` 预检返回 204。
 - 写接口(`POST` / `DELETE`)必须带 `Content-Type: application/json`,否则 403——**没有请求体的也要带**(如 abort、resume、删除会话)。
-- 开发期两种接法:Vite 代理 `/api` 到本服务(代理要去掉或改写 `Origin`、`Host`);或把 `http://localhost:5173` 配进 `server.allowedOrigins`。
+- 开发期两种接法:Vite 代理 `/api` 到本服务(代理要去掉或改写 `Origin`、`Host`;`pnpm dev:web` 已经这样配好,见 `web/vite.config.ts`);或把 `http://localhost:5173` 配进 `server.allowedOrigins`。
 
 ## 2. 接口一览
 
 | 方法与路径 | 说明 |
 | --- | --- |
 | `GET /api/health` | 存活检查 |
-| `GET /api/status` | 采集提炼状态、是否已初始化、当前模型、今日对话用量 |
+| `GET /api/status` | 采集提炼状态、是否已初始化、LLM 提炼是否启用、当前模型、今日对话用量 |
 | `GET /api/projects` | 项目清单 |
 | `GET /api/jobs` | 最近的采集 / 提炼任务 |
 | `GET /api/activities` | 活动列表(时间倒序) |
@@ -59,6 +59,7 @@
 | `POST /api/runs/:id/abort` / `POST /api/runs/:id/resume` | 中断 / 恢复 |
 | `GET /api/events` | 全局事件流(SSE) |
 | `GET /api/ingest/estimate` / `POST /api/ingest/setup` | 首次初始化的预估 / 确认 |
+| `POST /api/ingest/llm` | 开启 / 关闭 LLM 提炼(M5 新增) |
 
 `/api/*` 之外:存在 `web/dist/index.html` 时托管该目录,未知路径回退 `index.html`;不存在时 `/` 返回一段说明文字。
 
@@ -78,6 +79,7 @@
   "data": {
     "version": "0.0.0",
     "initialized": true,
+    "llmRefineEnabled": true,
     "ingest": {
       "lastCollectAt": "2026-03-02T09:30:00.000Z",
       "latestDataAt": "2026-03-02T09:12:41.000Z",
@@ -98,6 +100,8 @@
 ```
 
 - `initialized`:`false` 时只采集不提炼,前端应引导到初始化(见 §7)。
+- `llmRefineEnabled`(M5 新增):用户有没有关掉 LLM 提炼(见 §7 的 `POST /api/ingest/llm`)。为 `false` 时提炼与补历史都按规则走,
+  `ingest.llmAvailable` 也是 `false`,各档数量按没有 LLM 统计。它只表示用户的选择:为 `true` 但没配 key 时 `ingest.llmAvailable` 仍是 `false`。
 - `ingest`:同 `wecho status`。`waiting` 等待静置、`recentPending` 近期待提炼、`backfillPending` 待补历史、`done` 已完成,单位都是「组」(一个 session 一组);
   `today` 是今天的提炼用量,`todayBackfill` 是其中补历史的部分。
 - `models.chat` 为 `null` 表示没有可用的 chat 档模型,提问接口会返回 409。
@@ -159,7 +163,7 @@
       "summary": "给退款回调加幂等键,补了并发单测。",
       "type": "bugfix",
       "tags": ["退款", "幂等"],
-      "refinedBy": "deepseek/deepseek-v4-flash",
+      "refinedBy": "llm:deepseek/deepseek-v4-flash",
       "refinedAt": "2026-03-02T09:15:00.000Z",
       "turnCount": 6
     }
@@ -168,7 +172,7 @@
 }
 ```
 
-`refinedBy` 以 `rule:` 开头的是规则摘要(信息有限)。`turnCount` 是关联的对话轮次数。
+`refinedBy` 以 `rule:` 开头的是规则摘要(信息有限),LLM 摘要是 `llm:<provider>/<model>`。`turnCount` 是关联的对话轮次数。
 
 ### `GET /api/activities/:shortId`
 
@@ -328,6 +332,9 @@ trace 用的完整步骤:`model` 步的 `payload` 是完整模型消息(pi-ai �
 | 运行已结束(`completed` / `budget_exceeded` / `failed` / `aborted`) | 快照(取自数据库)→ 对应的终止事件 → 关闭 |
 | 运行不在进行中但状态是 `interrupted` / `running` | 只有快照,随后关闭(没有终止事件;`interrupted` 可调 resume) |
 
+第三种情况下 `EventSource` 会把关闭当成断线自动重连,客户端要自己停:Web 前端在快照状态是 `interrupted` 时直接关闭,
+连续两次连接都只收到快照时也关闭,然后显示「已中断」和「继续」按钮(调 resume,成功后重新订阅;状态仍是 `running` 的会被 409 拒绝,显示原因)。
+
 终止事件:`run.completed`(`completed` 与 `budget_exceeded` 都是它,看 `status`)、`run.failed`、`run.aborted`。
 服务退出时进行中的运行会被中断,客户端收到 `run.aborted`。
 
@@ -455,4 +462,19 @@ data: {"type":"status.changed","initialized":true}
 ```
 
 立即返回,初始化在后台进行。已初始化、或初始化正在进行时 409。
-选了 `useLlm: false` 后,本次 `serve` 进程之后的提炼也都只用规则。
+
+`useLlm: false` 的选择会落库(`meta.llm_refine_off`):此后提炼与补历史都只用规则,**重启 serve 后依然有效**(等同一直带着 `--rule`),
+直到用下面的接口开启,或运行 `wecho setup` 并确认使用 LLM。`useLlm: true` 会清掉之前留下的关闭标记。
+
+### `POST /api/ingest/llm`(M5 新增)
+
+请求体 `{ "enabled": boolean }`,必填。开启或关闭 LLM 提炼,写入后立即生效并持久化。
+
+```json
+{ "success": true, "data": { "llmRefineEnabled": false } }
+```
+
+- 关闭:之后的提炼 tick 与补历史都按规则走,不产生费用。
+- 开启:不会马上开始,下一次提炼 tick(2 分钟内)起把近期的规则摘要升级成 LLM 摘要,并按每日预算(`ingest.backfillDailyTokens`)补历史——会产生费用。
+- 没配 key 或 serve 带 `--rule` 启动时也能调用,但只是记下选择,实际仍然用不了 LLM(看 `ingest.llmAvailable`)。
+- 请求体不合法 400。未初始化时也可以调用。
