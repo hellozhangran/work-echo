@@ -17,7 +17,7 @@ const PLUGINS = [remarkGfm]
 
 /**
  * Markdown 渲染。安全约定:不启用原始 HTML(没有 rehype-raw,源文本里的标签不会变成 DOM);
- * 普通链接新窗口打开并带 rel="noreferrer";表格包一层,窄屏可以横向滚动。
+ * 普通链接新窗口打开并带 rel="noreferrer";图片不自动加载,显示成链接;表格包一层,窄屏可以横向滚动。
  */
 export const Markdown = memo(function Markdown({
   source,
@@ -32,6 +32,15 @@ export const Markdown = memo(function Markdown({
       return (
         <a href={href} target="_blank" rel="noreferrer">
           {children}
+        </a>
+      )
+    },
+    // 图片不自动加载:数据里的图片地址可能指向外网,页面不主动向外发请求;显示成普通链接,要看自己点
+    img({ src, alt }: ComponentProps<'img'>) {
+      if (typeof src !== 'string' || src === '') return alt ?? null
+      return (
+        <a href={src} target="_blank" rel="noreferrer">
+          {alt !== undefined && alt !== '' ? alt : src}
         </a>
       )
     },

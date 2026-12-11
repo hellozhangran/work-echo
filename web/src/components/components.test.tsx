@@ -204,6 +204,25 @@ describe('Answer', () => {
     expect(link?.getAttribute('rel')).toBe('noreferrer')
   })
 
+  it('Markdown 图片不自动加载(页面不向外网发请求),显示成普通链接', () => {
+    const { container } = renderUi(
+      <Answer
+        text={'见图 ![架构图](https://example.com/a.png) 与 ![](https://example.com/b.png)'}
+        citations={[]}
+        streaming={false}
+        onOpenActivity={() => {}}
+      />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    const links = [...container.querySelectorAll('a')]
+    expect(links.map((l) => l.textContent)).toEqual(['架构图', 'https://example.com/b.png'])
+    expect(links.map((l) => l.getAttribute('href'))).toEqual([
+      'https://example.com/a.png',
+      'https://example.com/b.png',
+    ])
+    expect(links.every((l) => l.getAttribute('rel') === 'noreferrer')).toBe(true)
+  })
+
   it('没有内容且不在生成时不渲染', () => {
     const { container } = renderUi(
       <Answer text="" citations={null} streaming={false} onOpenActivity={() => {}} />,
