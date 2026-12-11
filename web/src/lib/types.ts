@@ -1,0 +1,349 @@
+// 接口与事件的数据形状,以 docs/design/api.md 为准(对应服务端的 src/server/views.ts 与 src/agent/events.ts)。
+// 前端单独维护一份:两套 tsconfig 互不引用,服务端类型带 Node 依赖。
+
+/** 列表响应的分页信息 */
+export interface ListMeta {
+  total: number
+  limit: number
+  offset: number
+}
+
+/** token 与费用 */
+export interface TokenUsage {
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+}
+
+// ───────── 状态 ─────────
+
+export interface IngestStatus {
+  lastCollectAt: string | null
+  latestDataAt: string | null
+  /** 等待静置的组数 */
+  waiting: number
+  /** 近期待提炼 */
+  recentPending: number
+  /** 待补历史 */
+  backfillPending: number
+  llmFailed: number
+  done: number
+  /** 今天的提炼用量 */
+  today: TokenUsage
+  /** 其中补历史的部分 */
+  todayBackfill: TokenUsage
+  /** 补历史每日 token 预算,0 表示关闭 */
+  backfillDailyTokens: number
+  /** 当前实际能不能用 LLM 提炼(没 key、--rule、或已关闭时为 false) */
+  llmAvailable: boolean
+}
+
+export interface Status {
+  version: string
+  /** false:只采集不提炼,要先初始化 */
+  initialized: boolean
+  /** 用户是否启用了 LLM 提炼(「只用规则初始化」或手动关闭后为 false,重启后仍有效) */
+  llmRefineEnabled: boolean
+  ingest: IngestStatus
+  /** 两档当前模型;chat 为 null 表示不能提问,batch 为 null 表示没有可用的提炼模型 */
+  models: { chat: string | null; batch: string | null }
+  chatToday: TokenUsage & { runs: number }
+}
+
+export interface Project {
+  /** 项目路径 */
+  project: string
+  /** 路径最后一段 */
+  name: string
+  activityCount: number
+  lastActivityAt: string
+}
+
+export type JobKind = 'setup' | 'collect' | 'refine' | 'backfill'
+export type JobStatus = 'running' | 'completed' | 'failed' | 'interrupted'
+
+/** 任务进度;done / total 是组数 */
+export interface JobProgress {
+  phase: string
+  done: number
+  total: number
+  failed: number
+  tokens: number
+  failedGroups?: unknown[]
+  lastError?: string
+}
+
+export interface Job {
+  id: number
+  kind: JobKind
+  status: JobStatus
+  /** 刚开始的任务可能还没有进度 */
+  progress: JobProgress | null
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+}
+
+// ───────── 活动 ─────────
+
+export interface Activity {
+  shortId: string
+  source: string
+  timestamp: string
+  project: string | null
+  title: string
+  summary: string
+  type: string
+  tags: string[]
+  /** 提炼器标识,`rule:` 开头的是规则摘要 */
+  refinedBy: string
+  refinedAt: string
+  turnCount: number
+}
+
+/** 检索结果:活动 + 相关度 */
+export interface SearchHit extends Activity {
+  score: number
+}
+
+/** 轮次清单的一项 */
+export interface TurnInfo {
+  turn: number
+  timestamp: string
+  /** 该轮原文首行 */
+  preview: string
+  chars: number
+}
+
+export interface ActivityDetail extends Activity {
+  /** 完整经过(Markdown) */
+  detail: string
+  turns: TurnInfo[]
+}
+
+export interface RawTurn {
+  turn: number
+  timestamp: string
+  content: string
+}
+
+export interface ActivityRaw {
+  shortId: string
+  turnCount: number
+  turns: RawTurn[]
+}
+
+// ───────── 会话与运行 ─────────
+
+export interface Session {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type RunStatus =
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'aborted'
+  | 'budget_exceeded'
+  | 'interrupted'
+
+export type RunStopReason = 'max_steps' | 'token_budget' | 'cost_budget' | 'loop'
+
+/** 一条合法引用 */
+export interface Citation {
+  shortId: string
+  activityId: string
+  title: string
+  timestamp: string
+  project?: string | undefined
+}
+
+export interface Run {
+  id: string
+  sessionId: string
+  status: RunStatus
+  stopReason: RunStopReason | null
+  question: string
+  answer: string | null
+  citations: Citation[]
+  invalidCitations: string[]
+  model: string
+  promptVersion: string
+  /** 模型调用次数 */
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+}
+
+export interface SessionDetail {
+  session: Session
+  /** 时间正序 */
+  runs: Run[]
+}
+
+/** 一步的用量 */
+export interface StepUsage {
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  durationMs: number
+}
+
+/** trace 的一步:payload 是完整内容(model 步是模型消息,tool 步是调用与返回) */
+export interface TraceStep extends StepUsage {
+  seq: number
+  kind: 'model' | 'tool'
+  payload: unknown
+  createdAt: string
+}
+
+export interface RunTrace {
+  run: Run
+  steps: TraceStep[]
+}
+
+/** tool 步 payload 里前端会用到的字段 */
+export interface ToolPayload {
+  toolCallId: string
+  name: string
+  args: unknown
+  content: string
+  isError: boolean
+  refs: string[]
+  summary?: string
+}
+
+// ───────── 运行事件流 ─────────
+
+/** 快照里的一步(精简) */
+export type SnapshotStep =
+  | ({ seq: number; kind: 'model'; text: string } & StepUsage)
+  | ({
+      seq: number
+      kind: 'tool'
+      toolCallId: string
+      name: string
+      args: unknown
+      isError: boolean
+      summary: string
+      /** 活动 id(不是短 id) */
+      refs: string[]
+    } & StepUsage)
+
+export interface PendingToolCall {
+  stepSeq: number
+  toolCallId: string
+  name: string
+  args: unknown
+}
+
+/** 一次运行的累计用量 */
+export interface RunUsage {
+  /** 模型调用次数 */
+  steps: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  durationMs: number
+}
+
+export type RunEvent =
+  | {
+      type: 'run.snapshot'
+      runId: string
+      run: Run
+      steps: SnapshotStep[]
+      /** 当前这一步已生成的文字 */
+      text: string
+      pendingToolCall: PendingToolCall | null
+    }
+  | { type: 'run.started'; runId: string }
+  | { type: 'text.delta'; runId: string; delta: string }
+  | ({ type: 'step.usage'; runId: string; stepSeq: number; kind: 'model' | 'tool' } & StepUsage)
+  | {
+      type: 'tool.call'
+      runId: string
+      stepSeq: number
+      toolCallId: string
+      name: string
+      args: unknown
+    }
+  | {
+      type: 'tool.result'
+      runId: string
+      stepSeq: number
+      toolCallId: string
+      name: string
+      isError: boolean
+      summary: string
+      refs: string[]
+    }
+  | { type: 'model.retry'; runId: string; attempt: number; error: string }
+  | {
+      type: 'run.completed'
+      runId: string
+      status: RunStatus
+      stopReason?: RunStopReason
+      answer: string
+      citations: Citation[]
+      invalidCitations: string[]
+      usage: RunUsage
+    }
+  | { type: 'run.failed'; runId: string; error: string }
+  | { type: 'run.aborted'; runId: string }
+
+/** 运行事件流上的事件名(EventSource 要逐个注册) */
+export const RUN_EVENT_TYPES = [
+  'run.snapshot',
+  'run.started',
+  'text.delta',
+  'step.usage',
+  'tool.call',
+  'tool.result',
+  'model.retry',
+  'run.completed',
+  'run.failed',
+  'run.aborted',
+] as const satisfies readonly RunEvent['type'][]
+
+// ───────── 全局事件流 ─────────
+
+export type GlobalEvent =
+  | { type: 'job.started'; jobId: number; kind: JobKind }
+  | { type: 'job.progress'; jobId: number; kind: JobKind; progress: JobProgress }
+  | { type: 'job.completed'; jobId: number; kind: JobKind; progress: JobProgress }
+  | { type: 'job.failed'; jobId: number; kind: JobKind; error: string }
+  | { type: 'status.changed'; initialized: boolean }
+
+export const GLOBAL_EVENT_TYPES = [
+  'job.started',
+  'job.progress',
+  'job.completed',
+  'job.failed',
+  'status.changed',
+] as const satisfies readonly GlobalEvent['type'][]
+
+// ───────── 首次初始化 ─────────
+
+export interface SetupEstimate {
+  days: number
+  refineDays: number
+  /** 会用 LLM 提炼的组数 */
+  groups: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number | null
+  /** 还在静置期、这次不处理的组数 */
+  waiting: number
+  /** 更早的、先用规则提炼的组数 */
+  historyRule: number
+  llmAvailable: boolean
+  model: string | null
+}
