@@ -266,6 +266,7 @@ export async function indexAfterIngest(
 /**
  * index:手动补齐 / 重建活动向量,打印进度与耗时。返回进程退出码:
  * 向量没启用(mode 为 keyword)、扩展不可用、Embedder 报错为 1,其余 0。
+ * --rebuild 先探测 Embedder,不可用就不清空。
  */
 export async function runIndex(
   store: Store,
@@ -284,7 +285,15 @@ export async function runIndex(
     io.log(`向量检索不可用:${support.reason ?? '未知原因'}`)
     return 1
   }
-  if (opts.rebuild) io.log(`--rebuild:已清空 ${await store.clearEmbeddings()} 条向量,全部重新生成`)
+  if (opts.rebuild) {
+    // 先探测再清空:Embedder 不可用时清了也建不回来,白白丢掉现有向量
+    const probe = await embedder.check()
+    if (!probe.ok) {
+      io.log(`--rebuild 已取消,现有向量保留:${probe.reason ?? '向量化服务不可用'}`)
+      return 1
+    }
+    io.log(`--rebuild:已清空 ${await store.clearEmbeddings()} 条向量,全部重新生成`)
+  }
   const before = await store.embeddingStats(embedder.model)
   const missing = before.total - before.embedded
   if (missing === 0) {

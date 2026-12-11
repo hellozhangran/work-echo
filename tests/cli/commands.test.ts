@@ -479,6 +479,22 @@ describe('向量索引命令', () => {
     expect(embedder.calls).toHaveLength(2)
   })
 
+  it('runIndex --rebuild:Embedder 不可用时不清空已有向量,退出码 1', async () => {
+    const embedder = fakeEmbedder(() => [1, 0, 0, 0])
+    await runIndex(store, DEFAULT_RETRIEVAL, embedder, { rebuild: false }, collectIo().io)
+    embedder.checkResult = {
+      ok: false,
+      reason: '连不上 Ollama(http://127.0.0.1:11434): fetch failed',
+    }
+    const { io, lines } = collectIo()
+    expect(await runIndex(store, DEFAULT_RETRIEVAL, embedder, { rebuild: true }, io)).toBe(1)
+    expect(lines).toEqual([
+      '--rebuild 已取消,现有向量保留:连不上 Ollama(http://127.0.0.1:11434): fetch failed',
+    ])
+    expect(await store.embeddingStats('fake-embed')).toEqual({ total: 2, embedded: 2 })
+    expect(embedder.calls).toHaveLength(1)
+  })
+
   it('runIndex:Embedder 报错时退出码 1,说明原因与已有进度', async () => {
     const embedder = fakeEmbedder(() => [1, 0, 0, 0])
     embedder.failWith = new Error('连不上 Ollama(http://127.0.0.1:11434): fetch failed')
