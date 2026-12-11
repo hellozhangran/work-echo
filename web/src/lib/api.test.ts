@@ -50,6 +50,23 @@ describe('解包', () => {
     expect((await api.sessions()).meta).toEqual({ total: 2, limit: 2, offset: 0 })
   })
 
+  it('检索:返回命中与 meta.retriever;老服务不带或值不认识时为 undefined', async () => {
+    mockFetch(
+      json({
+        success: true,
+        data: [{ shortId: 'a', score: 0.016 }],
+        meta: { total: 1, limit: 10, offset: 0, retriever: 'hybrid' },
+      }),
+      json({ success: true, data: [], meta: { total: 0, limit: 10, offset: 0 } }),
+      json({ success: true, data: [], meta: { total: 0, limit: 10, offset: 0, retriever: 'x' } }),
+    )
+    const hybrid = await api.search('退款')
+    expect(hybrid.retriever).toBe('hybrid')
+    expect(hybrid.items).toEqual([{ shortId: 'a', score: 0.016 }])
+    expect((await api.search('退款')).retriever).toBeUndefined()
+    expect((await api.search('退款')).retriever).toBeUndefined()
+  })
+
   it('业务错误:抛 ApiError,带服务端的错误码、说明与状态码', async () => {
     mockFetch(
       json({ success: false, error: { code: 'conflict', message: '该会话已有运行在进行中' } }, 409),

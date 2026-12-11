@@ -319,7 +319,7 @@ describe('查询路由', () => {
       expect(body.data.map((x) => x.shortId).sort()).toEqual([a.shortId, c.shortId].sort())
       expect(body.data.every((x) => typeof x.score === 'number')).toBe(true)
       expect(body.data[0]).not.toHaveProperty('detail')
-      expect(body.meta).toEqual({ total: 2, limit: 10, offset: 0 })
+      expect(body.meta).toEqual({ total: 2, limit: 10, offset: 0, retriever: 'keyword' })
 
       const ranged = await t.json<ActivityView[]>(
         `/api/search?q=${encodeURIComponent('登录')}&from=2026-07-22&to=2026-07-22`,
@@ -335,7 +335,23 @@ describe('查询路由', () => {
     it('没有命中返回空列表', async () => {
       await seedThree()
       const body = await t.json<unknown[]>('/api/search?q=kubernetes')
-      expect(body).toEqual({ success: true, data: [], meta: { total: 0, limit: 10, offset: 0 } })
+      expect(body).toEqual({
+        success: true,
+        data: [],
+        meta: { total: 0, limit: 10, offset: 0, retriever: 'keyword' },
+      })
+    })
+
+    it('meta.retriever 跟随检索实现:混合检索时是 hybrid(页面据此不显示 RRF 分)', async () => {
+      const hybrid = createTestApp({
+        retriever: { mode: 'hybrid', search: async () => [] },
+      })
+      try {
+        const body = await hybrid.json<unknown[]>('/api/search?q=kubernetes')
+        expect(body.meta).toEqual({ total: 0, limit: 10, offset: 0, retriever: 'hybrid' })
+      } finally {
+        await hybrid.store.close()
+      }
     })
 
     it('参数错误 400:缺 q、limit 超过 50、日期不合法', async () => {

@@ -9,6 +9,7 @@ import type {
   Project,
   RunTrace,
   SearchHit,
+  SearchResult,
   Session,
   SessionDetail,
   SetupEstimate,
@@ -153,8 +154,15 @@ export const api = {
   activity: (shortId: string) => get<ActivityDetail>(`/api/activities/${id(shortId)}`),
   activityRaw: (shortId: string, turn?: number) =>
     get<ActivityRaw>(`/api/activities/${id(shortId)}/raw`, { turn }),
-  search: async (q: string, query: Omit<ActivityQuery, 'offset'> = {}) =>
-    (await getPage<SearchHit>('/api/search', { q, ...query })).items,
+  /** 检索:命中列表 + meta.retriever(检索方式;两种方式的 score 量纲不同) */
+  search: async (q: string, query: Omit<ActivityQuery, 'offset'> = {}): Promise<SearchResult> => {
+    const { data, meta } = await request('GET', withQuery('/api/search', { q, ...query }))
+    const retriever = (meta as { retriever?: unknown } | undefined)?.retriever
+    return {
+      items: data as SearchHit[],
+      retriever: retriever === 'keyword' || retriever === 'hybrid' ? retriever : undefined,
+    }
+  },
 
   sessions: (query: { limit?: number; offset?: number } = {}) =>
     getPage<Session>('/api/sessions', { ...query }),

@@ -102,7 +102,7 @@ export function registerActivityRoutes(app: Hono, deps: ServerDeps): void {
     return ok(c, { shortId: activity.shortId, turnCount: raws.length, turns: [one] })
   })
 
-  // 检索:按相关度排序
+  // 检索:按相关度排序;meta.retriever 标明检索方式(两种方式的 score 量纲不同,页面据此决定要不要显示)
   app.get('/api/search', async (c) => {
     const q = parseQuery(c, searchQuery)
     // 先在这里校验日期,不合法返回 400 而不是让检索层的报错变成 500
@@ -118,7 +118,7 @@ export function registerActivityRoutes(app: Hono, deps: ServerDeps): void {
     return okList(
       c,
       hits.map((h) => ({ ...activityView(h.activity), score: h.score })),
-      { total: hits.length, limit, offset: 0 },
+      { total: hits.length, limit, offset: 0, retriever: deps.retriever.mode },
     )
   })
 }

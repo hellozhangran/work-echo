@@ -123,6 +123,15 @@ export interface SearchHit extends Activity {
   score: number
 }
 
+/** 检索方式:keyword 只用关键词(score 是 bm25 的相反数);hybrid 关键词 + 向量(score 是 RRF 融合分) */
+export type RetrieverMode = 'keyword' | 'hybrid'
+
+/** 检索接口的结果:命中列表 + 这次用的检索方式(老服务不带时为 undefined) */
+export interface SearchResult {
+  items: SearchHit[]
+  retriever: RetrieverMode | undefined
+}
+
 /** 轮次清单的一项 */
 export interface TurnInfo {
   turn: number

@@ -120,6 +120,8 @@ interface FakePage {
   __page: true
   items: unknown[]
   total: number
+  /** 分页信息之外多带的 meta 字段(如检索接口的 retriever) */
+  meta?: Record<string, unknown>
 }
 
 function isPage(value: unknown): value is FakePage {
@@ -128,7 +130,8 @@ function isPage(value: unknown): value is FakePage {
 
 /**
  * 装上假服务。routes 的键是 `METHOD 路径`(路径不含查询串);值是返回 data 的函数:
- * 返回数组按列表响应(total = 条数),返回 `{ __page, items, total }` 则用指定的总数。没有匹配的路由返回 404。
+ * 返回数组按列表响应(total = 条数),返回 `{ __page, items, total, meta? }` 则用指定的总数(meta 里的字段并进响应的 meta)。
+ * 没有匹配的路由返回 404。
  */
 export function installServer(routes: Record<string, Handler>) {
   const calls: Call[] = []
@@ -158,7 +161,7 @@ export function installServer(routes: Record<string, Handler>) {
           return json({
             success: true,
             data: data.items,
-            meta: { total: data.total, limit: 50, offset: 0 },
+            meta: { total: data.total, limit: 50, offset: 0, ...data.meta },
           })
         }
         return Array.isArray(data)

@@ -26,7 +26,7 @@ export const NOW = new Date('2026-07-23T09:00:00')
 export interface ApiBody<T = unknown> {
   success: boolean
   data: T
-  meta?: { total: number; limit: number; offset: number }
+  meta?: { total: number; limit: number; offset: number; retriever?: string }
   error?: { code: string; message: string }
 }
 

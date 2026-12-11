@@ -219,12 +219,14 @@
 `q` 必填;`limit` 默认 10、上限 50。按相关度排序,每项是活动列表项加 `score`(越大越相关)。
 检索方式跟随 `retrieval` 配置(spec 0014):向量可用时是关键词 + 向量的混合检索,`score` 是 RRF 融合分(量级约 0.01~0.03);
 只用关键词时 `score` 是 bm25 的相反数。两种分值不可互相比较,只用于同一次结果内排序。
+`meta.retriever` 标明这次用的检索方式:`keyword` 或 `hybrid`(混合检索里向量一路临时不可用、只剩关键词结果时仍是 `hybrid`,
+`score` 也仍是 RRF 分)。时间线页只在 `keyword` 时显示 `score`,`hybrid` 时不显示(RRF 分保留两位小数几乎都是 0.02,没有区分度)。
 
 ```json
 {
   "success": true,
   "data": [ { "shortId": "3f9a1c07be", "title": "修复退款回调重复入账", "score": 4.78, "…": "其余字段同活动列表项" } ],
-  "meta": { "total": 1, "limit": 10, "offset": 0 }
+  "meta": { "total": 1, "limit": 10, "offset": 0, "retriever": "keyword" }
 }
 ```
 

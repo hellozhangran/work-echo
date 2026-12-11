@@ -119,6 +119,35 @@ describe('时间线页', () => {
     })
   })
 
+  it('搜索结果的相关度:关键词检索显示,混合检索(RRF 分没有区分度)不显示', async () => {
+    const hit = { ...C, score: 0.0163 }
+    server({
+      'GET /api/search': () => ({
+        __page: true,
+        items: [hit],
+        total: 1,
+        meta: { retriever: 'hybrid' },
+      }),
+    })
+    const { container } = renderApp('/timeline?q=%E5%AF%B9%E8%B4%A6')
+    expect(await screen.findByText('梳理对账任务')).toBeTruthy()
+    expect(container.querySelectorAll('li.doc')).toHaveLength(1)
+    expect(container.querySelector('.score')).toBeNull()
+    cleanup()
+
+    server({
+      'GET /api/search': () => ({
+        __page: true,
+        items: [{ ...C, score: 4.78 }],
+        total: 1,
+        meta: { retriever: 'keyword' },
+      }),
+    })
+    const keyword = renderApp('/timeline?q=%E5%AF%B9%E8%B4%A6')
+    expect(await screen.findByText('4.78')).toBeTruthy()
+    expect(keyword.container.querySelectorAll('.score')).toHaveLength(1)
+  })
+
   it('没有匹配时提示;空库提示还没有活动', async () => {
     server({ 'GET /api/search': () => [], 'GET /api/activities': () => [] })
     renderApp('/timeline?q=%E4%B8%8D%E5%AD%98%E5%9C%A8')

@@ -16,7 +16,7 @@ import {
   isRuleRefined,
   projectName,
 } from '../lib/format.js'
-import type { Activity, SearchHit } from '../lib/types.js'
+import type { Activity, RetrieverMode, SearchHit } from '../lib/types.js'
 
 /** 搜索输入停下多久后发请求(毫秒) */
 const SEARCH_DEBOUNCE_MS = 250
@@ -27,8 +27,8 @@ interface ActivityRowProps {
   activity: Activity
   /** 左侧等宽列显示什么:按天分组时是时刻,检索结果里是日期 */
   when: string
-  /** 检索相关度(只在检索结果里有) */
-  score?: number
+  /** 检索相关度(只在关键词检索的结果里有) */
+  score?: number | undefined
 }
 
 /** 活动列表的一行:等宽时间、标题(下方一行项目 · 概要)、类型标签 */
@@ -97,7 +97,9 @@ export function Timeline(): ReactNode {
 
   // 搜索:输入去抖后请求;过期的结果丢弃
   const [input, setInput] = useState(query)
-  const [hits, setHits] = useState<{ q: string; items: SearchHit[] } | undefined>(undefined)
+  const [hits, setHits] = useState<
+    { q: string; items: SearchHit[]; retriever: RetrieverMode | undefined } | undefined
+  >(undefined)
   const [searchError, setSearchError] = useState<unknown>(undefined)
   const keyword = query.trim()
 
@@ -118,9 +120,9 @@ export function Timeline(): ReactNode {
     }
     let stale = false
     api.search(keyword, { project, limit: SEARCH_LIMIT }).then(
-      (items) => {
+      (result) => {
         if (stale) return
-        setHits({ q: keyword, items })
+        setHits({ q: keyword, items: result.items, retriever: result.retriever })
         setSearchError(undefined)
       },
       (error: unknown) => {
@@ -265,7 +267,8 @@ export function Timeline(): ReactNode {
                       key={hit.shortId}
                       activity={hit}
                       when={formatShortDate(hit.timestamp)}
-                      score={hit.score}
+                      // 混合检索的分是 RRF 融合分(约 0.01~0.03),显示出来没有区分度,不显示
+                      score={hits.retriever === 'hybrid' ? undefined : hit.score}
                     />
                   ))}
                 </ol>

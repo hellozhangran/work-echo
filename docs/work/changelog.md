@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed(2026-12-12)
+- 时间线页搜索结果右侧的相关度数字在混合检索下没有意义(RRF 分保留两位小数几乎都是 0.02):
+  检索接口的 `meta` 带上 `retriever`(`keyword` / `hybrid`),页面在混合检索时不显示这个数字,关键词检索时照旧。
+
 ### Added(2026-12-11,P1 向量混合检索 spec 0014)
 - 混合检索:关键词(FTS5)之外加一路本机向量检索,两路各取 50 条候选后按 RRF 融合(k = 60)。`search`、`ask`、页面搜索、MCP 的检索工具都走它。
   向量由本机 Ollama 的 `qwen3-embedding:0.6b` 生成(1024 维),存在 SQLite 的 `activity_embeddings` 表(schema v6,只新增这张表),

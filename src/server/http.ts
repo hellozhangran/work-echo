@@ -45,8 +45,8 @@ export function ok<T>(c: Context, data: T, status: 200 | 201 = 200): Response {
   return c.json({ success: true, data }, status)
 }
 
-/** 列表成功响应(带 meta) */
-export function okList<T>(c: Context, data: T[], meta: ListMeta): Response {
+/** 列表成功响应(带 meta;个别接口会在分页信息之外多带字段,如检索接口的 retriever) */
+export function okList<T, M extends ListMeta = ListMeta>(c: Context, data: T[], meta: M): Response {
   return c.json({ success: true, data, meta })
 }
 
