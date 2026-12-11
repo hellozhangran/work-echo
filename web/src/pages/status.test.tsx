@@ -6,7 +6,14 @@ import { FakeEventSource, STATUS, installServer, makeRun, renderApp } from './te
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
+
+/** 模拟标签页可见性变化 */
+function setVisibility(state: 'visible' | 'hidden'): void {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state)
+  document.dispatchEvent(new Event('visibilitychange'))
+}
 
 const ESTIMATE: SetupEstimate = {
   days: 90,
@@ -159,6 +166,67 @@ describe('状态页', () => {
     )
     expect(await screen.findByText(/磁盘写满了/)).toBeTruthy()
     expect(screen.getByRole('button', { name: '用 LLM 初始化' })).toBeTruthy()
+  })
+
+  it('标签页切到后台:全局事件流断开;回来后重连,并重新取状态与任务列表(期间错过的任务结束不会一直显示运行中)', async () => {
+    const running: Job = {
+      id: 8,
+      kind: 'refine',
+      status: 'running',
+      progress: { phase: 'recent', done: 1, total: 4, failed: 0, tokens: 9000, failedGroups: [] },
+      startedAt: '2026-03-02T09:00:00.000Z',
+      finishedAt: null,
+      error: null,
+    }
+    let jobs: Job[] = [running]
+    let status: Status = STATUS
+    const s = installServer({ 'GET /api/status': () => status, 'GET /api/jobs': () => jobs })
+    const { container } = renderApp('/status')
+    const row = (): string => container.querySelector('table.grid tbody tr')?.textContent ?? ''
+    await waitFor(() => expect(row()).toContain('1 / 4'))
+
+    const first = FakeEventSource.open('/api/events')
+    act(() =>
+      first.emit({
+        type: 'job.progress',
+        jobId: 8,
+        kind: 'refine',
+        progress: { phase: 'recent', done: 2, total: 4, failed: 0, tokens: 18000 },
+      } as never),
+    )
+    expect(row()).toContain('2 / 4')
+
+    act(() => setVisibility('hidden'))
+    expect(first.closed).toBe(true)
+    expect(FakeEventSource.count('/api/events')).toBe(1)
+
+    // 在后台期间任务跑完了,job.completed 没收到
+    jobs = [
+      {
+        ...running,
+        status: 'completed',
+        progress: {
+          phase: 'recent',
+          done: 4,
+          total: 4,
+          failed: 0,
+          tokens: 36000,
+          failedGroups: [],
+        },
+        finishedAt: '2026-03-02T09:00:42.000Z',
+      },
+    ]
+    status = { ...STATUS, ingest: { ...STATUS.ingest, done: 41 } }
+    const statusCalls = s.of('GET', '/api/status').length
+    act(() => setVisibility('visible'))
+    expect(FakeEventSource.count('/api/events')).toBe(2)
+    expect(FakeEventSource.open('/api/events')).not.toBe(first)
+    await waitFor(() => expect(row()).toContain('4 / 4'))
+    expect(row()).toContain('42.0s')
+    expect(s.of('GET', '/api/status').length).toBeGreaterThan(statusCalls)
+    await waitFor(() =>
+      expect(container.querySelector('.figures div')?.textContent).toBe('已完成41'),
+    )
   })
 
   it('没有可用的 LLM:不能选「用 LLM 初始化」,并说明原因;补历史关闭时如实说明', async () => {

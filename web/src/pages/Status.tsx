@@ -283,7 +283,7 @@ function LlmSwitch({ status, onChanged }: LlmSwitchProps): ReactNode {
  */
 export function StatusPage(): ReactNode {
   const { t, lang } = useT()
-  const { status, refresh, onGlobalEvent } = useStatus()
+  const { status, refresh, onGlobalEvent, streamResumes } = useStatus()
   const jobs = useAsync(() => api.jobs(JOB_LIMIT), 'jobs')
   /** 事件流推来的实时进度(任务 id → 进度) */
   const [live, setLive] = useState<
@@ -321,6 +321,15 @@ export function StatusPage(): ReactNode {
       }),
     [onGlobalEvent, reloadJobs],
   )
+
+  // 事件流断开过又连上(标签页切走再回来):期间的任务事件没收到,
+  // 丢掉事件攒下的进度与「已发起」占位,以重新取的任务列表为准,否则结束了的任务会一直显示进行中
+  useEffect(() => {
+    if (streamResumes === 0) return
+    setLive(new Map())
+    setSetupRequested(false)
+    reloadJobs()
+  }, [streamResumes, reloadJobs])
 
   // 进页面时取一次最新状态
   useEffect(() => {

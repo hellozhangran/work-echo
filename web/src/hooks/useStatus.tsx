@@ -26,6 +26,11 @@ export interface StatusContextValue {
   refresh: () => Promise<void>
   /** 监听全局事件流(job.* / status.changed);返回取消函数 */
   onGlobalEvent: (listener: (event: GlobalEvent) => void) => () => void
+  /**
+   * 全局事件流因页面不可见 / 被收起而断开后重新连上的次数。断开期间的事件收不到,
+   * 靠事件维护数据的页面(状态页的任务进度)看到它变化时要重新取一遍。
+   */
+  streamResumes: number
 }
 
 const StatusContext = createContext<StatusContextValue | undefined>(undefined)
@@ -37,10 +42,12 @@ export interface StatusProviderProps {
 /**
  * 全局的服务状态:启动时取一次 /api/status,之后定时刷新;连不上时改为每 3 秒探活 /api/health,恢复后自动回来。
  * 同时持有唯一的一条全局事件流,初始化完成(status.changed)与任务结束时刷新状态,并把事件转给页面。
+ * 这条流在标签页不可见或页面被收起时断开(不占同主机的连接额度,见 lib/sse.ts),回来后重连并刷新一次状态。
  */
 export function StatusProvider({ children }: StatusProviderProps): ReactNode {
   const [status, setStatus] = useState<Status | undefined>(undefined)
   const [unreachable, setUnreachable] = useState(false)
+  const [streamResumes, setStreamResumes] = useState(0)
   const listeners = useRef(new Set<(event: GlobalEvent) => void>())
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -77,6 +84,11 @@ export function StatusProvider({ children }: StatusProviderProps): ReactNode {
         for (const listener of listeners.current) listener(event)
       },
       onError: () => void refresh(),
+      // 页面回到前台、流重新连上:这条流只有增量,期间的变化靠刷新补上
+      onResume: () => {
+        void refresh()
+        setStreamResumes((n) => n + 1)
+      },
     })
     return () => handle.close()
   }, [refresh])
@@ -89,8 +101,8 @@ export function StatusProvider({ children }: StatusProviderProps): ReactNode {
   }, [])
 
   const value = useMemo<StatusContextValue>(
-    () => ({ status, unreachable, refresh, onGlobalEvent }),
-    [status, unreachable, refresh, onGlobalEvent],
+    () => ({ status, unreachable, refresh, onGlobalEvent, streamResumes }),
+    [status, unreachable, refresh, onGlobalEvent, streamResumes],
   )
   return <StatusContext.Provider value={value}>{children}</StatusContext.Provider>
 }

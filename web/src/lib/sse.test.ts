@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type EventSourceLike, openStream, subscribeGlobal, subscribeRun } from './sse.js'
 import type { GlobalEvent, Run, RunEvent } from './types.js'
 
@@ -59,8 +59,35 @@ function fake() {
       if (source === undefined) throw new Error('还没有建立连接')
       return source
     },
+    /** 最新建立的那条连接(页面恢复后会新建) */
+    last: () => {
+      const source = sources[sources.length - 1]
+      if (source === undefined) throw new Error('还没有建立连接')
+      return source
+    },
+    count: () => sources.length,
   }
 }
+
+/** 模拟页面被收起(进 bfcache 或卸载) */
+function pageHide(): void {
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+}
+
+/** 模拟页面重新显示;persisted=true 表示从 bfcache 恢复 */
+function pageShow(persisted = true): void {
+  window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }))
+}
+
+/** 模拟标签页可见性变化 */
+function setVisibility(state: 'visible' | 'hidden'): void {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state)
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 const run = (status: Run['status']): Run => ({
   id: 'r1',
@@ -165,6 +192,132 @@ describe('openStream', () => {
   })
 })
 
+describe('openStream 页面生命周期', () => {
+  it('pagehide 关闭连接;从 bfcache 恢复(pageshow persisted)后新建连接并回调 onResume', () => {
+    const f = fake()
+    const events: unknown[] = []
+    const onResume = vi.fn()
+    const handle = openStream('/api/x', {
+      types: ['a'],
+      onEvent: (e) => events.push(e),
+      onResume,
+      create: f.create,
+    })
+    pageHide()
+    expect(f.source().closed).toBe(true)
+    expect(f.count()).toBe(1)
+    expect(onResume).not.toHaveBeenCalled()
+
+    pageShow()
+    expect(f.count()).toBe(2)
+    expect(f.last().closed).toBe(false)
+    expect(f.last().url).toBe('/api/x')
+    expect(onResume).toHaveBeenCalledTimes(1)
+    // 旧连接上迟到的事件不再派发,新连接的照常
+    f.source().emit('a', { type: 'a', n: 1 })
+    f.last().emit('a', { type: 'a', n: 2 })
+    expect(events).toEqual([{ type: 'a', n: 2 }])
+    handle.close()
+  })
+
+  it('普通的 pageshow(首次加载,persisted=false)不重复建连接', () => {
+    const f = fake()
+    const handle = openStream('/api/x', { types: [], onEvent: () => {}, create: f.create })
+    pageShow(false)
+    pageShow()
+    expect(f.count()).toBe(1)
+    expect(f.source().closed).toBe(false)
+    handle.close()
+  })
+
+  it('默认不理会标签页可见性:切到后台连接保持', () => {
+    const f = fake()
+    const handle = openStream('/api/x', { types: [], onEvent: () => {}, create: f.create })
+    setVisibility('hidden')
+    expect(f.source().closed).toBe(false)
+    setVisibility('visible')
+    expect(f.count()).toBe(1)
+    handle.close()
+  })
+
+  it('pauseWhenHidden:不可见时关闭,变回可见重连并回调 onResume', () => {
+    const f = fake()
+    const onResume = vi.fn()
+    const handle = openStream('/api/x', {
+      types: [],
+      onEvent: () => {},
+      pauseWhenHidden: true,
+      onResume,
+      create: f.create,
+    })
+    setVisibility('hidden')
+    expect(f.source().closed).toBe(true)
+    // 进 bfcache 再恢复时标签页仍不可见:不连
+    pageHide()
+    pageShow()
+    expect(f.count()).toBe(1)
+    setVisibility('visible')
+    expect(f.count()).toBe(2)
+    expect(f.last().closed).toBe(false)
+    expect(onResume).toHaveBeenCalledTimes(1)
+    // 可见但页面已被收起:也不连
+    pageHide()
+    setVisibility('visible')
+    expect(f.count()).toBe(2)
+    expect(f.last().closed).toBe(true)
+    handle.close()
+  })
+
+  it('pauseWhenHidden:打开时标签页就在后台,等可见了才建连接', () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const f = fake()
+    const onResume = vi.fn()
+    const handle = openStream('/api/x', {
+      types: [],
+      onEvent: () => {},
+      pauseWhenHidden: true,
+      onResume,
+      create: f.create,
+    })
+    expect(f.count()).toBe(0)
+    setVisibility('visible')
+    expect(f.count()).toBe(1)
+    expect(onResume).toHaveBeenCalledTimes(1)
+    handle.close()
+  })
+
+  it('已经结束的流不会被页面恢复重新打开:主动 close、终止事件、浏览器放弃重连', () => {
+    const closedByCaller = fake()
+    openStream('/api/x', {
+      types: [],
+      onEvent: () => {},
+      pauseWhenHidden: true,
+      create: closedByCaller.create,
+    }).close()
+
+    const terminated = fake()
+    openStream<{ type: string }>('/api/x', {
+      types: ['end'],
+      onEvent: () => {},
+      isTerminal: (e) => e.type === 'end',
+      create: terminated.create,
+    })
+    terminated.source().emit('end', { type: 'end' })
+
+    const gaveUp = fake()
+    openStream('/api/x', { types: [], onEvent: () => {}, create: gaveUp.create })
+    gaveUp.source().fail(true)
+
+    pageHide()
+    pageShow()
+    setVisibility('hidden')
+    setVisibility('visible')
+    expect(closedByCaller.count()).toBe(1)
+    expect(terminated.count()).toBe(1)
+    expect(gaveUp.count()).toBe(1)
+  })
+})
+
 describe('subscribeRun', () => {
   function subscribe() {
     const f = fake()
@@ -249,6 +402,70 @@ describe('subscribeRun', () => {
   })
 })
 
+describe('subscribeRun 页面生命周期', () => {
+  function subscribe() {
+    const f = fake()
+    const events: RunEvent[] = []
+    const onDetached = vi.fn()
+    const handle = subscribeRun('/api/runs/r1/events', {
+      onEvent: (e) => events.push(e),
+      onDetached,
+      create: f.create,
+    })
+    return { f, events, onDetached, handle }
+  }
+
+  it('标签页不可见时不关(不打断正在看的回答);pagehide 才关,恢复后重连并以新快照为准', () => {
+    const { f, events, onDetached, handle } = subscribe()
+    f.source().emit('run.snapshot', snapshot('running'))
+    f.source().emit('text.delta', { type: 'text.delta', runId: 'r1', delta: '上周' })
+    setVisibility('hidden')
+    expect(f.source().closed).toBe(false)
+    setVisibility('visible')
+    expect(f.count()).toBe(1)
+
+    pageHide()
+    expect(f.source().closed).toBe(true)
+    pageShow()
+    expect(f.count()).toBe(2)
+    f.last().emit('run.snapshot', snapshot('running'))
+    f.last().emit('run.completed', { type: 'run.completed', runId: 'r1' })
+    expect(events.map((e) => e.type)).toEqual([
+      'run.snapshot',
+      'text.delta',
+      'run.snapshot',
+      'run.completed',
+    ])
+    expect(f.last().closed).toBe(true)
+    expect(onDetached).not.toHaveBeenCalled()
+    handle.close()
+  })
+
+  it('收起前那次连接的「只有快照」不带到恢复后的连接里去计数', () => {
+    const { f, onDetached, handle } = subscribe()
+    f.source().emit('run.snapshot', snapshot('running'))
+    f.source().fail()
+    // 第二次连接:只收到快照,页面就被收起了(不是服务端断的,不算一次)
+    f.source().emit('run.snapshot', snapshot('running'))
+    pageHide()
+    pageShow()
+    // 恢复后连不上服务(连快照都没有):不能凭收起前的状态判成「已脱离」
+    f.last().fail()
+    expect(onDetached).not.toHaveBeenCalled()
+    expect(f.last().closed).toBe(false)
+    handle.close()
+  })
+
+  it('已结束的运行(收到过终止事件)在页面恢复后不再订阅', () => {
+    const { f } = subscribe()
+    f.source().emit('run.snapshot', snapshot('completed'))
+    f.source().emit('run.completed', { type: 'run.completed', runId: 'r1' })
+    pageHide()
+    pageShow()
+    expect(f.count()).toBe(1)
+  })
+})
+
 describe('subscribeGlobal', () => {
   it('派发 job.* 与 status.changed,转发 onOpen / onError', () => {
     const f = fake()
@@ -279,5 +496,31 @@ describe('subscribeGlobal', () => {
       f.source().open()
       f.source().fail()
     }).not.toThrow()
+  })
+
+  it('标签页不可见时关闭,变回可见重连并回调 onResume;pagehide / 恢复同理', () => {
+    const f = fake()
+    const events: GlobalEvent[] = []
+    const onResume = vi.fn()
+    const handle = subscribeGlobal('/api/events', {
+      onEvent: (e) => events.push(e),
+      onResume,
+      create: f.create,
+    })
+    setVisibility('hidden')
+    expect(f.source().closed).toBe(true)
+    setVisibility('visible')
+    expect(f.count()).toBe(2)
+    expect(onResume).toHaveBeenCalledTimes(1)
+    f.last().emit('status.changed', { type: 'status.changed', initialized: true })
+    expect(events.map((e) => e.type)).toEqual(['status.changed'])
+
+    pageHide()
+    expect(f.last().closed).toBe(true)
+    pageShow()
+    expect(f.count()).toBe(3)
+    expect(onResume).toHaveBeenCalledTimes(2)
+    handle.close()
+    expect(f.last().closed).toBe(true)
   })
 })
