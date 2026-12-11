@@ -1,0 +1,53 @@
+{"id":"r01","kind":"retrieval","lang":"zh","query":"优惠券 叠加","expectedGroups":["claude:lumenstall-cart-coupon-stacking","claude:lumenstall-coupon-negative-total"]}
+{"id":"r02","kind":"retrieval","lang":"zh","query":"结算页 白屏 Safari","expectedGroups":["claude:lumenstall-checkout-safari-blank"]}
+{"id":"r03","kind":"retrieval","lang":"zh","query":"订单金额 负数","expectedGroups":["claude:lumenstall-coupon-negative-total"]}
+{"id":"r04","kind":"retrieval","lang":"zh","query":"发票 舍入","expectedGroups":["codex:tallybrook-invoice-rounding"]}
+{"id":"r05","kind":"retrieval","lang":"zh","query":"月结报表 慢查询","expectedGroups":["claude:tallybrook-month-end-slow-query"]}
+{"id":"r06","kind":"retrieval","lang":"zh","query":"税率 地区","expectedGroups":["claude:tallybrook-regional-tax-rates"]}
+{"id":"r07","kind":"retrieval","lang":"zh","query":"部署 回滚","expectedGroups":["claude:pebblectl-deploy-rollback"]}
+{"id":"r08","kind":"retrieval","lang":"zh","query":"博客 RSS","expectedGroups":["claude:fernlog-rss-sitemap"]}
+{"id":"r09","kind":"retrieval","lang":"zh","query":"银行家舍入","expectedGroups":["codex:tallybrook-invoice-rounding"]}
+{"id":"r10","kind":"retrieval","lang":"zh","query":"复合索引","expectedGroups":["claude:tallybrook-month-end-slow-query"]}
+{"id":"r11","kind":"retrieval","lang":"zh","query":"structuredClone","expectedGroups":["claude:lumenstall-checkout-safari-blank"]}
+{"id":"r12","kind":"retrieval","lang":"zh","query":"重复退款","expectedGroups":["claude:tallybrook-duplicate-refund","claude:tallybrook-refund-idempotency-rollout"]}
+{"id":"r13","kind":"retrieval","lang":"zh","query":"国际化 选型","expectedGroups":["claude:lumenstall-i18n-library-research"]}
+{"id":"r14","kind":"retrieval","lang":"zh","query":"心愿单 合并","expectedGroups":["claude:lumenstall-wishlist-sync"]}
+{"id":"r15","kind":"retrieval","lang":"zh","query":"任务队列 选型","expectedGroups":["claude:tallybrook-job-queue-research"]}
+{"id":"r16","kind":"retrieval","lang":"zh","query":"复式记账 账本","expectedGroups":["codex:tallybrook-double-entry-ledger"]}
+{"id":"r17","kind":"retrieval","lang":"zh","query":"暗色模式","expectedGroups":["codex:fernlog-dark-mode"]}
+{"id":"r18","kind":"retrieval","lang":"en","query":"refund idempotency","expectedGroups":["claude:tallybrook-duplicate-refund","claude:tallybrook-refund-idempotency-rollout"]}
+{"id":"r19","kind":"retrieval","lang":"en","query":"next-intl","expectedGroups":["claude:lumenstall-i18n-library-research","claude:lumenstall-i18n-nextintl-migration"]}
+{"id":"r20","kind":"retrieval","lang":"en","query":"pg-boss","expectedGroups":["claude:tallybrook-job-queue-research","codex:tallybrook-monthly-close-job"]}
+{"id":"r21","kind":"retrieval","lang":"en","query":"Playwright flaky","expectedGroups":["codex:lumenstall-flaky-checkout-e2e"]}
+{"id":"r22","kind":"retrieval","lang":"en","query":"LCP lazy loading images","expectedGroups":["claude:lumenstall-plp-lcp-images"]}
+{"id":"r23","kind":"retrieval","lang":"en","query":"search debounce AbortController","expectedGroups":["codex:lumenstall-search-debounce"]}
+{"id":"r24","kind":"retrieval","lang":"en","query":"webhook signature HMAC","expectedGroups":["claude:tallybrook-webhook-signature"]}
+{"id":"r25","kind":"retrieval","lang":"en","query":"release notes","expectedGroups":["claude:pebblectl-release-notes-command"]}
+{"id":"r26","kind":"retrieval","lang":"en","query":"TOML config migration","expectedGroups":["codex:pebblectl-config-toml-migration"]}
+{"id":"r27","kind":"retrieval","lang":"en","query":"shell completion zsh","expectedGroups":["claude:pebblectl-shell-completion"]}
+{"id":"r28","kind":"retrieval","lang":"en","query":"CI cache go modules","expectedGroups":["codex:pebblectl-ci-build-cache"]}
+{"id":"r29","kind":"retrieval","lang":"en","query":"wishlist","expectedGroups":["claude:lumenstall-wishlist-sync"]}
+{"id":"r30","kind":"retrieval","lang":"en","query":"double-entry ledger","expectedGroups":["codex:tallybrook-double-entry-ledger"]}
+{"id":"r31","kind":"retrieval","lang":"en","query":"dark mode","expectedGroups":["codex:fernlog-dark-mode"]}
+{"id":"r32","kind":"retrieval","lang":"en","query":"coupon stacking","expectedGroups":["claude:lumenstall-cart-coupon-stacking","claude:lumenstall-coupon-negative-total"]}
+{"id":"e01","kind":"e2e","lang":"zh","type":"time","asOf":"2026-11-23","question":"11 月 10 日我做了什么?","expectedGroups":["claude:lumenstall-i18n-library-research","claude:tallybrook-month-end-slow-query"],"facts":[{"anyOf":["next-intl","国际化","i18n"]},{"anyOf":["月结","慢查询","索引"]}]}
+{"id":"e02","kind":"e2e","lang":"zh","type":"time","asOf":"2026-11-23","question":"上周我在 pebblectl 上做了哪些事?","expectedGroups":["claude:pebblectl-shell-completion","codex:pebblectl-ci-build-cache"],"facts":[{"anyOf":["补全","completion"]},{"anyOf":["CI","缓存","cache"]}]}
+{"id":"e03","kind":"e2e","lang":"en","type":"time","asOf":"2026-11-21","question":"What did I work on yesterday?","expectedGroups":["claude:tallybrook-webhook-signature"],"facts":[{"anyOf":["webhook"]},{"anyOf":["signature","HMAC","签名"]}]}
+{"id":"e04","kind":"e2e","lang":"en","type":"time","asOf":"2026-11-23","question":"What did I do on the billing service (tallybrook) in the first week of November (Nov 2 to Nov 8)?","expectedGroups":["codex:tallybrook-invoice-rounding","claude:tallybrook-duplicate-refund","claude:tallybrook-refund-idempotency-rollout"],"facts":[{"anyOf":["rounding","舍入"]},{"anyOf":["refund","退款"]},{"anyOf":["idempoten","幂等"]}]}
+{"id":"e05","kind":"e2e","lang":"zh","type":"time","asOf":"2026-11-23","question":"11 月 7 日到 8 日那个周末我做了什么?","expectedGroups":["claude:fernlog-rss-sitemap"],"facts":[{"anyOf":["RSS"]},{"anyOf":["sitemap","站点地图"]}]}
+{"id":"e06","kind":"e2e","lang":"zh","type":"topic","asOf":"2026-11-23","question":"结算页在 Safari 下白屏的问题是什么原因,怎么修的?","expectedGroups":["claude:lumenstall-checkout-safari-blank"],"facts":[{"anyOf":["structuredClone"]},{"anyOf":["错误边界","ErrorBoundary","error boundary"]}]}
+{"id":"e07","kind":"e2e","lang":"zh","type":"topic","asOf":"2026-11-23","question":"月结报表的慢查询最后优化到多快?用了什么办法?","expectedGroups":["claude:tallybrook-month-end-slow-query"],"facts":[{"anyOf":["380"]},{"anyOf":["索引"]},{"anyOf":["/12\\s*(秒|s)/"]}]}
+{"id":"e08","kind":"e2e","lang":"en","type":"topic","asOf":"2026-11-23","question":"How did I fix the flaky checkout Playwright test?","expectedGroups":["codex:lumenstall-flaky-checkout-e2e"],"facts":[{"anyOf":["iframe"]},{"anyOf":["payment-ready","expect.poll","ready signal","data-payment-ready"]}]}
+{"id":"e09","kind":"e2e","lang":"en","type":"topic","asOf":"2026-11-23","question":"Which i18n library did I choose for the storefront, and why?","expectedGroups":["claude:lumenstall-i18n-library-research"],"facts":[{"anyOf":["next-intl"]},{"anyOf":["App Router","server component"]}]}
+{"id":"e10","kind":"e2e","lang":"en","type":"topic","asOf":"2026-11-23","question":"How do we verify Corvid Pay webhook signatures, and what bug did I hit in staging?","expectedGroups":["claude:tallybrook-webhook-signature"],"facts":[{"anyOf":["HMAC"]},{"anyOf":["raw body","express.raw","/raw\\s+(request\\s+)?(body|bytes)/"]},{"anyOf":["/5[\\s-]*min/","five minutes","5 分钟"]}]}
+{"id":"e11","kind":"e2e","lang":"zh","type":"topic","asOf":"2026-11-23","question":"pebblectl 的回滚功能是怎么设计的?","expectedGroups":["claude:pebblectl-deploy-rollback"],"facts":[{"anyOf":["releases.json"]},{"anyOf":["--rollback"]},{"anyOf":["/20\\s*条/"]}]}
+{"id":"e12","kind":"e2e","lang":"en","type":"topic","asOf":"2026-11-23","question":"What was the LCP improvement on the product listing page?","expectedGroups":["claude:lumenstall-plp-lcp-images"],"facts":[{"anyOf":["4.1"]},{"anyOf":["1.9"]}]}
+{"id":"e13","kind":"e2e","lang":"zh","type":"topic","asOf":"2026-11-23","question":"税率配置表是怎么保证生效区间不重叠的?","expectedGroups":["claude:tallybrook-regional-tax-rates"],"facts":[{"anyOf":["排它约束","排他约束","EXCLUDE"]},{"anyOf":["gist"]}]}
+{"id":"e14","kind":"e2e","lang":"zh","type":"trace","asOf":"2026-11-23","question":"优惠券叠加这件事前后经过是怎样的?上线后出了什么问题?","expectedGroups":["claude:lumenstall-cart-coupon-stacking","claude:lumenstall-coupon-negative-total"],"facts":[{"anyOf":["互斥"]},{"anyOf":["负"]},{"anyOf":["/17\\s*(单|笔|个)/"]}]}
+{"id":"e15","kind":"e2e","lang":"en","type":"trace","asOf":"2026-11-23","question":"Walk me through the duplicate refund incident, from discovery to rollout.","expectedGroups":["claude:tallybrook-duplicate-refund","claude:tallybrook-refund-idempotency-rollout"],"facts":[{"anyOf":["/23\\s*(affected\\s+)?orders/","23 个订单","23 单"]},{"anyOf":["idempoten","幂等"]},{"anyOf":["refund_idempotency_v2","feature flag","/flag/"]}]}
+{"id":"e16","kind":"e2e","lang":"en","type":"trace","asOf":"2026-11-23","question":"How did the storefront i18n work progress from research to implementation?","expectedGroups":["claude:lumenstall-i18n-library-research","claude:lumenstall-i18n-nextintl-migration"],"facts":[{"anyOf":["next-intl"]},{"anyOf":["87"]},{"anyOf":["checkout"]}]}
+{"id":"e17","kind":"e2e","lang":"zh","type":"trace","asOf":"2026-11-23","question":"账务服务的定时任务从选型到落地是怎么推进的?最后用的什么队列?","expectedGroups":["claude:tallybrook-job-queue-research","codex:tallybrook-monthly-close-job"],"facts":[{"anyOf":["pg-boss"]},{"anyOf":["BullMQ","Temporal"]},{"anyOf":["月结","monthly close","monthly-close"]}]}
+{"id":"e18","kind":"e2e","lang":"zh","type":"negative","asOf":"2026-11-23","question":"我有没有做过 Kubernetes 集群迁移?","expectedGroups":[],"facts":[]}
+{"id":"e19","kind":"e2e","lang":"en","type":"negative","asOf":"2026-11-23","question":"What did I do on push notifications for the mobile app?","expectedGroups":[],"facts":[]}
+{"id":"e20","kind":"e2e","lang":"zh","type":"negative","asOf":"2026-11-23","question":"今年 10 月份我做了什么?","expectedGroups":[],"facts":[]}
+{"id":"e21","kind":"e2e","lang":"en","type":"negative","asOf":"2026-11-23","question":"Did I ever work on a GraphQL gateway?","expectedGroups":[],"facts":[]}
