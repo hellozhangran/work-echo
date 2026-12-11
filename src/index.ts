@@ -1,30 +1,42 @@
 #!/usr/bin/env node
-// CLI 入口:组装 config / store / collectors / refiner,分发子命令。
+// CLI 入口:组装 config / store / collectors / 提炼器,分发子命令;编排在 ingest pipeline。
+import { createInterface } from 'node:readline/promises'
 import pkg from '../package.json' with { type: 'json' }
-import { parseCliArgs, parseSince } from './cli/args.js'
-import { runCollect, runList, runRefine, runSearch } from './cli/commands.js'
+import { parseCliArgs } from './cli/args.js'
+import {
+  type CommandIo,
+  createEventPrinter,
+  formatCollect,
+  formatTick,
+  runList,
+  runSearch,
+  runSetup,
+  runStatus,
+} from './cli/commands.js'
 import { loadConfig, loadDotEnv } from './config/index.js'
+import type { EchoConfig } from './config/types.js'
 import { createClaudeCollector } from './ingest/collectors/claude.js'
 import { createCodexCollector } from './ingest/collectors/codex.js'
+import { acquireIngestLock } from './ingest/lock.js'
+import { META_LLM_FAILED, type PipelineDeps, createFailureTracker } from './ingest/pipeline.js'
 import { createLlmRefiner } from './ingest/refiner/llm.js'
-import { createRuleRefiner } from './ingest/refiner/rule.js'
-import { PROVIDERS, getLlmModel } from './llm/index.js'
+import { createScheduler } from './ingest/scheduler.js'
+import { type LlmModel, PROVIDERS, getLlmModel } from './llm/index.js'
 import { createSqliteStore } from './store/sqlite.js'
+import type { Store } from './store/types.js'
 
-const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
+const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 查阅
 
 用法:
   wecho <command> [options]
 
 命令:
-  collect             采集本机 Claude / Codex session 到 raw 层
-    --since <值>        增量起点:YYYY-MM-DD 或天数(如 7 = 最近 7 天)
-  refine              提炼 raw 层 → 活动摘要(自动选可用 LLM,无 key 退回规则)
-    --rule              强制规则提炼(不调 LLM)
-    --model <值>        指定 batch 档模型:provider/model、provider 或模型 id
-                        (如 deepseek、deepseek/deepseek-v4-pro、claude-haiku-4-5;
-                        也可用环境变量 WECHO_BATCH_MODEL 或 config.json 的 llm.batch)
-    --limit <n>         本次最多提炼条数
+  setup               首次回溯:采集近 90 天 session,近 7 天先预估费用再用 LLM 提炼,更早的规则提炼
+    --days <n>          raw 回溯天数(默认 config.json ingest.setupDays,90)
+    --refine-days <n>   LLM 提炼的近期天数(默认 ingest.refineDays,7)
+    -y, --yes           跳过费用确认
+  serve               常驻:监听新 session,静置后自动提炼,空闲时补历史(Ctrl-C 退出)
+  status              数据新鲜度、各档待提炼组数、今日 LLM 用量与补历史预算
   list                按时间倒序列出活动
     --date YYYY-MM-DD   只看某天
     --project <路径>    只看某项目
@@ -32,10 +44,85 @@ const HELP = `wecho — 开发痕迹备忘:采集 → LLM 提炼 → 查阅
   search <关键词>      搜索活动标题/摘要/标签/项目
     --limit <n>         条数上限(默认 50)
 
+setup / serve 通用:
+  --rule              强制规则提炼,不调 LLM、不补历史
+  --model <值>        指定 batch 档模型:provider/model 或 provider(如 deepseek);
+                      也可用环境变量 WECHO_BATCH_MODEL 或 config.json 的 llm.batch
+
 选项:
   -h, --help          显示帮助
   -v, --version       显示版本
 `
+
+/** 采集器:Claude + Codex */
+function collectors() {
+  return [createClaudeCollector(), createCodexCollector()]
+}
+
+/** 解析 batch 档模型:--rule 或全无 key 时返回 undefined(全程规则) */
+function resolveBatchModel(
+  args: { rule: boolean; model: string | undefined },
+  config: EchoConfig,
+  io: CommandIo,
+): LlmModel | undefined {
+  if (args.rule) {
+    io.log('--rule:全程规则提炼,不调 LLM')
+    return undefined
+  }
+  const model = getLlmModel('batch', { config: config.llm, override: args.model, onNotice: io.log })
+  if (model === undefined) {
+    const keys = Object.values(PROVIDERS).map((p) => p.envKey)
+    io.log(`未配置 ${keys.join(' / ')},全程规则提炼(配好 key 后 serve 会自动升级为 LLM 摘要)`)
+  }
+  return model
+}
+
+/** 组装 pipeline 依赖 */
+function pipelineDeps(store: Store, config: EchoConfig, model: LlmModel | undefined): PipelineDeps {
+  return {
+    store,
+    collectors: collectors(),
+    settings: config.ingest,
+    llmRefiner: model !== undefined ? createLlmRefiner({ model }) : undefined,
+  }
+}
+
+/** 终端 y/N 确认 */
+async function ask(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    return /^y(es)?$/i.test((await rl.question(question)).trim())
+  } finally {
+    rl.close()
+  }
+}
+
+/** serve:常驻调度,直到 SIGINT / SIGTERM;退出时等当前组完成 */
+async function serve(deps: PipelineDeps, io: CommandIo): Promise<void> {
+  const stamp = () => new Date().toTimeString().slice(0, 5)
+  const log = (line: string | undefined) => {
+    if (line !== undefined) io.log(`[${stamp()}] ${line}`)
+  }
+  const scheduler = createScheduler({
+    deps: { ...deps, onEvent: (e) => e.type === 'job.failed' && log(`${e.kind} 失败: ${e.error}`) },
+    watchDirs: deps.collectors.map((c) => c.root),
+    onCollect: (r) => log(formatCollect(r)),
+    onTick: (r) => log(formatTick(r)),
+    onError: (e) => log(`出错: ${e instanceof Error ? e.message : String(e)}`),
+  })
+  const stopped = new Promise<void>((resolve) => {
+    const onSignal = () => {
+      log('收到退出信号,等当前组完成…')
+      void scheduler.stop().then(resolve)
+    }
+    process.once('SIGINT', onSignal)
+    process.once('SIGTERM', onSignal)
+  })
+  log(`serve 已启动(静置 ${deps.settings.settleMinutes} 分钟后提炼),Ctrl-C 退出`)
+  await scheduler.start()
+  await stopped
+  log('已退出')
+}
 
 async function main(argv: readonly string[]): Promise<void> {
   const args = parseCliArgs(argv)
@@ -57,23 +144,48 @@ async function main(argv: readonly string[]): Promise<void> {
 
   try {
     switch (args.command) {
-      case 'collect': {
-        const opts = args.since !== undefined ? { since: parseSince(args.since) } : {}
-        await runCollect(store, [createClaudeCollector(), createCodexCollector()], opts, io)
+      case 'setup': {
+        const release = await acquireIngestLock(store, 'setup')
+        try {
+          await store.markInterruptedJobs()
+          const model = resolveBatchModel(args, config, io)
+          await runSetup(
+            { ...pipelineDeps(store, config, model), onEvent: createEventPrinter(io) },
+            {
+              days: args.days ?? config.ingest.setupDays,
+              refineDays: args.refineDays ?? config.ingest.refineDays,
+              yes: args.yes,
+              interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+              ask,
+              modelLabel: model !== undefined ? `${model.provider}/${model.id}` : undefined,
+              price: model?.cost,
+            },
+            io,
+          )
+        } finally {
+          await release()
+        }
         break
       }
-      case 'refine': {
-        // batch 档模型:--model > WECHO_BATCH_MODEL > config.json llm.batch > 默认;全无 key 退回规则
-        const model = args.rule
-          ? undefined
-          : getLlmModel('batch', { config: config.llm, override: args.model, onNotice: io.log })
-        if (!args.rule && model === undefined) {
-          const keys = Object.values(PROVIDERS).map((p) => p.envKey)
-          io.log(`未配置 ${keys.join(' / ')},本次退回规则提炼(配好 key 重跑即可用 LLM 覆盖)`)
+      case 'serve': {
+        const release = await acquireIngestLock(store, 'serve')
+        try {
+          await store.markInterruptedJobs()
+          // 失败计数是进程内的,重启即重新尝试;meta 里的展示记录同步清空
+          await store.deleteMeta(META_LLM_FAILED)
+          const model = resolveBatchModel(args, config, io)
+          await serve(
+            { ...pipelineDeps(store, config, model), failures: createFailureTracker() },
+            io,
+          )
+        } finally {
+          await release()
         }
-        const refiner = model !== undefined ? createLlmRefiner({ model }) : createRuleRefiner()
-        const refineOpts = args.limit !== undefined ? { limit: args.limit } : {}
-        await runRefine(store, refiner, refineOpts, io)
+        break
+      }
+      case 'status': {
+        const model = getLlmModel('batch', { config: config.llm })
+        await runStatus(pipelineDeps(store, config, model), io)
         break
       }
       case 'list': {

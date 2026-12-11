@@ -2,7 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util'
 
 export interface CliArgs {
-  /** 子命令:collect / refine / list / search */
+  /** 子命令:setup / serve / status / list / search */
   command: string | undefined
   /** 子命令之后的位置参数 */
   positionals: string[]
@@ -14,11 +14,15 @@ export interface CliArgs {
   project: string | undefined
   /** 各命令通用的数量上限 */
   limit: number | undefined
-  /** collect:增量起点,YYYY-MM-DD 或天数(如 7 表示最近 7 天) */
-  since: string | undefined
-  /** refine:强制用规则提炼器(不调 LLM) */
+  /** setup:raw 回溯天数(覆盖 config 的 setupDays) */
+  days: number | undefined
+  /** setup:recent 档天数(覆盖 config 的 refineDays) */
+  refineDays: number | undefined
+  /** setup:跳过费用确认 */
+  yes: boolean
+  /** setup / serve:强制规则提炼(零 LLM 调用) */
   rule: boolean
-  /** refine:覆盖 LLM 模型 id */
+  /** setup / serve:覆盖 batch 档模型 */
   model: string | undefined
 }
 
@@ -26,6 +30,18 @@ function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
+/** 解析整数选项:未给返回 undefined,不是 ≥ min 的整数报错 */
+function asInt(value: unknown, flag: string, min: number): number | undefined {
+  const raw = asString(value)
+  if (raw === undefined) return undefined
+  const n = Number(raw)
+  if (!Number.isInteger(n) || n < min) {
+    throw new Error(`${flag} 必须是 ≥ ${min} 的整数,拿到: ${raw}`)
+  }
+  return n
+}
+
+/** 解析命令行:全命令共享一套选项,未知选项容错忽略 */
 export function parseCliArgs(argv: readonly string[]): CliArgs {
   const { values, positionals } = nodeParseArgs({
     args: [...argv],
@@ -37,20 +53,13 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       date: { type: 'string' },
       project: { type: 'string' },
       limit: { type: 'string' },
-      since: { type: 'string' },
+      days: { type: 'string' },
+      'refine-days': { type: 'string' },
+      yes: { type: 'boolean', short: 'y' },
       rule: { type: 'boolean' },
       model: { type: 'string' },
     },
   })
-
-  const limitRaw = asString(values.limit)
-  let limit: number | undefined
-  if (limitRaw !== undefined) {
-    limit = Number(limitRaw)
-    if (!Number.isInteger(limit) || limit <= 0) {
-      throw new Error(`--limit 必须是正整数,拿到: ${limitRaw}`)
-    }
-  }
 
   const [command, ...rest] = positionals
   return {
@@ -60,21 +69,11 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     version: values.version === true,
     date: asString(values.date),
     project: asString(values.project),
-    limit,
-    since: asString(values.since),
+    limit: asInt(values.limit, '--limit', 1),
+    days: asInt(values.days, '--days', 1),
+    refineDays: asInt(values['refine-days'], '--refine-days', 0),
+    yes: values.yes === true,
     rule: values.rule === true,
     model: asString(values.model),
   }
-}
-
-/** 解析 --since:纯数字视为"最近 N 天",否则按日期解析 */
-export function parseSince(input: string, now = new Date()): Date {
-  if (/^\d+$/.test(input)) {
-    return new Date(now.getTime() - Number(input) * 24 * 60 * 60 * 1000)
-  }
-  const date = new Date(input)
-  if (Number.isNaN(date.getTime())) {
-    throw new Error(`--since 无法解析: ${input},应为 YYYY-MM-DD 或天数`)
-  }
-  return date
 }

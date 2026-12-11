@@ -1,105 +1,161 @@
-import type { Activity } from '../core/types.js'
-// 子命令实现。依赖全部注入(store / collectors / refiner / 输出),便于测试与 daemon 复用。
-import type { Collector } from '../ingest/collectors/types.js'
-import type { Refiner } from '../ingest/refiner/types.js'
+// 子命令实现。依赖全部注入(pipeline 依赖 / 输出 / 确认交互),便于测试;编排在 ingest pipeline。
+import type { Activity, TokenUsage } from '../core/types.js'
+import {
+  type CollectResult,
+  type Estimate,
+  type IngestEvent,
+  type IngestStatus,
+  type PipelineDeps,
+  type SetupResult,
+  type TickResult,
+  getStatus,
+  setup,
+} from '../ingest/pipeline.js'
+import type { ModelPrice } from '../llm/index.js'
 import type { ListQuery, Store } from '../store/types.js'
 
 export interface CommandIo {
   log(line: string): void
 }
 
-export interface CollectResult {
-  scanned: number
-  inserted: number
+/** 千分位整数 */
+function fmtInt(n: number): string {
+  return Math.round(n).toLocaleString('en-US')
 }
 
-/** 采集过程每扫描多少条报一次进度 */
-const COLLECT_PROGRESS_EVERY = 200
+/** 美元金额 */
+function fmtUsd(n: number): string {
+  return `$${n.toFixed(n < 1 ? 4 : 2)}`
+}
 
-/** collect:跑所有采集器,写 raw 层,store 按 (source, sourceId) 去重 */
-export async function runCollect(
-  store: Store,
-  collectors: Collector[],
-  opts: { since?: Date },
-  io: CommandIo,
-): Promise<CollectResult> {
-  let scanned = 0
-  let inserted = 0
-  for (const collector of collectors) {
-    io.log(`[${collector.source}] 采集中…`)
-    let sourceScanned = 0
-    let sourceInserted = 0
-    const files = await collector.listFiles(
-      opts.since !== undefined ? { since: opts.since } : undefined,
-    )
-    for (const file of files) {
-      for await (const record of collector.collectFile(file.path)) {
-        sourceScanned += 1
-        const result = await store.saveRaw(record)
-        if (result === 'inserted') sourceInserted += 1
-        if (sourceScanned % COLLECT_PROGRESS_EVERY === 0) {
-          io.log(`[${collector.source}] 已扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条…`)
-        }
+/** 费用预估的展示行 */
+export function formatEstimate(est: Estimate, modelLabel: string): string[] {
+  const cost = est.costUsd !== undefined ? `约 ${fmtUsd(est.costUsd)}` : '模型目录无单价,费用未知'
+  return [
+    `近期 ${est.groups} 组待 LLM 提炼(${modelLabel})`,
+    `预估输入 ${fmtInt(est.inputTokens)} token,输出 ${fmtInt(est.outputTokens)} token,${cost}`,
+  ]
+}
+
+/** job 进度打印器:阶段变化、每 10 组、完成 / 失败各打一行,避免刷屏 */
+export function createEventPrinter(io: CommandIo): (e: IngestEvent) => void {
+  let lastPhase = ''
+  return (e) => {
+    if (e.type === 'job.progress') {
+      const p = e.progress
+      const changed = p.phase !== lastPhase
+      lastPhase = p.phase
+      if (changed || p.done % 10 === 0 || p.done === p.total) {
+        const tokens = p.tokens > 0 ? `,${fmtInt(p.tokens)} token` : ''
+        const failed = p.failed > 0 ? `,失败 ${p.failed}` : ''
+        io.log(`[${e.kind}] ${p.phase} ${p.done}/${p.total}${failed}${tokens}`)
       }
+    } else if (e.type === 'job.failed') {
+      io.log(`[${e.kind}] 失败: ${e.error}`)
     }
-    io.log(`[${collector.source}] 完成:扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条`)
-    scanned += sourceScanned
-    inserted += sourceInserted
   }
-  io.log(`采集完成:共扫描 ${scanned} 条,新增 ${inserted} 条`)
-  return { scanned, inserted }
 }
 
-export interface RefineResult {
-  /** 成功提炼的组数 */
-  groups: number
-  /** 产出的活动条数 */
-  activities: number
-  failed: number
+export interface SetupCommandOptions {
+  days: number
+  refineDays: number
+  /** --yes:跳过确认 */
+  yes: boolean
+  /** stdin/stdout 是否交互终端 */
+  interactive: boolean
+  /** 交互确认,返回用户是否同意 */
+  ask: (question: string) => Promise<boolean>
+  /** 所用模型 provider/id,无 LLM 时 undefined */
+  modelLabel: string | undefined
+  price: ModelPrice | undefined
 }
-
-/** 提炼过程每处理多少组报一次进度(LLM 串行,一组一次调用) */
-const REFINE_PROGRESS_EVERY = 5
 
 /**
- * refine:取待提炼的组(组合 hash 不符,含新组与生长中的 session)→
- * 整组送提炼 → 事务替换该组活动。组内容没变的组天然被 hash 挡住,即缓存。
+ * setup:回溯采集 + 提炼。费用确认规则:--yes 直接同意;非交互终端且未给 --yes 不调 LLM;否则询问。
  */
-export async function runRefine(
-  store: Store,
-  refiner: Refiner,
-  opts: { limit?: number },
+export async function runSetup(
+  deps: PipelineDeps,
+  opts: SetupCommandOptions,
   io: CommandIo,
-): Promise<RefineResult> {
-  io.log(`提炼器: ${refiner.id}`)
-  // 组合 hash 与已提炼不符即待提炼(M1 起由 ingest pipeline 接管分档)
-  const states = (await store.listGroupStates()).filter((g) => g.currentHash !== g.refinedHash)
-  const pending = states.slice(0, opts.limit ?? 100)
-  io.log(`待提炼 ${pending.length} 组`)
-  let groups = 0
-  let activities = 0
-  let failed = 0
-  let processed = 0
-  for (const group of pending) {
-    try {
-      const raws = await store.getGroupRaws(group.source, group.groupId)
-      const { activities: acts } = await refiner.refine(raws)
-      await store.replaceGroupActivities(group.source, group.groupId, group.currentHash, acts)
-      groups += 1
-      activities += acts.length
-    } catch (error) {
-      failed += 1
-      io.log(
-        `提炼失败 ${group.source}:${group.groupId}: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-    processed += 1
-    if (processed % REFINE_PROGRESS_EVERY === 0 && processed < pending.length) {
-      io.log(`进度 ${processed}/${pending.length} 组(产出 ${activities} 条,失败 ${failed})`)
-    }
+): Promise<SetupResult> {
+  io.log(`回溯最近 ${opts.days} 天的 session,近 ${opts.refineDays} 天走 LLM 提炼`)
+  const result = await setup(deps, {
+    days: opts.days,
+    refineDays: opts.refineDays,
+    price: opts.price,
+    confirm: async (est) => {
+      for (const line of formatEstimate(est, opts.modelLabel ?? '?')) io.log(line)
+      if (opts.yes) return true
+      if (!opts.interactive) {
+        io.log('非交互终端且未给 --yes:本次近期组只做规则提炼,不调 LLM')
+        return false
+      }
+      return opts.ask('确认开始 LLM 提炼?[y/N] ')
+    },
+  })
+  const c = result.collect
+  io.log(`采集:${c.files} 个文件,解析 ${c.parsed},新增 ${c.inserted} 轮,更新 ${c.updated} 轮`)
+  io.log(`历史组规则提炼 ${result.historyRule} 组`)
+  if (result.recent > 0) {
+    const r = result.refine
+    const how = result.usedLlm ? 'LLM' : '规则'
+    const failed = (r?.failed ?? 0) > 0 ? `,失败 ${r?.failed}(重跑 setup 或交给 serve 续上)` : ''
+    const spent = result.usedLlm ? `,实际 ${fmtUsage(r?.usage)}` : ''
+    io.log(`近期组${how}提炼 ${r?.done ?? 0}/${result.recent} 组${failed}${spent}`)
   }
-  io.log(`完成:${groups} 组 → ${activities} 条活动,失败 ${failed}`)
-  return { groups, activities, failed }
+  if (result.waiting > 0) {
+    io.log(`等待静置 ${result.waiting} 组:wecho serve 运行时静置满后自动提炼`)
+  }
+  return result
+}
+
+/** 用量展示 */
+function fmtUsage(u: TokenUsage | undefined): string {
+  const usage = u ?? { inputTokens: 0, outputTokens: 0, costUsd: 0 }
+  return `${fmtInt(usage.inputTokens + usage.outputTokens)} token / ${fmtUsd(usage.costUsd)}`
+}
+
+/** 采集结果一行(serve 只在有变化时打印) */
+export function formatCollect(r: CollectResult): string | undefined {
+  if (r.parsed === 0 && r.errors === 0) return undefined
+  return `采集:解析 ${r.parsed} 个文件,新增 ${r.inserted} 轮,更新 ${r.updated} 轮${r.errors > 0 ? `,出错 ${r.errors}` : ''}${r.deferred > 0 ? `,推迟 ${r.deferred}` : ''}`
+}
+
+/** 提炼 tick 结果一行(无工作不打印) */
+export function formatTick(r: TickResult): string | undefined {
+  const parts: string[] = []
+  if (r.historyRule > 0) parts.push(`历史规则 ${r.historyRule} 组`)
+  if (r.recent !== undefined && (r.recent.done > 0 || r.recent.failed > 0)) {
+    parts.push(`近期 ${r.recent.done} 组${r.recent.failed > 0 ? `(失败 ${r.recent.failed})` : ''}`)
+  }
+  if (r.backfill !== undefined) {
+    parts.push(
+      `补历史 ${r.backfill.done} 组${r.backfill.budgetExhausted ? '(今日预算已用完)' : ''}`,
+    )
+  }
+  return parts.length > 0 ? `提炼:${parts.join(',')}` : undefined
+}
+
+/** status 输出行 */
+export function formatStatus(s: IngestStatus): string[] {
+  const budget =
+    s.backfillDailyTokens > 0
+      ? `${fmtInt(s.todayBackfill.inputTokens + s.todayBackfill.outputTokens)} / ${fmtInt(s.backfillDailyTokens)} token`
+      : '已关闭'
+  return [
+    `最近一次采集检查: ${s.lastCollectAt !== undefined ? formatTime(s.lastCollectAt) : '从未'}`,
+    `最新数据时间:     ${s.latestDataAt !== undefined ? formatTime(s.latestDataAt) : '无'}`,
+    `等待静置: ${s.waiting} 组 | 近期待提炼: ${s.recentPending} 组 | 待补历史: ${s.backfillPending} 组 | LLM 失败: ${s.llmFailed} 组 | 已完成: ${s.done} 组`,
+    `今日用量: ${fmtUsage(s.today)} | 补历史预算: ${budget}`,
+    s.llmAvailable ? 'LLM: 可用' : 'LLM: 不可用(未配置 key),全部走规则提炼',
+  ]
+}
+
+/** status:打印数据新鲜度、各档组数、今日用量 */
+export async function runStatus(deps: PipelineDeps, io: CommandIo): Promise<IngestStatus> {
+  const status = await getStatus(deps)
+  for (const line of formatStatus(status)) io.log(line)
+  return status
 }
 
 function pad(n: number): string {

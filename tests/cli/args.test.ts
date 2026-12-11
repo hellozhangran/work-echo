@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseCliArgs, parseSince } from '../../src/cli/args.js'
+import { parseCliArgs } from '../../src/cli/args.js'
 
 describe('parseCliArgs', () => {
   it('空参数时无命令', () => {
@@ -28,10 +28,22 @@ describe('parseCliArgs', () => {
     expect(r.project).toBe('/p/demo')
   })
 
-  it('refine 的 --rule 与 --model', () => {
-    const r = parseCliArgs(['refine', '--rule', '--model', 'claude-sonnet-5'])
+  it('setup / serve 的 --rule 与 --model', () => {
+    const r = parseCliArgs(['serve', '--rule', '--model', 'claude-sonnet-5'])
     expect(r.rule).toBe(true)
     expect(r.model).toBe('claude-sonnet-5')
+  })
+
+  it('setup 的 --days / --refine-days / --yes', () => {
+    const r = parseCliArgs(['setup', '--days', '3', '--refine-days', '0', '-y'])
+    expect(r).toMatchObject({ command: 'setup', days: 3, refineDays: 0, yes: true })
+    expect(parseCliArgs(['setup'])).toMatchObject({
+      days: undefined,
+      refineDays: undefined,
+      yes: false,
+    })
+    expect(() => parseCliArgs(['setup', '--days', '0'])).toThrow('--days')
+    expect(() => parseCliArgs(['setup', '--refine-days', '-1'])).toThrow('--refine-days')
   })
 
   it('--limit 非正整数报错', () => {
@@ -41,20 +53,5 @@ describe('parseCliArgs', () => {
 
   it('未知选项容错忽略', () => {
     expect(parseCliArgs(['list', '--unknown', 'x']).command).toBe('list')
-  })
-})
-
-describe('parseSince', () => {
-  it('纯数字视为最近 N 天', () => {
-    const now = new Date('2026-07-22T12:00:00')
-    expect(parseSince('7', now)).toEqual(new Date('2026-07-15T12:00:00'))
-  })
-
-  it('日期字符串按日期解析', () => {
-    expect(parseSince('2026-07-01').getFullYear()).toBe(2026)
-  })
-
-  it('无法解析时报错', () => {
-    expect(() => parseSince('不是日期')).toThrow('--since')
   })
 })

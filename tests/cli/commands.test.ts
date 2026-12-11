@@ -1,37 +1,58 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  createEventPrinter,
   formatActivity,
-  runCollect,
+  formatCollect,
+  formatEstimate,
+  formatStatus,
+  formatTick,
   runList,
-  runRefine,
   runSearch,
+  runSetup,
+  runStatus,
 } from '../../src/cli/commands.js'
-import { makeRawRecord } from '../../src/core/normalize.js'
+import { DEFAULT_INGEST } from '../../src/config/index.js'
+import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { RawRecord } from '../../src/core/types.js'
 import type { Collector } from '../../src/ingest/collectors/types.js'
+import type { PipelineDeps } from '../../src/ingest/pipeline.js'
 import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import type { Refiner } from '../../src/ingest/refiner/types.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 
-function makeRaw(sourceId: string, content: string): RawRecord {
+function makeRaw(
+  sourceId: string,
+  content: string,
+  timestamp = new Date('2026-07-22T10:00:00'),
+): RawRecord {
   return makeRawRecord({
     source: 'claude',
     sourceId,
     groupId: sourceId.split(':')[0] ?? sourceId,
-    timestamp: new Date('2026-07-22T10:00:00'),
+    timestamp,
     project: '/Users/test/demo-app',
     content,
     raw: {},
   })
 }
 
-function fakeCollector(records: RawRecord[]): Collector {
+/** 写 raw 并用规则提炼该组 */
+async function seed(store: Store, raws: RawRecord[]): Promise<void> {
+  for (const r of raws) await store.saveRaw(r)
+  const first = raws[0]
+  if (first === undefined) return
+  const { activities } = await createRuleRefiner().refine(raws)
+  await store.replaceGroupActivities(first.source, first.groupId, hashGroup(raws), activities)
+}
+
+/** 单文件内存采集器 */
+function fakeCollector(records: RawRecord[], mtimeMs: number): Collector {
   return {
     source: 'claude',
     root: '/fake',
     async listFiles() {
-      return [{ path: '/fake/a.jsonl', size: 1, mtimeMs: 1 }]
+      return [{ path: '/fake/a.jsonl', size: 1, mtimeMs }]
     },
     async *collectFile() {
       yield* records
@@ -55,99 +76,12 @@ describe('cli commands', () => {
     await store.close()
   })
 
-  it('runCollect 写入并去重,汇报各来源计数', async () => {
-    const r1 = makeRaw('s1:0', '用户: 修 bug')
-    const collector = fakeCollector([r1, r1, makeRaw('s1:1', '用户: 写测试')])
-    const { io, lines } = collectIo()
-
-    const result = await runCollect(store, [collector], {}, io)
-    expect(result).toEqual({ scanned: 3, inserted: 2 })
-    expect(lines[0]).toBe('[claude] 采集中…')
-    expect(lines.some((l) => l.includes('[claude] 完成:扫描 3 条,新增 2 条'))).toBe(true)
-  })
-
-  it('runCollect 大量记录时每 200 条报进度', async () => {
-    const records = Array.from({ length: 250 }, (_, i) => makeRaw(`s:${i}`, `用户: 第 ${i} 件事`))
-    const { io, lines } = collectIo()
-
-    await runCollect(store, [fakeCollector(records)], {}, io)
-    expect(lines.some((l) => l.includes('已扫描 200 条'))).toBe(true)
-  })
-
-  it('runRefine 按组提炼:多轮 session 归纳为一条,重复跑 0 组', async () => {
-    // s1 两轮 = 1 组;s2 一轮 = 1 组
-    await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
-    await store.saveRaw(makeRaw('s1:1', '用户: 再跑下测试'))
-    await store.saveRaw(makeRaw('s2:0', '用户: 调研缓存方案'))
-    const { io, lines } = collectIo()
-
-    const result = await runRefine(store, createRuleRefiner(), {}, io)
-    expect(result).toEqual({ groups: 2, activities: 2, failed: 0 })
-    expect(lines[0]).toBe('提炼器: rule:v2')
-    expect(lines.some((l) => l.includes('待提炼 2 组'))).toBe(true)
-
-    const acts = await store.listActivities({})
-    expect(acts).toHaveLength(2)
-    // s1 的活动覆盖两轮
-    expect(acts.find((a) => a.rawIds.length === 2)?.rawIds).toEqual(['claude:s1:0', 'claude:s1:1'])
-
-    // 组内容没变,再跑 0 组(组合 hash 即缓存)
-    const again = await runRefine(store, createRuleRefiner(), {}, collectIo().io)
-    expect(again).toEqual({ groups: 0, activities: 0, failed: 0 })
-  })
-
-  it('runRefine session 生长后重提炼并替换旧活动', async () => {
-    await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
-    await runRefine(store, createRuleRefiner(), {}, collectIo().io)
-    expect(await store.listActivities({})).toHaveLength(1)
-
-    await store.saveRaw(makeRaw('s1:1', '用户: 继续修'))
-    const result = await runRefine(store, createRuleRefiner(), {}, collectIo().io)
-    expect(result.groups).toBe(1)
-
-    const acts = await store.listActivities({})
-    expect(acts).toHaveLength(1)
-    expect(acts[0]?.rawIds).toHaveLength(2)
-  })
-
-  it('runRefine 单组失败不中断,计入 failed', async () => {
-    await store.saveRaw(makeRaw('s1:0', '用户: A'))
-    await store.saveRaw(makeRaw('s2:0', '用户: B'))
-    let calls = 0
-    const flaky: Refiner = {
-      id: 'flaky:v1',
-      async refine(raws) {
-        calls += 1
-        if (calls === 1) throw new Error('LLM 超时')
-        return createRuleRefiner().refine(raws)
-      },
-    }
-    const { io, lines } = collectIo()
-
-    const result = await runRefine(store, flaky, {}, io)
-    expect(result.failed).toBe(1)
-    expect(result.groups).toBe(1)
-    expect(lines.some((l) => l.includes('提炼失败'))).toBe(true)
-  })
-
-  it('runRefine 大量组时每 5 组报进度', async () => {
-    for (let i = 0; i < 12; i += 1) {
-      await store.saveRaw(makeRaw(`s${i}:0`, `用户: 第 ${i} 件事`))
-    }
-    const { io, lines } = collectIo()
-
-    await runRefine(store, createRuleRefiner(), {}, io)
-    expect(lines.some((l) => l.startsWith('进度 5/12'))).toBe(true)
-    expect(lines.at(-1)).toContain('完成:12 组 → 12 条活动')
-  })
-
   it('runList 输出格式含时间/类型/标题/项目,空库提示无记录', async () => {
     const { io, lines } = collectIo()
     await runList(store, {}, io)
     expect(lines).toEqual(['无记录'])
 
-    await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
-    await runRefine(store, createRuleRefiner(), {}, collectIo().io)
+    await seed(store, [makeRaw('s1:0', '用户: 修复登录 bug')])
 
     const { io: io2, lines: lines2 } = collectIo()
     await runList(store, { date: '2026-07-22' }, io2)
@@ -158,9 +92,8 @@ describe('cli commands', () => {
   })
 
   it('runSearch 按关键词过滤', async () => {
-    await store.saveRaw(makeRaw('s1:0', '用户: 修复登录 bug'))
-    await store.saveRaw(makeRaw('s2:0', '用户: 调研缓存方案'))
-    await runRefine(store, createRuleRefiner(), {}, collectIo().io)
+    await seed(store, [makeRaw('s1:0', '用户: 修复登录 bug')])
+    await seed(store, [makeRaw('s2:0', '用户: 调研缓存方案')])
 
     const { io, lines } = collectIo()
     await runSearch(store, { keyword: '缓存' }, io)
@@ -184,5 +117,202 @@ describe('cli commands', () => {
       refinedAt: new Date(),
     })
     expect(line).toBe('2026-07-22 09:30  [coding]  标题')
+  })
+
+  describe('runSetup', () => {
+    const now = new Date('2026-07-22T12:00:00')
+    const recent = new Date('2026-07-21T10:00:00')
+
+    /** 假 LLM:记调用次数 */
+    function fakeLlm() {
+      let calls = 0
+      const refiner: Refiner = {
+        id: 'llm:fake/x',
+        async refine(raws) {
+          calls += 1
+          const { activities } = await createRuleRefiner().refine(raws)
+          return {
+            activities: activities.map((a) => ({ ...a, refinedBy: 'llm:fake/x' })),
+            usage: { inputTokens: 100, outputTokens: 20, costUsd: 0.002 },
+          }
+        },
+      }
+      return { refiner, calls: () => calls }
+    }
+
+    function deps(llm: Refiner | undefined): PipelineDeps {
+      return {
+        store,
+        collectors: [fakeCollector([makeRaw('s1:0', '用户: 修 bug', recent)], recent.getTime())],
+        settings: DEFAULT_INGEST,
+        llmRefiner: llm,
+        now: () => now,
+      }
+    }
+
+    const base = {
+      days: 90,
+      refineDays: 7,
+      yes: false,
+      interactive: true,
+      modelLabel: 'fake/x',
+      price: { input: 1, output: 5 },
+    }
+
+    it('--yes 跳过确认直接 LLM,打印预估与实际用量', async () => {
+      const llm = fakeLlm()
+      const { io, lines } = collectIo()
+      let asked = false
+      const result = await runSetup(
+        deps(llm.refiner),
+        {
+          ...base,
+          yes: true,
+          ask: async () => {
+            asked = true
+            return false
+          },
+        },
+        io,
+      )
+      expect(asked).toBe(false)
+      expect(result.usedLlm).toBe(true)
+      expect(llm.calls()).toBe(1)
+      expect(lines.some((l) => l.includes('近期 1 组待 LLM 提炼(fake/x)'))).toBe(true)
+      expect(lines.some((l) => l.includes('近期组LLM提炼 1/1 组') && l.includes('120 token'))).toBe(
+        true,
+      )
+    })
+
+    it('非交互终端且无 --yes:不调 LLM,近期组规则提炼', async () => {
+      const llm = fakeLlm()
+      const { io, lines } = collectIo()
+      await runSetup(deps(llm.refiner), { ...base, interactive: false, ask: async () => true }, io)
+      expect(llm.calls()).toBe(0)
+      expect(lines.some((l) => l.includes('非交互终端且未给 --yes'))).toBe(true)
+      expect(lines.some((l) => l.includes('近期组规则提炼 1/1 组'))).toBe(true)
+    })
+
+    it('交互确认:按用户回答决定', async () => {
+      const llm = fakeLlm()
+      const questions: string[] = []
+      await runSetup(
+        deps(llm.refiner),
+        {
+          ...base,
+          ask: async (q) => {
+            questions.push(q)
+            return true
+          },
+        },
+        collectIo().io,
+      )
+      expect(questions).toHaveLength(1)
+      expect(llm.calls()).toBe(1)
+    })
+
+    it('未静置的组提示交给 serve', async () => {
+      const busy = new Date(now.getTime() - 5 * 60 * 1000)
+      const d: PipelineDeps = {
+        ...deps(undefined),
+        collectors: [fakeCollector([makeRaw('b:0', '用户: 进行中', busy)], busy.getTime())],
+      }
+      const { io, lines } = collectIo()
+      await runSetup(d, { ...base, ask: async () => true }, io)
+      expect(lines.some((l) => l.includes('等待静置 1 组') && l.includes('wecho serve'))).toBe(true)
+    })
+  })
+
+  it('runStatus 打印各项', async () => {
+    const { io, lines } = collectIo()
+    await runStatus({ store, collectors: [], settings: DEFAULT_INGEST }, io)
+    expect(lines[0]).toContain('从未')
+    expect(lines.some((l) => l.includes('LLM: 不可用'))).toBe(true)
+  })
+})
+
+describe('格式化', () => {
+  it('formatEstimate:有单价显示费用,无单价提示未知', () => {
+    const est = { groups: 2, inputTokens: 12345, outputTokens: 2000, costUsd: 0.0223 }
+    expect(formatEstimate(est, 'anthropic/claude-haiku-4-5')).toEqual([
+      '近期 2 组待 LLM 提炼(anthropic/claude-haiku-4-5)',
+      '预估输入 12,345 token,输出 2,000 token,约 $0.0223',
+    ])
+    expect(formatEstimate({ ...est, costUsd: undefined }, 'x')[1]).toContain('费用未知')
+  })
+
+  it('formatStatus:预算开 / 关', () => {
+    const status = {
+      lastCollectAt: new Date('2026-07-22T10:05:00'),
+      latestDataAt: new Date('2026-07-22T10:00:00'),
+      waiting: 1,
+      recentPending: 2,
+      backfillPending: 3,
+      llmFailed: 4,
+      done: 5,
+      today: { inputTokens: 1000, outputTokens: 500, costUsd: 1.5 },
+      todayBackfill: { inputTokens: 100, outputTokens: 50, costUsd: 0.1 },
+      backfillDailyTokens: 500_000,
+      llmAvailable: true,
+    }
+    const lines = formatStatus(status)
+    expect(lines[0]).toContain('2026-07-22 10:05')
+    expect(lines[2]).toBe(
+      '等待静置: 1 组 | 近期待提炼: 2 组 | 待补历史: 3 组 | LLM 失败: 4 组 | 已完成: 5 组',
+    )
+    expect(lines[3]).toBe('今日用量: 1,500 token / $1.50 | 补历史预算: 150 / 500,000 token')
+    expect(lines[4]).toBe('LLM: 可用')
+    expect(formatStatus({ ...status, backfillDailyTokens: 0 })[3]).toContain('补历史预算: 已关闭')
+  })
+
+  it('formatCollect / formatTick:无工作返回 undefined', () => {
+    const empty = {
+      files: 3,
+      parsed: 0,
+      skipped: 3,
+      deferred: 0,
+      errors: 0,
+      inserted: 0,
+      updated: 0,
+    }
+    expect(formatCollect(empty)).toBeUndefined()
+    expect(formatCollect({ ...empty, parsed: 1, inserted: 2, errors: 1, deferred: 1 })).toBe(
+      '采集:解析 1 个文件,新增 2 轮,更新 0 轮,出错 1,推迟 1',
+    )
+    expect(formatTick({ recent: undefined, historyRule: 0, backfill: undefined })).toBeUndefined()
+    const run = {
+      done: 2,
+      failed: 1,
+      activities: 2,
+      usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      budgetExhausted: true,
+      failedGroups: [],
+    }
+    expect(formatTick({ recent: run, historyRule: 3, backfill: run })).toBe(
+      '提炼:历史规则 3 组,近期 2 组(失败 1),补历史 2 组(今日预算已用完)',
+    )
+  })
+
+  it('createEventPrinter:阶段变化 / 每 10 组 / 完成时打印,失败打印', () => {
+    const { io, lines } = collectIo()
+    const print = createEventPrinter(io)
+    const p = (phase: string, done: number, total: number) => ({
+      type: 'job.progress' as const,
+      jobId: 1,
+      kind: 'setup' as const,
+      progress: { phase, done, total, failed: 0, tokens: done * 100 },
+    })
+    print(p('collect', 1, 30))
+    print(p('collect', 2, 30))
+    print(p('collect', 10, 30))
+    print(p('collect', 30, 30))
+    print({ type: 'job.failed', jobId: 1, kind: 'setup', error: '炸了' })
+    print({ type: 'job.started', jobId: 1, kind: 'setup' })
+    expect(lines).toEqual([
+      '[setup] collect 1/30,100 token',
+      '[setup] collect 10/30,1,000 token',
+      '[setup] collect 30/30,3,000 token',
+      '[setup] 失败: 炸了',
+    ])
   })
 })
