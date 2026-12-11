@@ -412,6 +412,25 @@ describe('对话页', () => {
     expect(await screen.findByText('还没有会话')).toBeTruthy()
   })
 
+  it('英文界面的页头:今日提问数分单复数(1 question / 3 questions)', async () => {
+    /** 以给定的今日提问数渲染英文界面,返回页头统计那一行的文字 */
+    const statsWith = async (runs: number): Promise<string> => {
+      installServer({
+        'GET /api/status': () => ({ ...STATUS, chatToday: { ...STATUS.chatToday, runs } }),
+        'GET /api/sessions': () => [],
+      })
+      const { container } = renderApp('/', 'en')
+      await waitFor(() => expect(container.querySelector('.stats')?.textContent).toContain('Today'))
+      const text = container.querySelector('.stats')?.textContent ?? ''
+      cleanup()
+      vi.unstubAllGlobals()
+      return text
+    }
+    expect(await statsWith(1)).toMatch(/Today 1 question(?!s)/)
+    expect(await statsWith(3)).toMatch(/Today 3 questions/)
+    expect(await statsWith(0)).toMatch(/Today 0 questions/)
+  })
+
   it('全局提示:服务连不上、没有对话模型、未初始化', async () => {
     installServer({
       'GET /api/status': () => ({

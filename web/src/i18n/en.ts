@@ -1,5 +1,10 @@
 // 英文文案字典。类型是 Messages:与 zh.ts 的键必须完全一致。
-import type { Messages } from './zh.js'
+import type { CountMessage, Messages } from './zh.js'
+
+/** 英文计数词条:数量是 1 用单数,其余(含 0)用复数 */
+function plural(one: string, many: string): CountMessage {
+  return (count) => (count === 1 ? one : many)
+}
 
 export const en: Messages = {
   'app.title': 'Work Echo',
@@ -28,7 +33,7 @@ export const en: Messages = {
   'banner.setup.link': 'Review the estimate on the Status page →',
   'chat.heading': '*Work* Echo',
   'chat.stats.today': 'Today',
-  'chat.stats.runs': 'questions',
+  'chat.stats.runs': plural('question', 'questions'),
   'chat.sessions': 'Sessions',
   'chat.new': '+ New chat',
   'chat.noSessions': 'No sessions yet',
@@ -74,7 +79,7 @@ export const en: Messages = {
   'run.resuming': 'Resuming…',
   'run.citations': 'Sources · {n}',
   'run.trace': 'View trace →',
-  'usage.steps': '{n} steps',
+  'usage.steps': plural('{n} step', '{n} steps'),
   'usage.tokens': '{input} in / {output} out tokens',
   'step.running': 'Running…',
   'step.error': 'Error',
@@ -106,7 +111,7 @@ export const en: Messages = {
   'approval.result.approved': 'Allowed',
   'approval.result.rejected': 'Declined',
   'memory.heading': '*Memory*',
-  'memory.stats.count': 'memories',
+  'memory.stats.count': plural('memory', 'memories'),
   'memory.intro':
     'Lasting facts and preferences about you, carried into every answer. Each one was either approved by you or added by you.',
   'memory.add.label': 'Add a memory',
@@ -145,16 +150,16 @@ export const en: Messages = {
   'activity.noTurns': 'No conversation turns are linked',
   'activity.chars': '{n} chars',
   'timeline.heading': 'The *Timeline*',
-  'timeline.stats.activities': 'activities',
-  'timeline.stats.hits': 'results',
-  'timeline.stats.projects': 'projects',
+  'timeline.stats.activities': plural('activity', 'activities'),
+  'timeline.stats.hits': plural('result', 'results'),
+  'timeline.stats.projects': plural('project', 'projects'),
   'timeline.stats.updated': 'data through',
   'timeline.search': 'Search activities',
   'timeline.projects': 'Projects',
   'timeline.allProjects': 'All',
   'timeline.results': 'Results',
   'timeline.noHits': 'No activities match',
-  'timeline.dayCount': '{n} items',
+  'timeline.dayCount': plural('{n} item', '{n} items'),
   'timeline.empty': 'No activities here yet',
   'timeline.emptySetup': 'No activities yet. Finish setup on the Status page first',
   'timeline.more': 'Load more · {n} left',
@@ -174,7 +179,7 @@ export const en: Messages = {
   'trace.model': 'Model',
   'trace.prompt': 'Prompt version',
   'trace.steps': 'Step by step',
-  'trace.stepCount': '{n} steps (model + tool)',
+  'trace.stepCount': plural('{n} step (model + tool)', '{n} steps (model + tool)'),
   'trace.noSteps': 'No steps recorded yet',
   'trace.col.kind': 'Kind',
   'trace.col.what': 'Tool & arguments',
@@ -193,14 +198,14 @@ export const en: Messages = {
   'status.data.note':
     'Counts are in groups: one per session, and one per repository per day of git commits. Groups that are still settling are refined once the conversation (or the commits) has been quiet for a while.',
   'status.raw.label': 'Raw records',
-  'status.raw.turns': '{n} turns',
-  'status.raw.commits': '{n} commits',
+  'status.raw.turns': plural('{n} turn', '{n} turns'),
+  'status.raw.commits': plural('{n} commit', '{n} commits'),
   'status.done': 'Done',
   'status.waiting': 'Settling',
   'status.recentPending': 'To refine',
   'status.backfillPending': 'To backfill',
   'status.llmFailed': 'LLM failed',
-  'status.unit.groups': 'groups',
+  'status.unit.groups': plural('group', 'groups'),
   'status.embedding.label': 'Vector index',
   'status.embedding.available': 'available',
   'status.embedding.unavailable': 'unavailable ({reason}); search uses keywords only',
@@ -212,7 +217,7 @@ export const en: Messages = {
   'status.usage.budget': '{used} used of a {budget}-token daily budget',
   'status.usage.backfillOff': 'Backfill is off (daily budget is 0)',
   'status.usage.chat': 'Chat',
-  'status.usage.runs': '{n} questions',
+  'status.usage.runs': plural('{n} question', '{n} questions'),
   'status.models.title': 'Models',
   'status.models.chat': 'Chat tier',
   'status.models.batch': 'Batch tier (refining)',

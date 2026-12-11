@@ -188,7 +188,7 @@ export function Chat(): ReactNode {
           status !== undefined && (
             <>
               {t('chat.stats.today')} <b>{formatInt(status.chatToday.runs, lang)}</b>{' '}
-              {t('chat.stats.runs')}
+              {t('chat.stats.runs', { count: status.chatToday.runs })}
               <span className="sep"> · </span>
               <b>{formatCost(status.chatToday.costUsd)}</b>
               {status.models.chat !== null && (

@@ -1,5 +1,12 @@
 // 中文文案字典。键是扁平的点分路径;`{name}` 是占位符,`*词*` 在页头标题里表示斜体强调。
 // en.ts 的类型由这里推出,缺键或多键都编译不过。
+
+/**
+ * 计数词条:按数量选文案(调用时用 `count` 参数传数量),返回的文案里仍可带 `{name}` 占位符。
+ * 英文靠它分单复数(1 question / 2 questions);中文不分,忽略数量,写成函数只是为了两边类型一致
+ */
+export type CountMessage = (count: number) => string
+
 export const zh = {
   'app.title': 'Work Echo',
   'nav.label': '主导航',
@@ -24,7 +31,7 @@ export const zh = {
   'banner.setup.link': '去状态页查看预估并确认 →',
   'chat.heading': '*Work* Echo',
   'chat.stats.today': '今日',
-  'chat.stats.runs': '次提问',
+  'chat.stats.runs': () => '次提问',
   'chat.sessions': '会话',
   'chat.new': '+ 新对话',
   'chat.noSessions': '还没有会话',
@@ -68,7 +75,7 @@ export const zh = {
   'run.resuming': '恢复中…',
   'run.citations': '引用 · {n}',
   'run.trace': '查看 trace →',
-  'usage.steps': '{n} 步',
+  'usage.steps': () => '{n} 步',
   'usage.tokens': '{input} 入 / {output} 出 token',
   'step.running': '运行中…',
   'step.error': '出错',
@@ -99,7 +106,7 @@ export const zh = {
   'approval.result.approved': '已同意',
   'approval.result.rejected': '已拒绝',
   'memory.heading': '*Memory* 记忆',
-  'memory.stats.count': '条记忆',
+  'memory.stats.count': () => '条记忆',
   'memory.intro':
     '关于你的、跨会话有效的事实与偏好。每次回答都会带着它们;写进来的每一条都经过你确认,或是你自己加的。',
   'memory.add.label': '新增一条',
@@ -137,16 +144,16 @@ export const zh = {
   'activity.noTurns': '没有关联的对话原文',
   'activity.chars': '{n} 字',
   'timeline.heading': '*Timeline* 时间线',
-  'timeline.stats.activities': '条活动',
-  'timeline.stats.hits': '条结果',
-  'timeline.stats.projects': '个项目',
+  'timeline.stats.activities': () => '条活动',
+  'timeline.stats.hits': () => '条结果',
+  'timeline.stats.projects': () => '个项目',
   'timeline.stats.updated': '数据更新于',
   'timeline.search': '搜索活动',
   'timeline.projects': '项目',
   'timeline.allProjects': '全部',
   'timeline.results': '检索结果',
   'timeline.noHits': '没有匹配的活动',
-  'timeline.dayCount': '{n} 条',
+  'timeline.dayCount': () => '{n} 条',
   'timeline.empty': '这里还没有活动',
   'timeline.emptySetup': '还没有活动:请先在状态页完成初始化',
   'timeline.more': '加载更多 · 还有 {n} 条',
@@ -166,7 +173,7 @@ export const zh = {
   'trace.model': '模型',
   'trace.prompt': '提示词版本',
   'trace.steps': '逐步记录',
-  'trace.stepCount': '{n} 步(模型 + 工具)',
+  'trace.stepCount': () => '{n} 步(模型 + 工具)',
   'trace.noSteps': '还没有落库的步骤',
   'trace.col.kind': '类型',
   'trace.col.what': '工具与参数',
@@ -185,14 +192,14 @@ export const zh = {
   'status.data.note':
     '单位是「组」:一个 session 一组,同一仓库同一天的 git 提交一组。等待静置的组在对话(或提交)停下一段时间后才会提炼。',
   'status.raw.label': '原始记录',
-  'status.raw.turns': '{n} 轮',
-  'status.raw.commits': '{n} 条提交',
+  'status.raw.turns': () => '{n} 轮',
+  'status.raw.commits': () => '{n} 条提交',
   'status.done': '已完成',
   'status.waiting': '等待静置',
   'status.recentPending': '待提炼',
   'status.backfillPending': '待补历史',
   'status.llmFailed': 'LLM 失败',
-  'status.unit.groups': '组',
+  'status.unit.groups': () => '组',
   'status.embedding.label': '向量索引',
   'status.embedding.available': '可用',
   'status.embedding.unavailable': '不可用({reason}),检索只用关键词',
@@ -204,7 +211,7 @@ export const zh = {
   'status.usage.budget': '已用 {used} / 每日预算 {budget} token',
   'status.usage.backfillOff': '补历史已关闭(每日预算为 0)',
   'status.usage.chat': '对话',
-  'status.usage.runs': '{n} 次提问',
+  'status.usage.runs': () => '{n} 次提问',
   'status.models.title': '模型',
   'status.models.chat': '对话(chat 档)',
   'status.models.batch': '提炼(batch 档)',
@@ -264,10 +271,12 @@ export const zh = {
   'job.status.completed': '完成',
   'job.status.failed': '失败',
   'job.status.interrupted': '已中断',
-} as const satisfies Record<string, string>
+} as const satisfies Record<string, string | CountMessage>
 
 /** 文案键 */
 export type MessageKey = keyof typeof zh
 
-/** 一种语言的完整字典:每个键都要有 */
-export type Messages = Record<MessageKey, string>
+/** 一种语言的完整字典:每个键都要有;这里是计数词条的键,别的语言也必须是计数词条 */
+export type Messages = {
+  [K in MessageKey]: (typeof zh)[K] extends string ? string : CountMessage
+}

@@ -156,7 +156,8 @@ export function MemoryPage(): ReactNode {
         stats={
           memories.data !== undefined && (
             <>
-              <b>{formatInt(items.length, lang)}</b> {t('memory.stats.count')}
+              <b>{formatInt(items.length, lang)}</b>{' '}
+              {t('memory.stats.count', { count: items.length })}
             </>
           )
         }

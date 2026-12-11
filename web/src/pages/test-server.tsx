@@ -3,7 +3,7 @@ import { type RenderResult, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import { App } from '../App.js'
-import { I18nProvider } from '../i18n/index.js'
+import { I18nProvider, type Lang } from '../i18n/index.js'
 import type { EventSourceLike } from '../lib/sse.js'
 import type { Run, Status } from '../lib/types.js'
 
@@ -188,10 +188,10 @@ export function installServer(routes: Record<string, Handler>) {
   }
 }
 
-/** 从某个路径渲染整个应用(中文界面) */
-export function renderApp(path: string): RenderResult {
+/** 从某个路径渲染整个应用(默认中文界面,可指定英文) */
+export function renderApp(path: string, lang: Lang = 'zh'): RenderResult {
   return render(
-    <I18nProvider lang="zh">
+    <I18nProvider lang={lang}>
       <MemoryRouter initialEntries={[path]}>
         <App />
       </MemoryRouter>

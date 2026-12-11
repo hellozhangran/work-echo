@@ -140,7 +140,7 @@ function SetupSection({
                   <dt>{t('status.setup.groups', { n: est.refineDays })}</dt>
                   <dd>
                     {formatInt(est.groups, lang)}
-                    <small>{t('status.unit.groups')}</small>
+                    <small>{t('status.unit.groups', { count: est.groups })}</small>
                   </dd>
                 </div>
                 <div>
@@ -166,14 +166,14 @@ function SetupSection({
                   <dt>{t('status.setup.history')}</dt>
                   <dd>
                     {formatInt(est.historyRule, lang)}
-                    <small>{t('status.unit.groups')}</small>
+                    <small>{t('status.unit.groups', { count: est.historyRule })}</small>
                   </dd>
                 </div>
                 <div>
                   <dt>{t('status.waiting')}</dt>
                   <dd>
                     {formatInt(est.waiting, lang)}
-                    <small>{t('status.unit.groups')}</small>
+                    <small>{t('status.unit.groups', { count: est.waiting })}</small>
                   </dd>
                 </div>
               </dl>
@@ -293,6 +293,10 @@ export function StatusPage(): ReactNode {
   /** 初始化已发起、还没收到它的任务事件 */
   const [setupRequested, setSetupRequested] = useState(false)
   const [setupFailure, setSetupFailure] = useState<string | null>(null)
+
+  /** 原始记录一行里的「N 轮 / N 条提交」:数字按界面语言格式化,单复数按原数字选 */
+  const rawCount = (key: 'status.raw.turns' | 'status.raw.commits', count: number): string =>
+    t(key, { n: formatInt(count, lang), count })
 
   const reloadJobs = jobs.reload
   useEffect(
@@ -430,11 +434,11 @@ export function StatusPage(): ReactNode {
           <p className="note raw-sources">
             {t('status.raw.label')}
             <span className="sep">·</span>
-            claude <b>{t('status.raw.turns', { n: formatInt(ingest.rawBySource.claude, lang) })}</b>
+            claude <b>{rawCount('status.raw.turns', ingest.rawBySource.claude)}</b>
             <span className="sep">·</span>
-            codex <b>{t('status.raw.turns', { n: formatInt(ingest.rawBySource.codex, lang) })}</b>
+            codex <b>{rawCount('status.raw.turns', ingest.rawBySource.codex)}</b>
             <span className="sep">·</span>
-            git <b>{t('status.raw.commits', { n: formatInt(ingest.rawBySource.git, lang) })}</b>
+            git <b>{rawCount('status.raw.commits', ingest.rawBySource.git)}</b>
           </p>
           {/* 向量索引一行:已覆盖 / 总数 · 模型 · 可用 / 不可用(原因) */}
           <p className="note embedding">
@@ -504,7 +508,10 @@ export function StatusPage(): ReactNode {
               <dd>
                 <b>{formatCost(status.chatToday.costUsd)}</b>
                 <span className="sep">·</span>
-                {t('status.usage.runs', { n: formatInt(status.chatToday.runs, lang) })}
+                {t('status.usage.runs', {
+                  n: formatInt(status.chatToday.runs, lang),
+                  count: status.chatToday.runs,
+                })}
                 <span className="sep">·</span>
                 {t('usage.tokens', {
                   input: formatInt(status.chatToday.inputTokens, lang),

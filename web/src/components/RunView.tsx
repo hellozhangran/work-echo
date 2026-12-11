@@ -186,7 +186,7 @@ export function RunView({
           {state.status === 'waiting_approval' && (
             <span className="tag hot">{t('run.status.waiting_approval')}</span>
           )}
-          <span>{t('usage.steps', { n: usage.steps })}</span>
+          <span>{t('usage.steps', { n: usage.steps, count: usage.steps })}</span>
           <span className="sep">·</span>
           <span>
             {t('usage.tokens', {

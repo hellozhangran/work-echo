@@ -24,7 +24,7 @@ export const LANG_STORAGE_KEY = 'wecho.lang'
 /** 各语言的字典 */
 export const DICTS: Record<Lang, Messages> = { zh, en }
 
-/** 占位符的取值 */
+/** 占位符的取值;`count` 是保留名:计数词条(CountMessage)按它选单复数,必须是没格式化过的数字 */
 export type MessageParams = Record<string, string | number>
 
 /** 翻译函数 */
@@ -47,9 +47,15 @@ export function detectLang(stored: string | null, preferred: readonly string[]):
   return 'en'
 }
 
-/** 取文案并替换 `{name}` 占位符;没给值的占位符原样保留 */
+/**
+ * 取文案并替换 `{name}` 占位符;没给值的占位符原样保留。
+ * 计数词条先按 `params.count` 选出文案(没给按 0,英文即复数),再替换占位符
+ */
 export function translate(lang: Lang, key: MessageKey, params?: MessageParams): string {
-  const template = DICTS[lang][key]
+  const entry = DICTS[lang][key]
+  const count = params?.count
+  const template =
+    typeof entry === 'function' ? entry(typeof count === 'number' ? count : 0) : entry
   if (params === undefined) return template
   return template.replace(/\{(\w+)\}/g, (whole, name: string) => {
     const value = params[name]

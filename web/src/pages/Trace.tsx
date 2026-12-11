@@ -216,7 +216,7 @@ export function Trace(): ReactNode {
 
           <h2 className="section">
             {t('trace.steps')}
-            <span>{t('trace.stepCount', { n: steps.length })}</span>
+            <span>{t('trace.stepCount', { n: steps.length, count: steps.length })}</span>
           </h2>
           {steps.length === 0 ? (
             <p className="none">{t('trace.noSteps')}</p>

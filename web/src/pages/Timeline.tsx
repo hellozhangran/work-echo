@@ -176,6 +176,8 @@ export function Timeline(): ReactNode {
 
   const projectList = projects.data ?? []
   const allCount = projectList.reduce((sum, p) => sum + p.activityCount, 0)
+  /** 页头的条数:检索时是命中数,否则是活动总数 */
+  const shownCount = searching ? (hits?.items.length ?? 0) : list.total
 
   return (
     <>
@@ -183,10 +185,13 @@ export function Timeline(): ReactNode {
         heading={t('timeline.heading')}
         stats={
           <>
-            <b>{formatInt(searching ? (hits?.items.length ?? 0) : list.total, lang)}</b>{' '}
-            {searching ? t('timeline.stats.hits') : t('timeline.stats.activities')}
+            <b>{formatInt(shownCount, lang)}</b>{' '}
+            {t(searching ? 'timeline.stats.hits' : 'timeline.stats.activities', {
+              count: shownCount,
+            })}
             <span className="sep"> · </span>
-            <b>{formatInt(projectList.length, lang)}</b> {t('timeline.stats.projects')}
+            <b>{formatInt(projectList.length, lang)}</b>{' '}
+            {t('timeline.stats.projects', { count: projectList.length })}
             {status !== undefined && status.ingest.latestDataAt !== null && (
               <>
                 <span className="sep"> · </span>
@@ -290,7 +295,12 @@ export function Timeline(): ReactNode {
                 >
                   <h2 className="section">
                     {formatDayHeading(group.day, lang)}
-                    <span>{t('timeline.dayCount', { n: group.items.length })}</span>
+                    <span>
+                      {t('timeline.dayCount', {
+                        n: group.items.length,
+                        count: group.items.length,
+                      })}
+                    </span>
                   </h2>
                   <ol>
                     {group.items.map((activity) => (
