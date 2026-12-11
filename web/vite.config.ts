@@ -13,6 +13,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // 本机单页应用,一个包即可;React + Markdown 渲染刚过默认的 500 kB 提示线
+    chunkSizeWarningLimit: 700,
   },
   server: {
     host: '127.0.0.1',

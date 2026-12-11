@@ -56,7 +56,6 @@ export const en: Messages = {
   'run.status.aborted': 'Stopped',
   'run.status.budget_exceeded': 'Budget exceeded',
   'run.status.interrupted': 'Interrupted',
-  'run.status.connecting': 'Connecting',
   'run.incomplete':
     'This run hit its limit. The answer below is based on what was found so far and may be incomplete',
   'run.stop.max_steps': 'Reason: step limit',

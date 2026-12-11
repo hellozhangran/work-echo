@@ -52,7 +52,6 @@ export const zh = {
   'run.status.aborted': '已中止',
   'run.status.budget_exceeded': '预算用尽',
   'run.status.interrupted': '已中断',
-  'run.status.connecting': '连接中',
   'run.incomplete': '到达单次提问的上限,下面的答案基于已查到的信息,可能不完整',
   'run.stop.max_steps': '原因:步数上限',
   'run.stop.token_budget': '原因:token 上限',
