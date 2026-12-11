@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_INGEST } from '../../src/config/index.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
-import type { Collector, SourceFile } from '../../src/ingest/collectors/types.js'
+import type {
+  AnyCollector,
+  Collector,
+  QueryCollector,
+  SourceFile,
+} from '../../src/ingest/collectors/types.js'
 import {
   META_LLM_REFINE_OFF,
   META_SETUP_DONE,
@@ -207,6 +212,67 @@ describe('createScheduler', () => {
     await s.requestCollect()
     await s.stop()
     expect(c.stats().listCalls).toBe(2)
+  })
+
+  it('查询型采集器(git)单独节流:启动时查一次,5 分钟内由文件事件触发的采集不查,期满后的采集再查', async () => {
+    const c = countingCollector()
+    let queries = 0
+    const git: QueryCollector = {
+      source: 'git',
+      async *collect() {
+        queries += 1
+        yield* []
+      },
+    }
+    const t = fakeTimers()
+    let now = NOW
+    const collectors: AnyCollector[] = [c.collector, git]
+    const s = createScheduler({
+      deps: { store, collectors, settings: DEFAULT_INGEST, now: () => now },
+      watchDirs: [],
+      watch: fakeWatch([]).watch,
+      timers: t.timers,
+    })
+    await s.start()
+    expect(queries).toBe(1)
+
+    // 1 分钟后的采集(文件事件触发的那种):文件照采,git 不查
+    now = new Date(NOW.getTime() + 60_000)
+    await s.requestCollect()
+    expect(c.stats().listCalls).toBe(2)
+    expect(queries).toBe(1)
+
+    // 距上次查询满 5 分钟:再查;10 分钟的定时兜底采集总是满足
+    now = new Date(NOW.getTime() + 5 * 60_000)
+    await s.requestCollect()
+    expect(queries).toBe(2)
+    now = new Date(NOW.getTime() + 15 * 60_000)
+    t.tick(600_000)
+    await s.requestRefine()
+    await s.stop()
+    expect(queries).toBe(3)
+  })
+
+  it('queryThrottleMs 为 0:每次采集都查', async () => {
+    let queries = 0
+    const git: QueryCollector = {
+      source: 'git',
+      async *collect() {
+        queries += 1
+        yield* []
+      },
+    }
+    const s = createScheduler({
+      deps: { store, collectors: [git], settings: DEFAULT_INGEST, now: () => NOW },
+      watchDirs: [],
+      watch: fakeWatch([]).watch,
+      timers: fakeTimers().timers,
+      queryThrottleMs: 0,
+    })
+    await s.start()
+    await s.requestCollect()
+    await s.stop()
+    expect(queries).toBe(2)
   })
 
   it('单飞锁:操作串行不重叠;同类排队请求合并', async () => {

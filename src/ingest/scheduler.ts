@@ -42,6 +42,11 @@ export interface SchedulerOptions {
   debounceMs?: number
   /** 同一文件重新解析的节流,默认 60 秒 */
   reparseThrottleMs?: number
+  /**
+   * 查询型采集器(git)的节流,默认 5 分钟:距上次查询不足这么久的采集只采文件、不查 git。
+   * 文件事件会频繁触发采集,而每查一次要对每个仓库起几个 git 进程;定时兜底采集(10 分钟)总会查到
+   */
+  queryThrottleMs?: number
   /** 采集 / 提炼完成回调(CLI 打印用) */
   onCollect?: (result: CollectResult) => void
   onTick?: (result: TickResult) => void
@@ -134,6 +139,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const watch = options.watch ?? defaultWatch
   const debounceMs = options.debounceMs ?? 5_000
   const throttleMs = options.reparseThrottleMs ?? 60_000
+  const queryThrottleMs = options.queryThrottleMs ?? 5 * 60_000
   const { deps } = options
   const now = deps.now ?? (() => new Date())
 
@@ -150,6 +156,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   let initialized = options.isInitialized === undefined
   /** 有一次初始化在排队或执行 */
   let setupPending = false
+  /** 上次跑查询型采集器(git)的时刻;还没跑过为 undefined */
+  let lastQueryAt: number | undefined
   /** LLM 提炼被用户关闭(初始化时选了只用规则,或之后手动关闭):等同 --rule */
   let ruleOnly = options.llmRefineOff === true
 
@@ -180,10 +188,13 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     return chain
   }
 
-  /** 采集:按 setupDays 粗筛 + 文件节流;有被节流的文件则节流期满后补采一次 */
+  /** 采集:按 setupDays 粗筛 + 文件节流;有被节流的文件则节流期满后补采一次。查询型采集器(git)单独节流 */
   const runCollect = async (): Promise<void> => {
-    const since = new Date(now().getTime() - deps.settings.setupDays * DAY_MS)
-    const result = await collect(deps, { since, minReparseMs: throttleMs })
+    const startedAt = now().getTime()
+    const since = new Date(startedAt - deps.settings.setupDays * DAY_MS)
+    const skipQuery = lastQueryAt !== undefined && startedAt - lastQueryAt < queryThrottleMs
+    if (!skipQuery) lastQueryAt = startedAt
+    const result = await collect(deps, { since, minReparseMs: throttleMs, skipQuery })
     options.onCollect?.(result)
     if (result.deferred > 0 && retry === undefined && !stopping) {
       retry = timers.setTimeout(() => {

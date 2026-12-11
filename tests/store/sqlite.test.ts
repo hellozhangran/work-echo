@@ -293,6 +293,50 @@ describe('createSqliteStore', () => {
   })
 })
 
+describe('git 采集用到的读方法(spec 0017)', () => {
+  let store: Store
+
+  beforeEach(() => {
+    store = createSqliteStore(':memory:')
+  })
+
+  afterEach(async () => {
+    await store.close()
+  })
+
+  it('listRawProjects:原始记录里出现过的项目路径,去重排序;可排除某个来源;不要求已提炼', async () => {
+    expect(await store.listRawProjects()).toEqual([])
+    await store.saveRaw(makeRaw('s1:0', { project: '/work/ledger-service' }))
+    await store.saveRaw(makeRaw('s1:1', { project: '/work/ledger-service' }))
+    await store.saveRaw(makeRaw('s2:0', { project: '/work/notes', source: 'codex' }))
+    await store.saveRaw(makeRaw('s3:0', { project: undefined }))
+    await store.saveRaw(makeRaw('r1:abc', { project: '/work/only-git', source: 'git' }))
+    expect(await store.listRawProjects()).toEqual([
+      '/work/ledger-service',
+      '/work/notes',
+      '/work/only-git',
+    ])
+    expect(await store.listRawProjects('git')).toEqual(['/work/ledger-service', '/work/notes'])
+    // 还没有任何活动
+    expect(await store.listProjects()).toEqual([])
+  })
+
+  it('listGroupStates:没有文件游标的组(git),lastActivityAt 就是组内最后一条记录的时间', async () => {
+    const early = new Date('2026-07-22T09:00:00')
+    const late = new Date('2026-07-22T17:30:00')
+    await store.saveRaw(
+      makeRaw('r1:aaa', { source: 'git', groupId: 'r1:2026-07-22', timestamp: early }),
+    )
+    await store.saveRaw(
+      makeRaw('r1:bbb', { source: 'git', groupId: 'r1:2026-07-22', timestamp: late }),
+    )
+    const [state] = await store.listGroupStates()
+    expect(state).toMatchObject({ source: 'git', groupId: 'r1:2026-07-22' })
+    expect(state?.lastTimestamp).toEqual(late)
+    expect(state?.lastActivityAt).toEqual(late)
+  })
+})
+
 describe('schema 迁移', () => {
   let dir: string
 

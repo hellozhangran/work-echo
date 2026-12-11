@@ -17,7 +17,7 @@ import {
 import { DEFAULT_INGEST, DEFAULT_RETRIEVAL } from '../../src/config/index.js'
 import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { RawRecord } from '../../src/core/types.js'
-import type { Collector } from '../../src/ingest/collectors/types.js'
+import type { Collector, QueryCollector } from '../../src/ingest/collectors/types.js'
 import {
   META_LLM_REFINE_OFF,
   META_SETUP_DONE,
@@ -275,6 +275,53 @@ describe('cli commands', () => {
       expect(lines[0]).toBe('回溯最近 90 天的 session,全部规则提炼')
       expect(lines.some((l) => l.includes('等待静置 1 组') && l.includes('wecho serve'))).toBe(true)
     })
+
+    it('带 git 采集器:提交单列一行,会话的轮数里不含提交;git 采集失败时说明其余来源不受影响', async () => {
+      const commit = makeRawRecord({
+        source: 'git',
+        sourceId: 'repo1:aaa1111',
+        groupId: 'repo1:2026-07-21',
+        timestamp: recent,
+        project: '/work/ledger-service',
+        content: 'commit aaa1111\nfeat: 对账任务\n\n改动文件:无',
+        raw: {},
+      })
+      const git: QueryCollector = {
+        source: 'git',
+        async *collect() {
+          yield commit
+        },
+      }
+      const base0 = deps(undefined)
+      const { io, lines } = collectIo()
+      await runSetup(
+        { ...base0, collectors: [...base0.collectors, git] },
+        { ...base, modelLabel: undefined, ask: async () => true },
+        io,
+      )
+      expect(lines).toContain('采集:1 个文件,解析 1,新增 1 轮,更新 0 轮')
+      expect(lines).toContain('git 提交:1 条,新增 1,更新 0')
+      expect((await store.listActivities({})).map((a) => a.source).sort()).toEqual([
+        'claude',
+        'git',
+      ])
+
+      const broken: QueryCollector = {
+        source: 'git',
+        // biome-ignore lint/correctness/useYield: 模拟一上来就失败的采集器
+        async *collect() {
+          throw new Error('库读不了')
+        },
+      }
+      const again = collectIo()
+      await runSetup(
+        { ...base0, collectors: [...base0.collectors, broken] },
+        { ...base, modelLabel: undefined, ask: async () => true },
+        again.io,
+      )
+      expect(again.lines).toContain('采集失败(其余来源不受影响)— git: 库读不了')
+      expect(again.lines.some((l) => l.startsWith('git 提交:'))).toBe(false)
+    })
   })
 
   it('runStatus 打印各项', async () => {
@@ -370,10 +417,33 @@ describe('格式化', () => {
       errors: 0,
       inserted: 0,
       updated: 0,
+      query: { records: 0, inserted: 0, updated: 0 },
+      queryErrors: [],
     }
     expect(formatCollect(empty)).toBeUndefined()
     expect(formatCollect({ ...empty, parsed: 1, inserted: 2, errors: 1, deferred: 1 })).toBe(
       '采集:解析 1 个文件,新增 2 轮,更新 0 轮,出错 1,推迟 1',
+    )
+    // git:查到但没有变化不打印;只有 git 有新增时不写文件那一串 0
+    expect(
+      formatCollect({ ...empty, query: { records: 9, inserted: 0, updated: 0 } }),
+    ).toBeUndefined()
+    expect(
+      formatCollect({ ...empty, inserted: 3, query: { records: 9, inserted: 3, updated: 0 } }),
+    ).toBe('采集:git 提交新增 3 条')
+    // 会话与 git 都有变化:轮数里不含提交
+    expect(
+      formatCollect({
+        ...empty,
+        parsed: 1,
+        inserted: 5,
+        updated: 2,
+        query: { records: 9, inserted: 3, updated: 1 },
+      }),
+    ).toBe('采集:解析 1 个文件,新增 2 轮,更新 1 轮;git 提交新增 3 条,更新 1 条')
+    // 查询型采集器整体失败:带上原因,不算进「文件出错」
+    expect(formatCollect({ ...empty, errors: 1, queryErrors: ['git: 库读不了'] })).toBe(
+      '采集:采集失败 git: 库读不了',
     )
     expect(formatTick({ recent: undefined, historyRule: 0, backfill: undefined })).toBeUndefined()
     const run = {

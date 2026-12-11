@@ -108,7 +108,13 @@ export async function runSetup(
     },
   })
   const c = result.collect
-  io.log(`采集:${c.files} 个文件,解析 ${c.parsed},新增 ${c.inserted} 轮,更新 ${c.updated} 轮`)
+  const q = c.query
+  io.log(
+    `采集:${c.files} 个文件,解析 ${c.parsed},新增 ${c.inserted - q.inserted} 轮,更新 ${c.updated - q.updated} 轮`,
+  )
+  // git 提交单列一行(没查到任何提交、也没出错时不打印,与没开 git 采集时的输出一致)
+  if (q.records > 0) io.log(`git 提交:${q.records} 条,新增 ${q.inserted},更新 ${q.updated}`)
+  for (const error of c.queryErrors) io.log(`采集失败(其余来源不受影响)— ${error}`)
   io.log(`历史组规则提炼 ${result.historyRule} 组`)
   if (result.recent > 0) {
     const r = result.refine
@@ -132,10 +138,26 @@ function fmtUsage(u: TokenUsage | undefined): string {
   return `${fmtInt(usage.inputTokens + usage.outputTokens)} token / ${fmtUsd(usage.costUsd)}`
 }
 
-/** 采集结果一行(serve 只在有变化时打印) */
+/**
+ * 采集结果一行(serve 只在有变化时打印):会话文件的解析情况;git 提交有新增 / 更新时附在后面;
+ * 整体失败的查询型采集器带上原因。
+ */
 export function formatCollect(r: CollectResult): string | undefined {
-  if (r.parsed === 0 && r.errors === 0) return undefined
-  return `采集:解析 ${r.parsed} 个文件,新增 ${r.inserted} 轮,更新 ${r.updated} 轮${r.errors > 0 ? `,出错 ${r.errors}` : ''}${r.deferred > 0 ? `,推迟 ${r.deferred}` : ''}`
+  const q = r.query
+  const gitChanged = q.inserted + q.updated > 0
+  if (r.parsed === 0 && r.errors === 0 && !gitChanged) return undefined
+  const parts: string[] = []
+  // 文件部分:有解析或有文件出错才写(只有 git 变化时不写一串 0)
+  const fileErrors = r.errors - r.queryErrors.length
+  if (r.parsed > 0 || fileErrors > 0) {
+    parts.push(
+      `解析 ${r.parsed} 个文件,新增 ${r.inserted - q.inserted} 轮,更新 ${r.updated - q.updated} 轮${fileErrors > 0 ? `,出错 ${fileErrors}` : ''}${r.deferred > 0 ? `,推迟 ${r.deferred}` : ''}`,
+    )
+  }
+  if (gitChanged)
+    parts.push(`git 提交新增 ${q.inserted} 条${q.updated > 0 ? `,更新 ${q.updated} 条` : ''}`)
+  if (r.queryErrors.length > 0) parts.push(`采集失败 ${r.queryErrors.join(';')}`)
+  return `采集:${parts.join(';')}`
 }
 
 /** 提炼 tick 结果一行(无工作不打印) */

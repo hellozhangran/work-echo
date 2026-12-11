@@ -3,7 +3,7 @@ import { DEFAULT_INGEST } from '../../src/config/index.js'
 import type { IngestSettings } from '../../src/config/types.js'
 import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { RawRecord } from '../../src/core/types.js'
-import type { Collector } from '../../src/ingest/collectors/types.js'
+import type { AnyCollector, Collector, QueryCollector } from '../../src/ingest/collectors/types.js'
 import {
   type IngestEvent,
   META_LAST_COLLECT,
@@ -91,6 +91,37 @@ function sessionFile(id: string, turns: Date[], mtime?: Date): FakeFile {
     mtimeMs: (mtime ?? last).getTime(),
     records,
   }
+}
+
+/** 造一条 git 提交的 raw:同仓库同一天一组 */
+function commitRaw(hash: string, at: Date, subject = `feat: ${hash}`): RawRecord {
+  return makeRawRecord({
+    source: 'git',
+    sourceId: `repo1:${hash}`,
+    groupId: `repo1:${localDay(at)}`,
+    timestamp: at,
+    project: '/work/ledger-service',
+    content: `commit ${hash}\n${subject}\n\n改动文件:无`,
+    raw: {},
+  })
+}
+
+/** 内存查询型采集器:每次 collect 产出窗口内的记录;记下每次的窗口;可配置产出若干条后失败 */
+function memQueryCollector(records: () => RawRecord[], opts: { failAfter?: number } = {}) {
+  const windows: Date[] = []
+  const collector: QueryCollector = {
+    source: 'git',
+    async *collect({ since }) {
+      windows.push(since)
+      let n = 0
+      for (const r of records()) {
+        if (opts.failAfter !== undefined && n >= opts.failAfter) throw new Error('git 查不了')
+        n += 1
+        if (r.timestamp.getTime() >= since.getTime()) yield r
+      }
+    },
+  }
+  return { collector, windows }
 }
 
 /** 假 LLM 提炼器:每次调用记一笔,可配置失败;产出 1 条活动并带用量 */
@@ -259,7 +290,7 @@ describe('pipeline(内存 store + 假时钟)', () => {
   let events: IngestEvent[]
 
   /** 组装依赖,时钟可推进 */
-  function deps(collectors: Collector[], o: Partial<PipelineDeps> = {}): PipelineDeps {
+  function deps(collectors: AnyCollector[], o: Partial<PipelineDeps> = {}): PipelineDeps {
     return {
       store,
       collectors,
@@ -354,6 +385,171 @@ describe('pipeline(内存 store + 假时钟)', () => {
       ])
       const result = await collect(deps([collector]), { since: new Date(NOW.getTime() - 90 * DAY) })
       expect(result.files).toBe(1)
+    })
+  })
+
+  describe('collect:查询型采集器(git)', () => {
+    it('与文件型并存:都落库,统计进同一份结果;重复采集不产生重复记录,不建多余的 job', async () => {
+      const t = new Date(NOW.getTime() - 2 * DAY)
+      const { collector: files } = memCollector([sessionFile('s1', [t])])
+      const commits = [commitRaw('aaa1111', t), commitRaw('bbb2222', new Date(t.getTime() + MIN))]
+      const git = memQueryCollector(() => commits)
+
+      const first = await collect(deps([git.collector, files]))
+      expect(first).toMatchObject({
+        parsed: 1,
+        errors: 0,
+        inserted: 3,
+        updated: 0,
+        query: { records: 2, inserted: 2, updated: 0 },
+        queryErrors: [],
+      })
+      expect(await store.getGroupRaws('git', `repo1:${localDay(t)}`)).toHaveLength(2)
+      expect(await store.getGroupRaws('claude', 's1')).toHaveLength(1)
+
+      // 再采一次:文件按游标跳过,提交整体重查但 upsert 是空操作
+      events = []
+      const second = await collect(deps([git.collector, files]))
+      expect(second).toMatchObject({
+        parsed: 0,
+        inserted: 0,
+        updated: 0,
+        query: { records: 2, inserted: 0, updated: 0 },
+      })
+      expect(events).toEqual([])
+      expect((await store.listGroupStates()).filter((g) => g.source === 'git')).toHaveLength(1)
+
+      // 提交被改写(哈希变了):新哈希是新记录,旧哈希的记录保留
+      commits[1] = commitRaw('ccc3333', new Date(t.getTime() + MIN))
+      const third = await collect(deps([git.collector, files]))
+      expect(third.query).toEqual({ records: 2, inserted: 1, updated: 0 })
+      expect(
+        (await store.getGroupRaws('git', `repo1:${localDay(t)}`)).map((r) => r.sourceId).sort(),
+      ).toEqual(['repo1:aaa1111', 'repo1:bbb2222', 'repo1:ccc3333'])
+    })
+
+    it('文件型先跑、查询型后跑:查询型能看到本次刚采进来的会话项目路径', async () => {
+      const t = new Date(NOW.getTime() - DAY)
+      const { collector: files } = memCollector([sessionFile('s1', [t])])
+      const seen: string[][] = []
+      const git: QueryCollector = {
+        source: 'git',
+        async *collect() {
+          seen.push(await store.listRawProjects('git'))
+          yield* []
+        },
+      }
+      // 查询型排在数组前面也一样
+      await collect(deps([git, files]))
+      expect(seen).toEqual([['/p/demo']])
+    })
+
+    it('窗口:给了 since 用它,没给按 setupDays 往回算;skipQuery 时不查', async () => {
+      const git = memQueryCollector(() => [
+        commitRaw('old0000', new Date(NOW.getTime() - 100 * DAY)),
+        commitRaw('new1111', new Date(NOW.getTime() - DAY)),
+      ])
+      const since = new Date(NOW.getTime() - 3 * DAY)
+      expect((await collect(deps([git.collector]), { since })).query.records).toBe(1)
+      await collect(deps([git.collector]))
+      expect(git.windows).toEqual([since, new Date(NOW.getTime() - SETTINGS.setupDays * DAY)])
+
+      const skipped = await collect(deps([git.collector]), { skipQuery: true })
+      expect(skipped.query.records).toBe(0)
+      expect(git.windows).toHaveLength(2)
+    })
+
+    it('查询型采集器失败:记进结果,已产出的记录保留,会话采集与其他查询型采集器不受影响', async () => {
+      const t = new Date(NOW.getTime() - DAY)
+      const { collector: files } = memCollector([sessionFile('s1', [t])])
+      const broken = memQueryCollector(() => [commitRaw('aaa1111', t), commitRaw('bbb2222', t)], {
+        failAfter: 1,
+      })
+      const fine = memQueryCollector(() => [commitRaw('ddd4444', t)])
+
+      const result = await collect(deps([files, broken.collector, fine.collector]))
+      expect(result).toMatchObject({
+        parsed: 1,
+        errors: 1,
+        inserted: 3,
+        query: { records: 2, inserted: 2, updated: 0 },
+        queryErrors: ['git: git 查不了'],
+      })
+      expect(await store.getGroupRaws('claude', 's1')).toHaveLength(1)
+      expect(await store.getMeta(META_LAST_COLLECT)).toBe(NOW.toISOString())
+      // 采集 job 正常结束,不算失败
+      expect(events.map((e) => e.type)).toEqual(['job.started', 'job.progress', 'job.completed'])
+    })
+
+    it('静置判定:git 组没有文件游标,以组内最后一次提交的时间为准;静置满后提炼,当天又有新提交时重新提炼', async () => {
+      const day = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate(), 9, 0)
+      const commits = [commitRaw('aaa1111', day)]
+      const git = memQueryCollector(() => commits)
+      const llm = fakeLlm()
+      const d = deps([git.collector], { llmRefiner: llm.refiner })
+      const groupId = `repo1:${localDay(day)}`
+
+      // 最后一次提交在 10 分钟前:未静置(settleMinutes 30)
+      commits.push(commitRaw('bbb2222', new Date(NOW.getTime() - 10 * MIN)))
+      await collect(d)
+      const [state] = await store.listGroupStates()
+      expect(state).toMatchObject({ source: 'git', groupId })
+      expect(state?.lastActivityAt).toEqual(new Date(NOW.getTime() - 10 * MIN))
+      expect(state?.lastActivityAt).toEqual(state?.lastTimestamp)
+      await refineTick(d)
+      expect(llm.calls).toEqual([])
+      expect((await getStatus(d)).waiting).toBe(1)
+
+      // 31 分钟后:静置满,提炼成活动,来源是 git
+      now = new Date(NOW.getTime() + 21 * MIN)
+      await refineTick(d)
+      expect(llm.calls).toEqual([groupId])
+      const first = await store.listActivities({})
+      expect(first).toHaveLength(1)
+      expect(first[0]).toMatchObject({ source: 'git', project: '/work/ledger-service' })
+      expect(first[0]?.rawIds).toHaveLength(2)
+      // 没有新提交:不重复提炼
+      await collect(d)
+      await refineTick(d)
+      expect(llm.calls).toHaveLength(1)
+
+      // 当天又有新提交:组的 hash 变了;先等静置,满了之后整组重新提炼
+      commits.push(commitRaw('ccc3333', now))
+      await collect(d)
+      await refineTick(d)
+      expect(llm.calls).toHaveLength(1)
+      now = new Date(now.getTime() + 31 * MIN)
+      await refineTick(d)
+      expect(llm.calls).toEqual([groupId, groupId])
+      const second = await store.listActivities({})
+      expect(second).toHaveLength(1)
+      expect(second[0]?.rawIds).toHaveLength(3)
+    })
+
+    it('setup:git 组与会话组走同一套分档(历史组规则、近期组 LLM)', async () => {
+      const { collector: files } = memCollector([
+        sessionFile('recent', [new Date(NOW.getTime() - DAY)]),
+      ])
+      const git = memQueryCollector(() => [
+        commitRaw('old0000', new Date(NOW.getTime() - 30 * DAY)),
+        commitRaw('new1111', new Date(NOW.getTime() - 2 * DAY)),
+        // 窗口外:不采
+        commitRaw('gone000', new Date(NOW.getTime() - 200 * DAY)),
+      ])
+      const llm = fakeLlm()
+      const result = await setup(deps([files, git.collector], { llmRefiner: llm.refiner }), {
+        days: 90,
+        refineDays: 7,
+        confirm: async () => true,
+      })
+      expect(result.collect.query).toEqual({ records: 2, inserted: 2, updated: 0 })
+      expect(result).toMatchObject({ historyRule: 1, recent: 2, usedLlm: true })
+      const bySource = (await store.listActivities({})).map((a) => `${a.source}:${a.refinedBy}`)
+      expect(bySource.sort()).toEqual([
+        'claude:llm:fake/model',
+        'git:llm:fake/model',
+        'git:rule:v2',
+      ])
     })
   })
 

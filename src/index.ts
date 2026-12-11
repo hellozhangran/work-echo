@@ -32,8 +32,7 @@ import { type ServeListener, runServe } from './cli/serve.js'
 import { DEFAULT_RETRIEVAL, assertPort, loadConfig, loadDotEnv } from './config/index.js'
 import type { EchoConfig } from './config/types.js'
 import { gitCommit } from './evals/report.js'
-import { createClaudeCollector } from './ingest/collectors/claude.js'
-import { createCodexCollector } from './ingest/collectors/codex.js'
+import { createCollectors } from './ingest/collectors/index.js'
 import { acquireIngestLock } from './ingest/lock.js'
 import { type PipelineDeps, createFailureTracker } from './ingest/pipeline.js'
 import { createLlmRefiner } from './ingest/refiner/llm.js'
@@ -50,11 +49,11 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
   wecho <command> [options]
 
 命令:
-  setup               首次回溯:采集近 90 天 session,近 7 天先预估费用再用 LLM 提炼,更早的规则提炼
+  setup               首次回溯:采集近 90 天的 session 与本人的 git 提交,近 7 天先预估费用再用 LLM 提炼,更早的规则提炼
     --days <n>          raw 回溯天数(默认 config.json ingest.setupDays,90)
     --refine-days <n>   LLM 提炼的近期天数(默认 ingest.refineDays,7)
     -y, --yes           跳过费用确认
-  serve               常驻:监听新 session,静置后自动提炼,空闲时补历史;
+  serve               常驻:监听新 session、定时采集 git 提交,静置后自动提炼,空闲时补历史;
                       同时在 http://127.0.0.1:4319 提供 HTTP 接口与页面(Ctrl-C 退出)。
                       未初始化的库只采集不提炼,在页面上看过预估并确认后才开始
     --port <n>          HTTP 端口(默认 config.json server.port,4319)
@@ -135,11 +134,6 @@ const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 /** 仓库里的虚构演示数据 */
 const DEMO_ROOT = join(REPO_ROOT, 'evals', 'demo')
 
-/** 采集器:Claude + Codex;config.json 的 sources 段可以改根目录(演示数据目录用它指向目录内的 session) */
-function collectors(config: EchoConfig) {
-  return [createClaudeCollector(config.sources.claude), createCodexCollector(config.sources.codex)]
-}
-
 /** 解析 batch 档模型:--rule 或全无 key 时返回 undefined(全程规则) */
 function resolveBatchModel(
   args: { rule: boolean; model: string | undefined },
@@ -158,11 +152,17 @@ function resolveBatchModel(
   return model
 }
 
-/** 组装 pipeline 依赖 */
+/**
+ * 组装 pipeline 依赖。采集器:Claude + Codex(config.json 的 sources 段可以改根目录,演示数据目录用它指向目录内的 session),
+ * `sources.git.enabled` 时加 git 提交采集器——仓库从已采集会话的项目路径自动发现(不含 git 自己的记录),提示写 stderr。
+ */
 function pipelineDeps(store: Store, config: EchoConfig, model: LlmModel | undefined): PipelineDeps {
   return {
     store,
-    collectors: collectors(config),
+    collectors: createCollectors(config.sources, {
+      listProjects: () => store.listRawProjects('git'),
+      log: (line) => console.error(line),
+    }),
     settings: config.ingest,
     llmRefiner: model !== undefined ? createLlmRefiner({ model }) : undefined,
   }

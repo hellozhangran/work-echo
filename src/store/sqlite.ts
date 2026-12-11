@@ -872,7 +872,7 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
       }[]) {
         mtimes.set(`${c.source}\u0000${c.group_id}`, c.mtime_ms)
       }
-      // 3) 静置用 lastActivityAt = max(轮次时间, 文件 mtime)
+      // 3) 静置用 lastActivityAt = max(轮次时间, 文件 mtime);没有文件游标的组(git)退回组内最后一条 raw 的时间
       return [...groups.entries()].map(([key, g]) => {
         const r = refined.get(key)
         return {
@@ -1189,6 +1189,17 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
         activityCount: r.n,
         lastActivityAt: new Date(r.last),
       }))
+    },
+
+    async listRawProjects(exclude?: Source): Promise<string[]> {
+      const rows = db
+        .prepare(`
+          SELECT DISTINCT project FROM raw_records
+          WHERE project IS NOT NULL AND project != '' AND source != ?
+          ORDER BY project
+        `)
+        .all(exclude ?? '') as { project: string }[]
+      return rows.map((r) => r.project)
     },
 
     async createChatSession(session: { id: string; title: string; now: Date }): Promise<void> {

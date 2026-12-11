@@ -3,6 +3,7 @@
 import type { Hono } from 'hono'
 import { type AgentDeps, markStaleRuns } from '../agent/loop.js'
 import type { RetrievalSettings, ServerSettings } from '../config/types.js'
+import { isQueryCollector } from '../ingest/collectors/types.js'
 import {
   META_LLM_FAILED,
   META_LLM_REFINE_OFF,
@@ -114,7 +115,8 @@ export async function runServe(opts: ServeOptions, io: CommandIo): Promise<void>
         if (e.type === 'job.failed') log(`${e.kind} 失败: ${e.error}`)
       },
     },
-    watchDirs: opts.pipeline.collectors.map((c) => c.root),
+    // 只有文件型采集器有目录可监听;git 仓库的变化靠定时采集兜底
+    watchDirs: opts.pipeline.collectors.flatMap((c) => (isQueryCollector(c) ? [] : [c.root])),
     onCollect: (r) => log(formatCollect(r)),
     onTick: (r) => log(formatTick(r)),
     onError: (e) => log(`出错: ${e instanceof Error ? e.message : String(e)}`),

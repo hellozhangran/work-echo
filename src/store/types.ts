@@ -89,7 +89,7 @@ export interface GroupState {
   groupId: string
   /** 组内最晚轮次时间(内容时间),分档用 */
   lastTimestamp: Date
-  /** max(lastTimestamp, 该组文件 mtime),静置判定用 */
+  /** max(lastTimestamp, 该组文件 mtime),静置判定用;没有文件游标的组(git)就是 lastTimestamp */
   lastActivityAt: Date
   /** 当前组合 hash,与 hashGroup 一致 */
   currentHash: string
@@ -382,6 +382,11 @@ export interface Store {
   queryActivities(query: ActivityRangeQuery): Promise<{ activities: Activity[]; total: number }>
   /** 有活动的项目,按最近活动时间倒序 */
   listProjects(): Promise<ProjectInfo[]>
+  /**
+   * 原始记录里出现过的项目路径(去重,不要求已提炼);exclude 给了就不看该来源的记录。
+   * git 采集器用它自动发现仓库(排除 git 自己的记录:否则采过一次的仓库会一直留在发现结果里)
+   */
+  listRawProjects(exclude?: Source): Promise<string[]>
   createChatSession(session: { id: string; title: string; now: Date }): Promise<void>
   getChatSession(id: string): Promise<ChatSession | undefined>
   /** 会话列表,按最近更新倒序;total 为不分页的总数 */

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type ServeListener, type ServeOptions, runServe } from '../../src/cli/serve.js'
 import { DEFAULT_INGEST, DEFAULT_RETRIEVAL, DEFAULT_SERVER } from '../../src/config/index.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
-import type { Collector } from '../../src/ingest/collectors/types.js'
+import type { Collector, QueryCollector } from '../../src/ingest/collectors/types.js'
 import { META_LLM_FAILED, META_LLM_REFINE_OFF, META_SETUP_DONE } from '../../src/ingest/pipeline.js'
 import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import type { Refiner } from '../../src/ingest/refiner/types.js'
@@ -192,6 +192,43 @@ describe('runServe', () => {
     signal?.()
     await serving
   }
+
+  it('带查询型采集器(git):只监听文件型采集器的目录;git 提交跟着采集进库', async () => {
+    const watched: string[] = []
+    const git: QueryCollector = {
+      source: 'git',
+      async *collect() {
+        yield makeRawRecord({
+          source: 'git',
+          sourceId: 'repo1:aaa1111',
+          groupId: 'repo1:2026-07-21',
+          timestamp: new Date(NOW.getTime() - 3_600_000),
+          project: '/work/ledger-service',
+          content: 'commit aaa1111\nfeat: 对账任务\n\n改动文件:无',
+          raw: {},
+        })
+      },
+    }
+    const serving = runServe(
+      options({
+        pipeline: {
+          store,
+          collectors: [source.collector, git],
+          settings: DEFAULT_INGEST,
+          now: () => NOW,
+        },
+        watch: (dir) => {
+          watched.push(dir)
+          return () => {}
+        },
+      }),
+      io,
+    )
+    await until(() => lines.some((l) => l.includes('git 提交新增 1 条')))
+    expect(watched).toEqual(['/watch/claude'])
+    expect(await store.getGroupRaws('git', 'repo1:2026-07-21')).toHaveLength(1)
+    await exit(serving)
+  })
 
   it('启动:监听配置的端口并打印访问地址;未初始化只采集不提炼,给出提示;接口可用', async () => {
     const serving = runServe(options({ server: { ...DEFAULT_SERVER, port: 43190 } }), io)

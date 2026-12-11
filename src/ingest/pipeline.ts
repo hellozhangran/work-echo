@@ -1,11 +1,11 @@
-// Ingest 管道(spec 0007):采集(文件游标 + raw upsert)→ 分档 → 提炼(限并发、记账、预算、失败退避)。
+// Ingest 管道(spec 0007):采集(文件游标 + raw upsert;查询型采集器按窗口整体查,spec 0017)→ 分档 → 提炼(限并发、记账、预算、失败退避)。
 // CLI(setup / serve / status)与后续 Agent 共用。时间源可注入,单测不依赖真实时钟。
 import type { IngestSettings } from '../config/types.js'
 import { clip, hashGroup } from '../core/normalize.js'
 import type { RawRecord, Source, TokenUsage } from '../core/types.js'
 import type { ModelPrice } from '../llm/index.js'
 import type { GroupState, JobKind, Store, UsagePurpose } from '../store/types.js'
-import type { Collector } from './collectors/types.js'
+import { type AnyCollector, isQueryCollector } from './collectors/types.js'
 import { estimateGroupInputChars } from './refiner/llm.js'
 import { createRuleRefiner } from './refiner/rule.js'
 import type { Refiner } from './refiner/types.js'
@@ -142,7 +142,8 @@ export function createFailureTracker(maxFailures = MAX_LLM_FAILURES): FailureTra
 
 export interface PipelineDeps {
   store: Store
-  collectors: Collector[]
+  /** 文件型(会话)与查询型(git)采集器都可以放;采集时先跑完文件型,再跑查询型 */
+  collectors: AnyCollector[]
   settings: IngestSettings
   /** batch 档 LLM 提炼器;undefined = 无可用 LLM(无 key 或 --rule) */
   llmRefiner?: Refiner | undefined
@@ -169,6 +170,8 @@ export interface CollectOptions {
   since?: Date
   /** 同一文件距上次解析不足该毫秒数则推迟(serve 节流 60 秒);0 不节流 */
   minReparseMs?: number
+  /** 本次不跑查询型采集器(serve 对它单独节流:文件事件触发的采集不必每次都去查 git) */
+  skipQuery?: boolean
   /** 外层 job(setup);不传则有变化文件时自建 collect job */
   job?: JobHandle
 }
@@ -182,15 +185,22 @@ export interface CollectResult {
   skipped: number
   /** 变化了但被节流推迟,稍后再采 */
   deferred: number
-  /** 解析出错的文件 */
+  /** 解析出错的文件数 + 整体失败的查询型采集器数 */
   errors: number
+  /** 新增 / 更新的记录数(文件型与查询型合计) */
   inserted: number
   updated: number
+  /** 其中来自查询型采集器(git)的部分:查到的记录数、新增、更新;查到但没变化的 = records − inserted − updated */
+  query: { records: number; inserted: number; updated: number }
+  /** 整体失败的查询型采集器:`来源: 原因`(其余来源照常采集) */
+  queryErrors: string[]
 }
 
 /**
- * 采集:按文件级游标只重新解析变化的文件,raw upsert;
- * 整个文件的记录全部落库后才写游标,中途崩溃下次会重读。
+ * 采集:
+ * 1) 文件型采集器:按文件级游标只重新解析变化的文件,raw upsert;整个文件的记录全部落库后才写游标,中途崩溃下次会重读。
+ * 2) 查询型采集器(git):按窗口(since,不给则取 setupDays)整体查一遍,raw upsert 去重,没有游标。
+ *    排在文件型之后,这样 git 的自动发现能看到本次刚采进来的项目路径;某个查询型采集器失败只记进结果,不影响其他来源。
  */
 export async function collect(
   deps: PipelineDeps,
@@ -206,6 +216,8 @@ export async function collect(
     errors: 0,
     inserted: 0,
     updated: 0,
+    query: { records: 0, inserted: 0, updated: 0 },
+    queryErrors: [],
   }
   const progress = (): JobProgress => ({
     phase: 'collect',
@@ -216,6 +228,7 @@ export async function collect(
   })
   try {
     for (const collector of deps.collectors) {
+      if (isQueryCollector(collector)) continue
       const files = await collector.listFiles(opts.since !== undefined ? { since: opts.since } : {})
       result.files += files.length
       for (const file of files) {
@@ -259,6 +272,32 @@ export async function collect(
         })
         result.parsed += 1
         await job.progress(progress())
+      }
+    }
+    if (opts.skipQuery !== true) {
+      const since = opts.since ?? new Date(nowOf(deps).getTime() - deps.settings.setupDays * DAY_MS)
+      for (const collector of deps.collectors) {
+        if (!isQueryCollector(collector)) continue
+        try {
+          for await (const record of collector.collect({ since })) {
+            const saved = await store.saveRaw(record)
+            result.query.records += 1
+            if (saved === 'inserted') {
+              result.inserted += 1
+              result.query.inserted += 1
+            }
+            if (saved === 'updated') {
+              result.updated += 1
+              result.query.updated += 1
+            }
+          }
+        } catch (error) {
+          // 已落库的记录留着(upsert 幂等),下个周期整体重查
+          result.errors += 1
+          result.queryErrors.push(
+            `${collector.source}: ${clip(error instanceof Error ? error.message : String(error), 200)}`,
+          )
+        }
       }
     }
     await store.setMeta(META_LAST_COLLECT, nowOf(deps).toISOString())
@@ -307,7 +346,7 @@ function newestFirst(a: GroupState, b: GroupState): number {
 }
 
 /**
- * 分档(纯函数):静置判定用 lastActivityAt(含文件 mtime),分档用 lastTimestamp(内容时间)。
+ * 分档(纯函数):静置判定用 lastActivityAt(含文件 mtime;git 组没有文件,就是组内最后一次提交的时间),分档用 lastTimestamp(内容时间)。
  * 已放弃重试的组不会因「规则产出且有 LLM」被重新排进 LLM 队列。
  * 历史组内容变化但已有 LLM 活动时,不先用规则覆盖降级,而是进 backfill 等 LLM 重提(无可用 LLM 才走规则)。
  */
