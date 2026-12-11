@@ -688,6 +688,12 @@ describe('resolveApproval 的校验(不通过时不改任何状态)', () => {
     await expectRejected(resolve({ args: { content: '' } }), 'invalid_args')
     await expectRejected(resolve({ args: { content: '长'.repeat(501) } }), 'invalid_args')
     await expectRejected(resolve({ args: 'not-an-object' }), 'invalid_args')
+    // 过得了 schema、但工具自己的前置检查过不了的(只有空白、要替换的记忆不存在)也在决定前拦下
+    await expectRejected(resolve({ args: { content: '   ' } }), 'invalid_args')
+    await expectRejected(
+      resolve({ args: { content: '改过的内容', replaces: 'deadbeef' } }),
+      'invalid_args',
+    )
     expect(await store.countMemories()).toBe(0)
     expect((await resolve({ args: { content: '改过的内容' } })).status).toBe('completed')
     expect((await store.listMemories())[0]?.content).toBe('改过的内容')

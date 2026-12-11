@@ -499,6 +499,13 @@ describe('wecho approve / reject', () => {
     expect(code).toBe(1)
     expect(bad.out.join('\n')).toContain('不合法')
     expect((await store.getRun(runId))?.status).toBe('waiting_approval')
+    // 只有空白的内容同样在决定前被拦下,请求还在
+    const blank = collectIo()
+    expect(
+      await runDecide(store, deps, { ...decide(runId, 'approved'), content: '   ' }, blank.io),
+    ).toBe(1)
+    expect(blank.out.join('\n')).toContain('记忆内容不能为空')
+    expect((await store.getRun(runId))?.status).toBe('waiting_approval')
 
     expect(await runDecide(store, deps, decide(runId, 'approved'), collectIo().io)).toBe(0)
     const done = collectIo()

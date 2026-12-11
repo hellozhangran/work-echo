@@ -285,6 +285,7 @@ describe('运行的人工确认', () => {
       { approvalId },
       { approvalId, decision: 'maybe' },
       { approvalId, decision: 'approved', args: { content: '' } },
+      { approvalId, decision: 'approved', args: { content: '   ' } },
       { approvalId, decision: 'approved', args: { content: '长'.repeat(501) } },
       { approvalId, decision: 'approved', args: {} },
     ]

@@ -1147,16 +1147,39 @@ export async function resolveApproval(opts: ResolveApprovalOptions): Promise<Run
   // 用户改过的参数与模型给的走同一份 schema;与原参数相同就当没改
   let finalArgs: unknown
   if (opts.decision === 'approved' && opts.args !== undefined) {
+    const registry = registryOf(deps)
     let validated: unknown
     try {
-      validated = registryOf(deps).validateArgs(approval.toolName, opts.args)
+      validated = registry.validateArgs(approval.toolName, opts.args)
     } catch (error: unknown) {
       throw new ApprovalError(
         'invalid_args',
         `修改后的参数不合法: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
-    if (stableStringify(validated) !== stableStringify(approval.args)) finalArgs = validated
+    if (stableStringify(validated) !== stableStringify(approval.args)) {
+      // 改过的参数再过一遍工具自己的前置检查(只有空白、要替换的记忆不存在等):
+      // 过不了就不接受这次决定,否则确认被用掉、工具却执行失败,用户还得等模型重新提一次
+      const prepared = await registry.prepareApproval(
+        {
+          type: 'toolCall',
+          id: approval.toolCallId,
+          name: approval.toolName,
+          arguments: validated as ToolCall['arguments'],
+        },
+        {
+          store,
+          retriever: deps.retriever,
+          refineGroup: deps.refineGroup,
+          now: deps.now ?? (() => new Date()),
+          sessionId: run.sessionId,
+        },
+      )
+      if (!prepared.ok) {
+        throw new ApprovalError('invalid_args', `修改后的参数不合法: ${prepared.failure.content}`)
+      }
+      finalArgs = validated
+    }
   }
   const reason = opts.decision === 'rejected' ? opts.reason?.trim() : undefined
   const decided = await store.decideApproval(
