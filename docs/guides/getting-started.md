@@ -76,7 +76,9 @@ wecho ask "上周我在登录上做了什么"   # 问工作记忆:Agent 自己�
 | `runs` | 列出最近的运行 | `--session <id>` `--limit <n>` |
 | `runs show <runId>` | 一次运行的逐步 trace | |
 | `demo init` | 把虚构的演示数据载入独立目录 | `--dir <路径>`(默认 `~/.wecho-demo`) |
-| `eval` | 评测检索与 Agent,写报告 | `--retrieval-only` `--retriever keyword\|hybrid` `--dataset <路径>` `--limit <n>` `--max-cost <美元>` `--concurrency <n>` `--verbose` `--model <值>` |
+| `eval` | 评测检索与 Agent,写报告 | `--retrieval-only` `--retriever keyword\|hybrid` `--dataset <路径>` `--limit <n>` `--max-cost <美元>` `--concurrency <n>` `--verbose` `--model <值>` `--judge` `--judge-model <值>` |
+| `eval judge-check` | 在人工标注的校准集上量评审器的一致率 | `--judge-model <值>` `--limit <n>` `--concurrency <n>` `--verbose` |
+| `eval compare <旧报告> <新报告>` | 对比两份评测报告(路径,或 `latest` / `previous`) | `--fail-on-regression` |
 | `mcp` | MCP server(stdio),给 Claude Code / Cursor 等外部 Agent 查工作记忆;由客户端拉起 | 无(数据目录用 `WECHO_DATA_DIR`) |
 
 ## 4. 提问(ask)
@@ -219,6 +221,33 @@ wecho eval --dataset ~/.wecho/evals/golden.jsonl   # 用自己写的评测集评
   累计费用到 `--max-cost`(默认 1 美元)后不再发起新用例,并列出没跑的。
 - 报告写到 `<数据目录>/evals/<时间>-<评测集名>.md` 与同名 `.json`,带模型、提示词版本、git 提交、评测集指纹;不含问题与答案原文。
 - 评测集怎么写、各指标怎么算、已知局限,见 [evals/README.md](../../evals/README.md)。
+
+### LLM 评审(可选)
+
+确定性指标只能看引用对不对、关键词有没有出现。加 `--judge` 后,每条端到端用例再让一个模型读一遍答案和它引用的活动,按四个维度打分:
+
+```bash
+wecho eval --judge --max-cost 0.5                       # 评审用 judge 档模型,没配就跟随 chat 档
+wecho eval --judge --judge-model deepseek/deepseek-v4-flash   # 指定评审模型(也可用 WECHO_JUDGE_MODEL 或 config.json 的 llm.judge)
+wecho eval --judge --verbose                            # 连同每个维度的理由一起打印
+wecho eval judge-check                                  # 评审器准不准:在 20 条人工标注的样本上跑,看与标注的一致率
+```
+
+- 四个维度:忠实度(答案里的说法在它引用的活动里找不找得到)、切题与完整、反例处理(数据里没有时有没有明确说没查到)、语言(是否与提问语言一致)。
+- **评审是附加指标,不影响「通过」**:通过与否仍由确定性规则决定。评审本身会出错、两次运行之间有波动,看趋势,不要盯单条。
+- 评审模型尽量和作答的模型不一样(自己评自己容易偏宽);两者相同时终端会提醒。评审费用单列,并计入 `--max-cost`(演示集一次约 0.006 美元)。
+- 报告的 Markdown 里只有各维度的取值;理由只在 JSON 报告和 `--verbose` 的终端输出里(理由可能转述答案内容,别把 JSON 报告发出去)。
+
+### 对比两次运行
+
+```bash
+wecho eval compare previous latest                      # 数据目录 evals/ 下同一评测集最近的两份报告
+wecho eval compare ./before.json ./after.json           # 或者直接给两份报告的 JSON 路径
+wecho eval compare previous latest --fail-on-regression # 有回退时退出码为 1
+```
+
+输出元信息的差异(模型、提示词版本、检索方式、评测集指纹、git 提交)、各项指标的对照、通过与否翻转的用例、评审取值变差的用例。
+「回退」只看端到端通过数下降、或检索指标下降超过 0.02;评审指标的变化只列出来,不算回退。评测集指纹不同时会提示两份报告不可直接比。不调模型、不花钱。
 
 ## 9. 接入外部 Agent(MCP)
 

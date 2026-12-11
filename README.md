@@ -5,7 +5,7 @@
 
 > 当前:`setup / serve / status` 采集提炼服务化完成,`list / search` 查阅,`ask` 对话式提问(手写 Agent Loop,带引用作答;CLI 名 `wecho`)。
 > `serve` 同时提供本机 HTTP + SSE 接口([接口清单](./docs/design/api.md))和 Web 页面:对话、时间线、活动详情、trace、状态与初始化,中英双语。
-> 自带一套虚构的演示数据(`demo init`)和评测(`eval`:检索 Recall@k / MRR,端到端引用与事实指标),见 [evals/README.md](./evals/README.md)。
+> 自带一套虚构的演示数据(`demo init`)和评测(`eval`:检索 Recall@k / MRR,端到端引用与事实指标;`--judge` 加 LLM 评审,`eval compare` 对比两次运行),见 [evals/README.md](./evals/README.md)。
 > `mcp` 把同一套只读工具经 MCP(stdio)交给 Claude Code、Cursor 这类外部 Agent,见下面的「接入外部 Agent」。
 > 检索是关键词 + 本机向量的混合检索(换个说法、英文问中文记录也能找到);向量由本机 Ollama 生成,不装也能用,见下面的「语义检索」。
 > 长期记忆:对话里说到你的偏好或负责的事,Agent 会提出记下来,**你确认后才保存**,之后每次回答都带着,见下面的「长期记忆与确认」。
@@ -38,6 +38,8 @@ WECHO_DATA_DIR=~/.wecho-demo pnpm cli serve       # 浏览、搜索不需要 key
 
 pnpm cli eval --retrieval-only                    # 评测检索层:不调 LLM,不花钱
 pnpm cli eval --max-cost 0.5                      # 再跑端到端(真实 Agent Loop,需要 key),报告写到数据目录的 evals/
+pnpm cli eval --judge --max-cost 0.5              # 端到端之外再让 LLM 给每条答案打分(忠实度、切题、反例处理、语言),不影响通过与否
+pnpm cli eval compare previous latest             # 对比最近两份报告:指标变化、哪些用例翻转了
 ```
 
 `wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
