@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,M3 手写 Agent Loop spec 0009)
+- `wecho ask "<问题>"`:Agent 多步调用工具检索工作记忆,流式给出带 `[[act:短id]]` 引用的答案;每次工具调用打印一行,
+  结束打印引用列表与用量(步数 / token / 费用 / 耗时)。`--session <id>` 追问,`--json` 逐行输出事件,`--model` 覆盖 chat 档。
+- `wecho ask --resume <runId>`:进程被强杀后从最后一个已完成的步骤继续,不重复已完成的模型调用,预算从已落库步骤累计。
+- `wecho runs` / `wecho runs show <runId>`:运行列表与逐步 trace(每步类型、工具与参数、token、耗时、费用)。
+- `src/agent/`:手写 Loop(`runAgent` / `resumeRun`)——预算熔断(步数 / token / 费用)后收尾作答、死循环检测、
+  可重试错误退避重试、Ctrl-C 中断、每步落库;引用校验(非法引用从答案删除并记录);事件协议(M4 原样转 SSE);
+  6 个工具:`search_activities` / `list_activities` / `get_activity` / `read_raw` / `list_projects` / `refine_on_demand`。
+- `src/memory/`:会话历史只带问题与最终答案;超阈值把旧轮次压成摘要;运行内裁剪旧工具结果。
+- `LlmModel.stream`(流式、可中断、短期提示缓存);`config.json` 新增 `agent` 段(预算、超时、压缩 / 裁剪阈值)。
+- 存储 schema v5:`chat_sessions` / `runs` / `steps`;活动稳定短 id(`activities.short_id`,写入时生成、升级时回填、撞前缀自动加长)。
+
+### Changed(2026-12-11,M3)
+- SQLite 连接设 `busy_timeout = 5000ms`:ask 与 serve 同时写库时等待写锁,不直接报 `SQLITE_BUSY`。
+- ask / serve 启动时把遗留的 `running` 运行标为 `interrupted`(早于本进程启动且 10 分钟无新步骤)。
+
 ### Added(2026-12-11,M2 关键词检索 spec 0008)
 - `src/retrieval/`:`Retriever` 接口 + `createKeywordRetriever`(FTS5 + bm25 列权重排序,同分按时间倒序);
   应用侧 CJK 二元切分(ADR 0009),两字中文词、中英混合、英文标识符前缀都能搜。

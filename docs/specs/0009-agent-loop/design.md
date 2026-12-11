@@ -54,6 +54,10 @@ run.aborted     { runId }
 
 `citations` 的元素是 `{ shortId, activityId, title, timestamp, project }`。`summary` 是给人看的一行(如「命中 8 条」)。
 
+`model.retry` 的语义是**「当前这一步已推送的文字作废」**:失败那次调用可能已经通过 `text.delta` 推出半截文字,Loop 不撤回;
+消费方收到 `model.retry` 后应丢弃(或标记作废)自上一个步骤边界(`run.started` / 上一条 `step.usage`)以来收到的 `text.delta`,
+重试成功后这一步的文字会从头重新推送。作废的半截文字不落库。
+
 ### 3. 工具
 
 ```ts
@@ -163,6 +167,52 @@ runAgent({ sessionId?, question, deps, signal?, onEvent? }) → RunResult
 - memory:未超阈值不压缩、超阈值压缩并推进指针、无 batch 模型的退化、压缩失败不阻塞、运行内裁剪不改落库数据。
 - 真机验收(临时数据目录,先 `setup` 导入少量真实数据):问一个时间类问题、一个主题类问题、一次追问;
   `--resume` 恢复一次被 `kill -9` 的运行;把 `maxSteps` 配成 2 看收尾作答。chat 档可用 DeepSeek 压成本,总花费控制在 1 美元内。
+
+## 实现期补充(2026-12-11)
+
+评审时补充并已落实的三点:
+
+1. **并发写**:store 打开连接时设 `busy_timeout = 5000`(毫秒,`BUSY_TIMEOUT_MS`),配合 WAL。`wecho ask` 会和 `wecho serve` 同时写同一个库,
+   写锁冲突时等待而不是直接报 `SQLITE_BUSY`。单测用另一个线程的连接持写锁 300ms 验证写入会等待成功;真机验收时 serve 运行期间并发 ask / resume 无报错。
+2. **短 id**:`replaceGroupActivities` 写入时同步生成,v4 → v5 迁移时为已有活动回填。取活动 id 的 sha256 前 10 位;
+   万一与别的活动撞前缀,逐位加长到不撞为止(同一活动重写得到同一个短 id),不会让唯一索引把写入或迁移搞挂。
+   引用标记的正则不限定长度,加长后的短 id 同样可用。
+3. **恢复仍在 running 的 run**:照常恢复,但先打印一行警告(可能另一个进程还在跑,也可能是刚被强杀、还没到 10 分钟的判定线)。
+   警告由 CLI 层打印(`runAsk`),Loop 的 `resumeRun` 本身不做输出;M4 的 serve 若暴露恢复接口需自行给出同样的提示。
+
+实现时自己定的细节:
+
+- **重试分类**:SDK 自带重试关掉(`maxRetries: 0`),统一由 Loop 做;是否可重试用 pi-ai 的 `isRetryableAssistantError` 判断,
+  抛出的异常先包成 `stopReason = error` 的消息再走同一判断。
+- **收尾作答**:带着工具声明但 `toolChoice = 'none'`(历史里有工具往来时部分 API 要求必须带 tools),输出上限 2000 token;
+  追加的那条「预算已用尽」指令只进这一次的上下文,不落库。
+- **死循环第 3 次**:该调用落一条错误结果,同一条模型消息里排在它后面的调用也各落一条「已停止执行工具」的错误结果
+  (每个工具调用都要有对应结果,消息序列才合法),然后走收尾作答。
+- **中断**:模型流被中断时,那半条模型输出不落库(只有完整的步骤才成为 step);工具执行中被中断,等当前工具返回(或超时)并落库后再停。
+  `signal` 已放进 `ToolContext`,但目前没有工具会主动响应它。
+- **恢复**:最后一步已是最终答案(作答后、收尾前被杀)时不再调模型,直接做引用校验并收尾;
+  它算正常完成还是 `budget_exceeded`,按发起那一步**之前**的预算状态判断,避免正好用完预算的正常作答被误判成熔断。
+  `refine_on_demand` 的已用次数、死循环计数同样从已落库步骤重建。恢复后的「耗时」从原运行的 `started_at` 算起,包含中断期间的空档。
+- **运行累计用量**:每落一步就把 `steps / input_tokens / output_tokens / cost_usd` 同步到 `runs`,进程被强杀后 `runs` / `runs show` 的合计仍对得上。
+- **用量口径**:输入 token 含缓存读写(同 M1 记账口径)。Agent 侧的 LLM 用量(作答、会话压缩、按需提炼)只记在 `runs` / `steps`,
+  目前**不进** `usage_daily`,所以 `wecho status` 的今日用量不含 ask 的花费;会话压缩的用量也没有计入任何一次运行。
+- **引用校验**:合法 = 短 id 能查到现存活动,且该活动 id 出现在本会话工具结果的 `refs` 里;被重提炼替换掉的旧活动,引用会判为非法。
+- **CLI**:
+  - 每次工具调用打印一行:先写「工具名 参数摘要」不换行,结果回来后接在同一行。
+  - 收到 `model.retry` 换行并提示「第 N 次重试中」;这一步已经打印过文字时加上「上面的输出作废」,没打印过就不提作废。
+  - 引用列表的日期按本地日期(不是 ISO 时间的 UTC 日期)。
+  - `--json` 时 stdout 只有事件 JSON,提示与警告(模型回退、恢复 running 的警告、用法、无模型)走 stderr。
+  - 退出码:缺参数、没有 chat 档模型、运行 `failed` / `aborted` 为 1;`completed` / `budget_exceeded` 为 0。
+  - `ask` 的编排在 `src/cli/agent.ts` 的 `runAsk`(可单测),`src/index.ts` 只负责解析模型和接 Ctrl-C。
+- **`LlmModel`** 多一个只读字段 `api`(pi-ai 的 API 标识),组装历史里的 assistant 消息时用。
+
+已知限制(未处理,留给后续):
+
+- `resumeRun` 不校验恢复时用的模型与原运行是否一致,`runs.model` 保持原值。
+- 两个进程同时恢复同一个 run 没有互斥,只有上面那行警告。
+
+真机验收(2026-12-11,临时数据目录,chat 档 DeepSeek):时间类、主题类、`--session` 追问、`kill -9` 后 `--resume`、
+`maxSteps = 2` 收尾作答、`runs show` trace、`--json`、Ctrl-C、无 chat 档模型、serve 运行期间并发 ask 均通过,总花费约 0.02 美元。
 
 ## 已定
 

@@ -10,7 +10,7 @@
 愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md),
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
-当前状态:**M2 已完成,下一步 M3(Agent Loop)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索已就位;Agent / Server / Web / Evals 未开工。
+当前状态:**M3 已完成,下一步 M4(Server:HTTP + SSE)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)已就位;Server / Web / Evals 未开工。
 
 ## 开工前先读 docs（重要）
 
@@ -36,7 +36,7 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 | 一键全检 | `pnpm check` |
 | 本地跑 CLI | `pnpm cli <command>`(等同 `wecho <command>`) |
 
-CLI 子命令(M2 现状,M3 加 `ask`;`list` / `search` 保留到 M5):
+CLI 子命令(M3 现状;`list` / `search` 保留到 M5):
 
 | 命令 | 作用 |
 | --- | --- |
@@ -46,8 +46,13 @@ CLI 子命令(M2 现状,M3 加 `ask`;`list` / `search` 保留到 M5):
 | `wecho status` | 数据新鲜度、各档组数、今日用量与补历史预算 |
 | `wecho list [--date] [--project] [--limit]` | 按时间倒序列活动 |
 | `wecho search <关键词…> [--from] [--to] [--project] [--limit]` | 全文检索活动,按相关度排序 |
+| `wecho ask "<问题>" [--session <id>] [--model] [--json]` | 问工作记忆:Agent 多步检索后流式给出带引用的答案;`--session` 追问,`--json` 逐行输出事件 |
+| `wecho ask --resume <runId>` | 恢复一次中断(被强杀)的运行,从最后一个已完成的步骤继续 |
+| `wecho runs [--session <id>] [--limit]` | 列出最近的运行(id、时间、状态、步数、费用、问题首行) |
+| `wecho runs show <runId>` | 一次运行的逐步 trace(每步类型、工具与参数、token、耗时、费用) |
 
 ingest 参数在 `~/.wecho/config.json` 的 `ingest` 段(setupDays / refineDays / settleMinutes / concurrency / backfillDailyTokens),见 spec 0007。
+Agent 参数在 `agent` 段(maxSteps / maxTokens / maxCostUsd / toolTimeoutMs / historyMaxChars / runMaxChars),见 spec 0009。
 
 LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` 的 `llm.chat` / `llm.batch` > 默认(见 ADR 0007)。key 用 `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`。
 
@@ -73,15 +78,16 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | 层 | 职责 | 状态 |
 | --- | --- | --- |
 | `core/` | 领域模型 RawRecord / Activity + 归一化,不依赖任何层 | 已有 |
-| `store/` | SQLite:raw_records + activities | 已有 |
+| `store/` | SQLite:raw_records + activities(含短 id)+ 全文索引 + 会话 / 运行 / 步骤 | 已有 |
 | `config/` | 配置 + 数据目录 `~/.wecho/`(含 `config.json`) | 已有 |
-| `llm/` | provider 注册表 + chat / batch 分档,按 role 取模型 | 已有(M0) |
+| `llm/` | provider 注册表 + chat / batch 分档,按 role 取模型;`complete` / `stream` | 已有(M0,M3 加流式) |
 | `ingest/collectors/` | 采集 Claude / Codex → RawRecord(listFiles + collectFile) | 已有 |
 | `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
 | `ingest/pipeline` `scheduler` `lock` | 采集游标 / 分档 / 提炼 / 预算 / 失败退避;serve 调度;setup·serve 互斥 | 已有(M1) |
-| `cli/` | 参数解析与输出,编排在 ingest pipeline | 已有 |
+| `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `runs` 在 `cli/agent.ts` | 已有 |
 | `retrieval/` | `Retriever` 接口;FTS5 关键词检索(CJK 二元切分);P1 向量 + RRF | 已有(M2) |
-| `agent/` `memory/` | 手写 Agent Loop + 工具;会话压缩 | M3 |
+| `agent/` | 手写 Loop(`runAgent` / `resumeRun`)、事件协议、系统提示、引用校验;`agent/tools/` 6 个工具 | 已有(M3) |
+| `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪 | 已有(M3) |
 | `server/` | Hono HTTP + SSE 统一事件协议 | M4 |
 
 仓库根另有 `web/`(M5,React + Vite)与 `evals/`(M6)。测试目录镜像 `src/`,采集样本在 `tests/ingest/fixtures/`。

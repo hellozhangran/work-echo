@@ -3,7 +3,7 @@
 **echo** — 抓取你的开发痕迹(Claude/Codex session、git 提交),用 LLM 提炼成活动摘要,按时间存到本地,随时 CLI 查阅。
 解决"用 AI 开发后产出太多、回想不起自己做过什么"的问题。纯 TypeScript,LLM 调用走 [pi](https://github.com/earendil-works/pi)。
 
-> 当前:`setup / serve / status` 采集提炼服务化完成,`list / search` 查阅(CLI 名 `wecho`)。Agent 对话在路上。
+> 当前:`setup / serve / status` 采集提炼服务化完成,`list / search` 查阅,`ask` 对话式提问(手写 Agent Loop,带引用作答;CLI 名 `wecho`)。HTTP 服务与 Web 在路上。
 
 ## 快速开始
 
@@ -16,6 +16,8 @@ pnpm cli serve               # 常驻:自动跟上新 session,静置 30 分钟�
 pnpm cli status              # 数据更新到几点、还有多少没提炼、今天花了多少
 pnpm cli list --limit 20     # 按时间倒序查阅
 pnpm cli search 关键词       # 搜标题/摘要/标签/项目
+pnpm cli ask "上周我在计费上做了什么"   # 问工作记忆:Agent 多步检索,带引用作答
+pnpm cli runs                # 最近的提问记录;runs show <runId> 看逐步 trace
 ```
 
 `wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
