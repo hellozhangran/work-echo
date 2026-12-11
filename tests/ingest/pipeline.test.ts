@@ -548,7 +548,7 @@ describe('pipeline(内存 store + 假时钟)', () => {
       expect(bySource.sort()).toEqual([
         'claude:llm:fake/model',
         'git:llm:fake/model',
-        'git:rule:v2',
+        'git:rule:v2+git:v1',
       ])
     })
   })

@@ -22,3 +22,8 @@ export function majorityProject(raws: RawRecord[]): string | undefined {
   }
   return best
 }
+
+/** 项目路径的最后一段(仓库名);没有路径时返回空串 */
+export function projectLabel(project: string | undefined): string {
+  return project?.split('/').filter(Boolean).pop() ?? ''
+}
