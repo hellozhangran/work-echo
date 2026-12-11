@@ -6,6 +6,7 @@ import {
   FINAL_MAX_TOKENS,
   LOOP_STOP_ERROR,
   NO_RESULT_ANSWER,
+  NO_RESULT_ANSWER_EN,
   markStaleRuns,
   resumeRun,
   runAgent,
@@ -61,7 +62,7 @@ describe('runAgent', () => {
     ])
     const run = await store.getRun(r.runId)
     expect(run).toMatchObject({ status: 'completed', steps: 1, inputTokens: 100, outputTokens: 20 })
-    expect(run?.promptVersion).toBe('v2')
+    expect(run?.promptVersion).toBe('v3')
     expect(await store.listSteps(r.runId)).toHaveLength(1)
     expect((await store.getChatSession(r.sessionId))?.title).toBe('在吗')
   })
@@ -208,7 +209,7 @@ describe('runAgent', () => {
       calls(same),
       answer('基于已有信息:有一条退款相关活动'),
     ])
-    const r = await runAgent({ deps: agentDeps(store, model), question: 'q' })
+    const r = await runAgent({ deps: agentDeps(store, model), question: '退款查一下' })
     expect(r).toMatchObject({ status: 'budget_exceeded', stopReason: 'loop' })
     const tools = await toolSteps(store, r.runId)
     expect(tools.map((t) => t.content)).toEqual([
@@ -279,14 +280,89 @@ describe('runAgent', () => {
     expect(r2.usage.costUsd).toBeCloseTo(0.601)
   })
 
-  it('一次工具结果都没有就超预算:不做收尾调用,返回固定提示', async () => {
-    const { model, seen } = scriptedModel([calls(['drop_table', {}])])
-    const r = await runAgent({
-      deps: agentDeps(store, model, { settings: { maxSteps: 1 } }),
-      question: 'q',
+  it('一次工具结果都没有就超预算:不做收尾调用,返回固定提示(跟随提问语言,判断不出时用中文版)', async () => {
+    const cases: [question: string, expected: string][] = [
+      ['查一下退款', NO_RESULT_ANSWER],
+      ['What did I do on refunds?', NO_RESULT_ANSWER_EN],
+      ['2026-11-12 ???', NO_RESULT_ANSWER],
+    ]
+    for (const [question, expected] of cases) {
+      const { model, seen } = scriptedModel([calls(['drop_table', {}])])
+      const r = await runAgent({
+        deps: agentDeps(store, model, { settings: { maxSteps: 1 } }),
+        question,
+      })
+      expect(r).toMatchObject({ status: 'budget_exceeded', answer: expected })
+      expect(seen).toHaveLength(1)
+    }
+    expect(NO_RESULT_ANSWER_EN).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('作答语言:系统提示按本次提问的语言给出明确指令(英文 / 中文 / 判断不出)', async () => {
+    const systemOf = async (question: string): Promise<string> => {
+      const { model, seen } = scriptedModel([answer('ok')])
+      await runAgent({ deps: agentDeps(store, model), question })
+      return seen[0]?.context.systemPrompt ?? ''
+    }
+    const en = await systemOf('What did I do on refunds last week?')
+    expect(en).toContain('The user asked in English. Write the entire answer in English.')
+    expect(en).not.toContain('本次提问的语言:中文')
+    const zh = await systemOf('上周退款做了什么')
+    expect(zh).toContain('本次提问的语言:中文')
+    expect(zh).not.toContain('The user asked in English')
+    const other = await systemOf('2026-11-12 ???')
+    expect(other).not.toContain('本次提问的语言')
+    expect(other).not.toContain('The user asked in English')
+    expect(other).toContain('用用户提问的语言回答')
+  })
+
+  it('作答语言:追问以本次提问为准,会话历史是别的语言也不管', async () => {
+    const first = scriptedModel([answer('上周修了重复退款')])
+    const r1 = await runAgent({ deps: agentDeps(store, first.model), question: '上周退款做了什么' })
+    const second = scriptedModel([answer('It was fixed with an idempotency key.')])
+    await runAgent({
+      deps: agentDeps(store, second.model),
+      question: 'How was it fixed?',
+      sessionId: r1.sessionId,
     })
-    expect(r).toMatchObject({ status: 'budget_exceeded', answer: NO_RESULT_ANSWER })
-    expect(seen).toHaveLength(1)
+    const context = second.seen[0]?.context
+    // 历史里带着上一轮的中文问答,但指令跟着这一次的英文提问
+    expect(JSON.stringify(context?.messages)).toContain('上周退款做了什么')
+    expect(context?.systemPrompt).toContain(
+      'The user asked in English. Write the entire answer in English.',
+    )
+    expect(context?.systemPrompt).not.toContain('本次提问的语言:中文')
+    // 反过来:英文会话里用中文追问
+    const third = scriptedModel([answer('用了幂等键')])
+    await runAgent({
+      deps: agentDeps(store, third.model),
+      question: '具体怎么做的?',
+      sessionId: r1.sessionId,
+    })
+    expect(third.seen[0]?.context.systemPrompt).toContain('本次提问的语言:中文')
+    expect(third.seen[0]?.context.systemPrompt).not.toContain('The user asked in English')
+  })
+
+  it('收尾作答(预算用尽):英文提问时追加的指令是英文的,并再点一次用英文作答', async () => {
+    await seedActivity(store, 'g1')
+    const run = async (question: string): Promise<string> => {
+      const { model, seen } = scriptedModel([calls(['list_projects', {}]), answer('partial')])
+      const r = await runAgent({
+        deps: agentDeps(store, model, { settings: { maxSteps: 1 } }),
+        question,
+      })
+      expect(r).toMatchObject({ status: 'budget_exceeded', stopReason: 'max_steps' })
+      expect(seen[1]?.options).toMatchObject({ toolChoice: 'none', maxTokens: FINAL_MAX_TOKENS })
+      const last = seen[1]?.context.messages.at(-1)
+      return last?.role === 'user' && typeof last.content === 'string' ? last.content : ''
+    }
+    const en = await run('Which projects did I touch?')
+    expect(en).toContain('The budget is used up')
+    expect(en).toContain('in English')
+    expect(en).not.toMatch(/[\u4e00-\u9fff]/)
+    expect(await run('我碰过哪些项目')).toContain('预算已用尽')
+    // 判断不出语言:用中文版
+    expect(await run('2026-11-12 ???')).toContain('预算已用尽')
   })
 
   it('按需提炼的用量计入运行预算', async () => {

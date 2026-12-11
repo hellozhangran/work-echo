@@ -1,11 +1,42 @@
 // 系统提示(spec 0009 §5)。措辞改动要升 PROMPT_VERSION,便于在 runs 里区分。
 // v2(spec 0015):加「关于用户的长期记忆」与「记忆的使用与保存」两节。
-// 这两节只在 memory 打开时才有(ask / serve);MCP 没有系统提示,评测关着 memory,它们的提示词文本与 v1 相同。
+// 这两节只在 memory 打开时才有(ask / serve);MCP 没有系统提示,评测关着 memory。
+// v3:「当前信息」里加一行本次提问的语言与作答语言的明确指令。系统提示、工具描述、工具结果全是中文,
+// 只靠作答规则里那句「用用户提问的语言回答」压不住,英文提问大多得到中文答案(spec 0016 的评审量出来的)。
 import { formatMemorySection } from '../memory/long-term.js'
 import type { Memory, ProjectInfo } from '../store/types.js'
 import { localDate, localDateTime, projectName } from './tools/format.js'
 
-export const PROMPT_VERSION = 'v2'
+export const PROMPT_VERSION = 'v3'
+
+/** 提问的语言:zh 中文(含中日韩文字即算)、en 英文、other 判断不出来(只有代码 / 数字 / 符号,或其他语言) */
+export type QuestionLanguage = 'zh' | 'en' | 'other'
+
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+/**
+ * 确定性地判断一条提问的语言(不调模型):
+ * - 含中日韩文字 → zh(中英混合的提问按中文算);
+ * - 否则以英文字母为主(占非空白字符的一半以上),且没有别的文字的字母(é、ж 之类)→ en;
+ * - 其余 → other:只有代码 / 数字 / 符号,或是别的语言,不下结论,交给作答规则里的通用那句。
+ */
+export function detectQuestionLanguage(question: string): QuestionLanguage {
+  if (CJK_CHAR.test(question)) return 'zh'
+  const visible = question.replace(/\s/g, '')
+  const ascii = visible.match(/[A-Za-z]/g)?.length ?? 0
+  const letters = visible.match(/\p{L}/gu)?.length ?? 0
+  return ascii > 0 && letters === ascii && ascii * 2 > visible.length ? 'en' : 'other'
+}
+
+/**
+ * 「当前信息」里关于作答语言的那一行。英文提问时这一行本身用英文写,并说明工具结果是中文、要翻译转述;
+ * other 不加(沿用作答规则里的通用规则)。
+ */
+const LANGUAGE_LINE: Record<QuestionLanguage, string | undefined> = {
+  zh: '- 本次提问的语言:中文。整个回答用中文写;引用原文、代码、专有名词保持原样。',
+  en: '- Language of this question: English. The user asked in English. Write the entire answer in English. Tool results are in Chinese — translate and paraphrase them; keep proper nouns, code and quoted originals as-is.',
+  other: undefined,
+}
 
 /** 注入的项目清单上限 */
 const MAX_PROJECTS = 15
@@ -20,6 +51,8 @@ export interface PromptInput {
   projects: ProjectInfo[]
   /** 已压缩的早期对话摘要 */
   sessionSummary?: string | undefined
+  /** 本次提问的语言(追问时也只看本次提问,不看会话历史);不给按 other 处理 */
+  language?: QuestionLanguage | undefined
   /**
    * 长期记忆,按更新时间倒序。给了(哪怕是空数组)表示 memory 打开:注入记忆清单与保存准则;
    * 不给表示关闭:这两节都没有,提示词里也不提写操作工具
@@ -35,15 +68,16 @@ const MEMORY_RULES = `## 记忆的使用与保存
 - 先把用户的问题答完,再提出保存:在同一条消息里先写回答的文字,再调用工具。保存与删除都由你直接调用工具来提出,系统会把请求交给用户确认,不要自己用文字再问一遍「要不要」。调用的时候它还没有生效:只说你想记下(或删掉)什么,不要写「记下来了」「已记住」「已删除」这类话,结果回给你之后再如实告诉用户。被拒绝后不要再提同一条,接着把话说完即可。
 - [mem:短id] 只是记忆的编号,不是活动引用,不要当作 [[act:短id]] 来标注来源。`
 
-/** 组装系统提示:角色、时间与数据范围、检索策略、作答规则;memory 打开时加长期记忆与保存准则 */
+/** 组装系统提示:角色、时间与数据范围(含本次作答语言)、检索策略、作答规则;memory 打开时加长期记忆与保存准则 */
 export function buildSystemPrompt(input: PromptInput): string {
+  const languageLine = LANGUAGE_LINE[input.language ?? 'other']
   const projects = input.projects
     .slice(0, MAX_PROJECTS)
     .map((p) => `- ${projectName(p.project)}(${p.project},最近 ${localDate(p.lastActivityAt)})`)
   const sections = [
     '你是用户本人的开发工作记忆助手。数据来自用户的 Claude Code / Codex 会话,已被提炼成一条条「活动」(标题、概要、经过、标签、项目、时间)。你通过工具检索这些活动,回答用户「我做过什么、怎么做的」之类的问题。',
     `## 当前信息
-- 今天:${localDate(input.now)}(星期${WEEKDAYS[input.now.getDay()]})
+- 今天:${localDate(input.now)}(星期${WEEKDAYS[input.now.getDay()]})${languageLine !== undefined ? `\n${languageLine}` : ''}
 - 数据更新到:${input.dataUpdatedAt !== undefined ? localDateTime(input.dataUpdatedAt) : '暂无数据'}
 - 最近活跃的项目:
 ${projects.length > 0 ? projects.join('\n') : '- (暂无)'}`,

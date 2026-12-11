@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { PROMPT_VERSION, buildSystemPrompt } from '../../src/agent/prompt.js'
+import {
+  PROMPT_VERSION,
+  buildSystemPrompt,
+  detectQuestionLanguage,
+} from '../../src/agent/prompt.js'
 import type { Memory } from '../../src/store/types.js'
 
 const NOW = new Date('2026-07-23T09:00:00')
@@ -18,8 +22,39 @@ const memory = (shortId: string, content: string): Memory => ({
 })
 
 describe('系统提示', () => {
-  it('提示词版本已升到 v2(加了长期记忆)', () => {
-    expect(PROMPT_VERSION).toBe('v2')
+  it('提示词版本已升到 v3(加了作答语言的明确指令)', () => {
+    expect(PROMPT_VERSION).toBe('v3')
+  })
+
+  it('英文提问:「当前信息」里有一行英文指令——整个回答用英文,工具结果是中文要翻译转述;通用规则仍在', () => {
+    const prompt = buildSystemPrompt({ ...base, language: 'en' })
+    expect(prompt).toContain('The user asked in English. Write the entire answer in English.')
+    expect(prompt).toContain('Tool results are in Chinese — translate and paraphrase them')
+    expect(prompt).toContain('keep proper nouns, code and quoted originals as-is')
+    // 放在「当前信息」一节里、今天日期的下一行
+    expect(prompt).toContain('- 今天:2026-07-23(星期四)\n- Language of this question: English.')
+    expect(prompt.indexOf('The user asked in English')).toBeLessThan(prompt.indexOf('## 检索策略'))
+    expect(prompt).toContain('用用户提问的语言回答')
+    expect(prompt).not.toContain('本次提问的语言:中文')
+  })
+
+  it('中文提问:对应的一句中文指令', () => {
+    const prompt = buildSystemPrompt({ ...base, language: 'zh' })
+    expect(prompt).toContain('- 本次提问的语言:中文。整个回答用中文写')
+    expect(prompt).not.toContain('The user asked in English')
+    expect(prompt).toContain('用用户提问的语言回答')
+  })
+
+  it('判断不出语言(other 或不给):不加这一行,只有原来的通用规则', () => {
+    for (const prompt of [
+      buildSystemPrompt({ ...base, language: 'other' }),
+      buildSystemPrompt(base),
+    ]) {
+      expect(prompt).not.toContain('本次提问的语言')
+      expect(prompt).not.toContain('Language of this question')
+      expect(prompt).toContain('用用户提问的语言回答')
+      expect(prompt).toContain('- 今天:2026-07-23(星期四)\n- 数据更新到:')
+    }
   })
 
   it('memory 关闭(不给 memories):没有记忆一节,也不提 save_memory / delete_memory', () => {
@@ -76,5 +111,41 @@ describe('系统提示', () => {
   it('会话摘要一节仍排在最后', () => {
     const prompt = buildSystemPrompt({ ...base, memories: [], sessionSummary: '早前聊了退款' })
     expect(prompt.trimEnd().endsWith('早前聊了退款')).toBe(true)
+  })
+})
+
+describe('detectQuestionLanguage', () => {
+  it('中文', () => {
+    expect(detectQuestionLanguage('上周我在计费上做了什么?')).toBe('zh')
+    expect(detectQuestionLanguage('在吗')).toBe('zh')
+  })
+
+  it('英文', () => {
+    expect(detectQuestionLanguage('What did I do on billing last week?')).toBe('en')
+    expect(detectQuestionLanguage('Did I ever work on a GraphQL gateway in 2026?')).toBe('en')
+    expect(detectQuestionLanguage('  why\n')).toBe('en')
+  })
+
+  it('中英混合:含中日韩文字就算中文', () => {
+    expect(detectQuestionLanguage('next-intl 的迁移是怎么做的')).toBe('zh')
+    expect(detectQuestionLanguage('How did I fix the 重复退款 bug in tallybrook?')).toBe('zh')
+    expect(detectQuestionLanguage('webhook の署名検証')).toBe('zh')
+    expect(detectQuestionLanguage('결제 webhook')).toBe('zh')
+  })
+
+  it('只有代码 / 数字 / 符号:判断不出来', () => {
+    expect(detectQuestionLanguage('')).toBe('other')
+    expect(detectQuestionLanguage('   ')).toBe('other')
+    expect(detectQuestionLanguage('2026-11-12')).toBe('other')
+    expect(detectQuestionLanguage('???')).toBe('other')
+    expect(detectQuestionLanguage('x = a[0] + 1; // => {}')).toBe('other')
+    expect(detectQuestionLanguage('#1234 @ 10:30')).toBe('other')
+  })
+
+  it('带别的文字的字母(不是英文):不下结论', () => {
+    expect(detectQuestionLanguage("Qu'est-ce que j'ai fait hier sur la facturation ? Résumé")).toBe(
+      'other',
+    )
+    expect(detectQuestionLanguage('Что я делал вчера?')).toBe('other')
   })
 })

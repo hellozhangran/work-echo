@@ -27,7 +27,12 @@ import type {
 } from '../store/types.js'
 import { checkCitations } from './citations.js'
 import type { AgentEvent, ApprovalOutcome, PendingApproval, RunUsage } from './events.js'
-import { PROMPT_VERSION, buildSystemPrompt } from './prompt.js'
+import {
+  PROMPT_VERSION,
+  type QuestionLanguage,
+  buildSystemPrompt,
+  detectQuestionLanguage,
+} from './prompt.js'
 import {
   type GroupRefiner,
   type ToolContext,
@@ -51,10 +56,20 @@ export const MAX_APPROVALS_PER_RUN = 2
 export const DUPLICATE_CALL_ERROR = '相同调用已执行过,请换参数或直接作答'
 export const LOOP_STOP_ERROR = '相同调用已重复 3 次,停止执行工具'
 const SKIPPED_ERROR = '已停止执行工具(检测到重复调用)'
-const FINAL_INSTRUCTION =
+/** 收尾作答时追加的指令;英文提问用英文版(并再点一次作答语言),判断不出语言的用中文版 */
+const FINAL_INSTRUCTION_ZH =
   '预算已用尽,不能再调用工具。请只基于上面已获得的信息直接作答,并明确说明哪些部分没有查完、答案可能不完整。'
+const FINAL_INSTRUCTION: Record<QuestionLanguage, string> = {
+  zh: FINAL_INSTRUCTION_ZH,
+  en: 'The budget is used up and no more tool calls are allowed. Answer directly, in English, using only the information obtained above, and state clearly which parts were not fully checked and that the answer may be incomplete.',
+  other: FINAL_INSTRUCTION_ZH,
+}
+/** 一次工具结果都没有就超预算时的固定答案(中文版;判断不出提问语言时也用它) */
 export const NO_RESULT_ANSWER =
   '本次提问在拿到任何检索结果之前就达到了预算上限,没有可依据的信息作答。请缩小问题范围后重试。'
+/** 同上,英文提问用 */
+export const NO_RESULT_ANSWER_EN =
+  'This question reached the budget limit before any search results came back, so there is nothing to base an answer on. Please narrow the question and try again.'
 const TRUNCATED_NOTE = '\n\n(输出达到长度上限,答案被截断)'
 export const APPROVAL_LIMIT_ERROR = `本次运行的确认次数已用完(最多 ${MAX_APPROVALS_PER_RUN} 次),不能再请求用户确认,请直接作答`
 const APPROVAL_REUSED_ERROR = '这次工具调用的 id 与已处理过的确认请求重复,无法再次请求确认'
@@ -229,6 +244,8 @@ interface Runtime {
   registry: ToolRegistry
   toolCtx: ToolContext
   systemPrompt: string
+  /** 本次提问的语言:决定系统提示里的作答语言指令、收尾指令与固定提示用哪种语言 */
+  language: QuestionLanguage
   history: Message[]
 }
 
@@ -284,8 +301,11 @@ async function createRuntime(state: RunState, opts: RunOptions): Promise<Runtime
   const now = deps.now ?? (() => new Date())
   const session = await deps.store.getChatSession(state.sessionId)
   const history = await loadHistory(deps.store, state.sessionId, state.runId)
+  // 作答语言只看本次提问(追问时会话历史是别的语言也不管);恢复运行时提问不变,判断结果也不变
+  const language = detectQuestionLanguage(state.question)
   const systemPrompt = buildSystemPrompt({
     now: now(),
+    language,
     dataUpdatedAt: await deps.store.latestRawTimestamp(),
     projects: await deps.store.listProjects(),
     sessionSummary: session?.summary,
@@ -308,6 +328,7 @@ async function createRuntime(state: RunState, opts: RunOptions): Promise<Runtime
       sessionId: state.sessionId,
     },
     systemPrompt,
+    language,
     history: historyMessages(history.runs, deps.model),
   }
 }
@@ -796,10 +817,16 @@ async function complete(
   }
 }
 
-/** 收尾作答:不再允许工具,追加指令让模型基于已有信息作答;一次工具结果都没有时直接返回固定提示 */
+/**
+ * 收尾作答:不再允许工具,追加指令让模型基于已有信息作答;一次工具结果都没有时直接返回固定提示。
+ * 指令与固定提示都跟随提问语言(英文提问用英文版,其余用中文版)。
+ */
 async function finalize(rt: Runtime, state: RunState, reason: RunStopReason): Promise<RunResult> {
-  if (state.toolResults === 0) return complete(rt, state, NO_RESULT_ANSWER, reason)
-  const context = buildContext(rt, state, [userMessage(FINAL_INSTRUCTION, rt.now())])
+  if (state.toolResults === 0) {
+    const fixed = rt.language === 'en' ? NO_RESULT_ANSWER_EN : NO_RESULT_ANSWER
+    return complete(rt, state, fixed, reason)
+  }
+  const context = buildContext(rt, state, [userMessage(FINAL_INSTRUCTION[rt.language], rt.now())])
   const { msg, durationMs } = await callModel(rt, state, context, {
     maxTokens: FINAL_MAX_TOKENS,
     toolChoice: 'none',
