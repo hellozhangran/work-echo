@@ -29,14 +29,17 @@ export async function runCollect(
     io.log(`[${collector.source}] 采集中…`)
     let sourceScanned = 0
     let sourceInserted = 0
-    for await (const record of collector.collect(
+    const files = await collector.listFiles(
       opts.since !== undefined ? { since: opts.since } : undefined,
-    )) {
-      sourceScanned += 1
-      const result = await store.saveRaw(record)
-      if (result === 'inserted') sourceInserted += 1
-      if (sourceScanned % COLLECT_PROGRESS_EVERY === 0) {
-        io.log(`[${collector.source}] 已扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条…`)
+    )
+    for (const file of files) {
+      for await (const record of collector.collectFile(file.path)) {
+        sourceScanned += 1
+        const result = await store.saveRaw(record)
+        if (result === 'inserted') sourceInserted += 1
+        if (sourceScanned % COLLECT_PROGRESS_EVERY === 0) {
+          io.log(`[${collector.source}] 已扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条…`)
+        }
       }
     }
     io.log(`[${collector.source}] 完成:扫描 ${sourceScanned} 条,新增 ${sourceInserted} 条`)
@@ -80,7 +83,7 @@ export async function runRefine(
   for (const group of pending) {
     try {
       const raws = await store.getGroupRaws(group.source, group.groupId)
-      const acts = await refiner.refine(raws)
+      const { activities: acts } = await refiner.refine(raws)
       await store.replaceGroupActivities(group.source, group.groupId, group.currentHash, acts)
       groups += 1
       activities += acts.length

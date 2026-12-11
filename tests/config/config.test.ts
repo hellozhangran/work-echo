@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadConfig, loadDotEnv, loadLlmSettings } from '../../src/config/index.js'
+import {
+  DEFAULT_INGEST,
+  loadConfig,
+  loadDotEnv,
+  loadIngestSettings,
+  loadLlmSettings,
+} from '../../src/config/index.js'
 
 describe('loadConfig', () => {
   it('默认数据目录 ~/.wecho', () => {
@@ -81,5 +87,39 @@ describe('loadLlmSettings / config.json', () => {
     expect(loadLlmSettings(file)).toEqual({})
     writeFileSync(file, '{oops')
     expect(() => loadLlmSettings(file)).toThrow('不是合法 JSON')
+  })
+})
+
+describe('loadIngestSettings', () => {
+  let dir: string | undefined
+
+  afterEach(() => {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('未配置取默认值;部分覆盖;非法值报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    const file = join(dir, 'config.json')
+    expect(loadIngestSettings(file)).toEqual(DEFAULT_INGEST)
+    expect(DEFAULT_INGEST).toEqual({
+      setupDays: 90,
+      refineDays: 7,
+      settleMinutes: 30,
+      concurrency: 3,
+      backfillDailyTokens: 500_000,
+    })
+
+    writeFileSync(file, JSON.stringify({ ingest: { settleMinutes: 1, backfillDailyTokens: 0 } }))
+    expect(loadIngestSettings(file)).toEqual({
+      ...DEFAULT_INGEST,
+      settleMinutes: 1,
+      backfillDailyTokens: 0,
+    })
+    expect(loadConfig({ WECHO_DATA_DIR: dir }).ingest.settleMinutes).toBe(1)
+
+    writeFileSync(file, JSON.stringify({ ingest: { concurrency: 0 } }))
+    expect(() => loadIngestSettings(file)).toThrow('ingest.concurrency')
+    writeFileSync(file, JSON.stringify({ ingest: { refineDays: '7' } }))
+    expect(() => loadIngestSettings(file)).toThrow('ingest.refineDays')
   })
 })

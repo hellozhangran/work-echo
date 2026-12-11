@@ -29,7 +29,11 @@ function makeRaw(sourceId: string, content: string): RawRecord {
 function fakeCollector(records: RawRecord[]): Collector {
   return {
     source: 'claude',
-    async *collect() {
+    root: '/fake',
+    async listFiles() {
+      return [{ path: '/fake/a.jsonl', size: 1, mtimeMs: 1 }]
+    },
+    async *collectFile() {
       yield* records
     },
   }

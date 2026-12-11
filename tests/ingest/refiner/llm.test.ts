@@ -1,7 +1,11 @@
 import type { AssistantMessage, Context } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vitest'
 import { makeRawRecord } from '../../../src/core/normalize.js'
-import { buildGroupInput, createLlmRefiner } from '../../../src/ingest/refiner/llm.js'
+import {
+  buildGroupInput,
+  createLlmRefiner,
+  estimateGroupInputChars,
+} from '../../../src/ingest/refiner/llm.js'
 import type { CompleteOptions, LlmModel, ProviderName } from '../../../src/llm/index.js'
 
 function makeRaw(turn: number, content: string) {
@@ -79,7 +83,7 @@ describe('createLlmRefiner', () => {
         { title: '请教 css 权重', summary: 's2', type: 'research', tags: [], turns: [2] },
       ]),
     )
-    const acts = await createLlmRefiner({ model }).refine(raws)
+    const { activities: acts } = await createLlmRefiner({ model }).refine(raws)
 
     expect(acts).toHaveLength(2)
     expect(acts[0]?.id).toBe('act:claude:s1:0')
@@ -100,7 +104,7 @@ describe('createLlmRefiner', () => {
         { summary: '没有标题,应被跳过', type: 'chat', tags: [], turns: [1] },
       ]),
     )
-    const acts = await createLlmRefiner({ model }).refine(raws)
+    const { activities: acts } = await createLlmRefiner({ model }).refine(raws)
     expect(acts).toHaveLength(1)
     expect(acts[0]?.rawIds).toEqual(raws.map((r) => r.id))
   })
@@ -113,7 +117,9 @@ describe('createLlmRefiner', () => {
       tags: ['a', 'b', 'c', 'd'],
       turns: [1],
     }))
-    const acts = await createLlmRefiner({ model: fakeModel(toolResponse(many)).model }).refine(raws)
+    const { activities: acts } = await createLlmRefiner({
+      model: fakeModel(toolResponse(many)).model,
+    }).refine(raws)
     expect(acts).toHaveLength(5)
     expect(acts[0]?.tags).toEqual(['a', 'b', 'c'])
   })
@@ -122,7 +128,9 @@ describe('createLlmRefiner', () => {
     const textOk = textResponse(
       '{"activities":[{"title":"t","summary":"s","type":"other","tags":[],"turns":[1]}]}',
     )
-    const acts = await createLlmRefiner({ model: fakeModel(textOk).model }).refine(raws)
+    const { activities: acts } = await createLlmRefiner({ model: fakeModel(textOk).model }).refine(
+      raws,
+    )
     expect(acts[0]?.title).toBe('t')
 
     const bad = textResponse('抱歉做不到')
@@ -140,11 +148,29 @@ describe('createLlmRefiner', () => {
       'deepseek',
       'deepseek-v4-flash',
     )
-    expect(await createLlmRefiner({ model }).refine([])).toEqual([])
+    expect(await createLlmRefiner({ model }).refine([])).toEqual({ activities: [] })
     expect(calls).toHaveLength(0)
 
-    const acts = await createLlmRefiner({ model }).refine(raws)
+    const { activities: acts } = await createLlmRefiner({ model }).refine(raws)
     expect(acts[0]?.refinedBy).toBe('llm:deepseek/deepseek-v4-flash')
+  })
+})
+
+describe('usage 记账', () => {
+  it('返回本次用量:输入含缓存读写,费用取 cost.total', async () => {
+    const response = toolResponse([
+      { title: 't', summary: 's', type: 'chat', tags: [], turns: [1] },
+    ])
+    response.usage = {
+      input: 1000,
+      output: 200,
+      cacheRead: 50,
+      cacheWrite: 10,
+      totalTokens: 1260,
+      cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.002 },
+    }
+    const { usage } = await createLlmRefiner({ model: fakeModel(response).model }).refine(raws)
+    expect(usage).toEqual({ inputTokens: 1060, outputTokens: 200, costUsd: 0.002 })
   })
 })
 
@@ -155,5 +181,9 @@ describe('buildGroupInput', () => {
     expect(input).toContain('#2')
     expect(input).toContain('截断')
     expect(input.length).toBeLessThan(2000)
+  })
+
+  it('estimateGroupInputChars 与实际输入同口径', () => {
+    expect(estimateGroupInputChars(raws)).toBe(buildGroupInput(raws).length)
   })
 })

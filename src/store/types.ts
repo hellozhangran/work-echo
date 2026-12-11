@@ -1,6 +1,6 @@
 // 存储契约。SQLite:raw_records + activities 两层,另有采集游标 / 用量 / jobs / meta(spec 0007)。
 // 提炼按组进行,见 ADR 0003。
-import type { Activity, RawRecord, Source } from '../core/types.js'
+import type { Activity, RawRecord, Source, TokenUsage } from '../core/types.js'
 
 export interface ListQuery {
   /** YYYY-MM-DD */
@@ -47,12 +47,8 @@ export interface GroupState {
 /** LLM 用量用途:recent 近期提炼 / backfill 补历史 */
 export type UsagePurpose = 'recent' | 'backfill'
 
-/** 一段 LLM 用量 */
-export interface Usage {
-  inputTokens: number
-  outputTokens: number
-  costUsd: number
-}
+/** 一段 LLM 用量(同 core 的 TokenUsage) */
+export type Usage = TokenUsage
 
 export type JobKind = 'setup' | 'collect' | 'refine' | 'backfill'
 export type JobStatus = 'running' | 'completed' | 'failed' | 'interrupted'

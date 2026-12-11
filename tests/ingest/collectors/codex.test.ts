@@ -5,10 +5,13 @@ import { createCodexCollector } from '../../../src/ingest/collectors/codex.js'
 
 const FIXTURE_ROOT = fileURLToPath(new URL('../fixtures/codex', import.meta.url))
 
+/** 列文件 + 逐个解析,汇总全部记录 */
 async function collectAll(): Promise<RawRecord[]> {
   const collector = createCodexCollector(FIXTURE_ROOT)
   const records: RawRecord[] = []
-  for await (const r of collector.collect()) records.push(r)
+  for (const file of await collector.listFiles()) {
+    for await (const r of collector.collectFile(file.path)) records.push(r)
+  }
   return records
 }
 
@@ -40,10 +43,10 @@ describe('createCodexCollector', () => {
     expect(call?.arguments).toBeUndefined()
   })
 
-  it('目录不存在时静默返回空', async () => {
-    const collector = createCodexCollector('/nonexistent/path')
-    const records: RawRecord[] = []
-    for await (const r of collector.collect()) records.push(r)
-    expect(records).toEqual([])
+  it('listFiles:since 按 mtime 过滤;目录不存在时静默返回空', async () => {
+    const collector = createCodexCollector(FIXTURE_ROOT)
+    expect(await collector.listFiles()).toHaveLength(1)
+    expect(await collector.listFiles({ since: new Date(Date.now() + 60_000) })).toEqual([])
+    expect(await createCodexCollector('/nonexistent/path').listFiles()).toEqual([])
   })
 })

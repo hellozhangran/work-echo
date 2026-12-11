@@ -6,7 +6,7 @@ import { clip, truncate } from '../../core/normalize.js'
 import type { Activity, ActivityType, RawRecord } from '../../core/types.js'
 import type { LlmModel } from '../../llm/index.js'
 import { groupActivityId, majorityProject } from './group.js'
-import type { Refiner } from './types.js'
+import type { RefineOutput, Refiner } from './types.js'
 
 /** 单轮送 LLM 的上限(字符)。detail 要求不漏关键信息,给足输入 */
 const MAX_TURN_CHARS = 1_500
@@ -70,6 +70,11 @@ export function buildGroupInput(raws: RawRecord[]): string {
     return `#${i + 1} [${pad(t.getHours())}:${pad(t.getMinutes())}]\n${truncate(r.content, MAX_TURN_CHARS)}`
   })
   return truncate(turns.join('\n\n'), MAX_LLM_INPUT_CHARS)
+}
+
+/** 组送 LLM 的输入字符数(与实际提炼同口径),供成本预估 */
+export function estimateGroupInputChars(raws: RawRecord[]): number {
+  return buildGroupInput(raws).length
 }
 
 interface ParsedActivity {
@@ -138,9 +143,9 @@ export function createLlmRefiner(options: LlmRefinerOptions): Refiner {
   const refinedBy = `llm:${model.provider}/${model.id}`
   return {
     id: refinedBy,
-    async refine(raws: RawRecord[]): Promise<Activity[]> {
+    async refine(raws: RawRecord[]): Promise<RefineOutput> {
       const first = raws[0]
-      if (first === undefined) return []
+      if (first === undefined) return { activities: [] }
       const context = {
         systemPrompt: SYSTEM_PROMPT,
         messages: [
@@ -152,7 +157,13 @@ export function createLlmRefiner(options: LlmRefinerOptions): Refiner {
       const reply = await model.complete(context, { forceTool: REPORT_TOOL.name })
       const parsed = parseActivities(reply)
       const now = new Date()
-      return parsed.map((p, n) => {
+      // 用量记账:输入含缓存读写,费用取 pi-ai 按模型单价算好的 total
+      const usage = {
+        inputTokens: reply.usage.input + reply.usage.cacheRead + reply.usage.cacheWrite,
+        outputTokens: reply.usage.output,
+        costUsd: reply.usage.cost.total,
+      }
+      const activities = parsed.map((p, n): Activity => {
         // turns 从 1 开始,映射回组内 raw;非法序号丢弃
         const members = p.turns
           .map((t) => raws[t - 1])
@@ -173,6 +184,7 @@ export function createLlmRefiner(options: LlmRefinerOptions): Refiner {
           refinedAt: now,
         }
       })
+      return { activities, usage }
     },
   }
 }

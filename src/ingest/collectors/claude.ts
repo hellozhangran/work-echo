@@ -7,7 +7,7 @@ import { basename, join } from 'node:path'
 import { makeRawRecord, truncate } from '../../core/normalize.js'
 import type { RawRecord } from '../../core/types.js'
 import { readJsonLines } from './jsonl.js'
-import type { CollectOptions, Collector } from './types.js'
+import type { CollectOptions, Collector, SourceFile } from './types.js'
 
 /** 单条 content 上限(字符),提炼时还会进一步截断 */
 const MAX_CONTENT_CHARS = 50_000
@@ -110,6 +110,7 @@ function turnToRecord(turn: Turn, sessionId: string, file: string): RawRecord {
   })
 }
 
+/** 解析一个 session 文件:按 user 轮次切分产出 RawRecord */
 async function* collectFile(file: string): AsyncGenerator<RawRecord> {
   const sessionId = basename(file, '.jsonl')
   let turn: Turn | undefined
@@ -150,35 +151,37 @@ async function* collectFile(file: string): AsyncGenerator<RawRecord> {
 
 /**
  * 创建 Claude 采集器。root 可注入(测试用 fixtures 目录)。
- * since 按文件 mtime 过滤(粗粒度增量),精确去重交给 store 的 (source, sourceId)。
+ * listFiles 的 since 按文件 mtime 过滤(粗粒度增量),精确去重交给 store 的 (source, sourceId)。
  */
 export function createClaudeCollector(root = join(homedir(), '.claude', 'projects')): Collector {
   return {
     source: 'claude',
-    async *collect(opts?: CollectOptions): AsyncIterable<RawRecord> {
+    root,
+    async listFiles(opts?: CollectOptions): Promise<SourceFile[]> {
       let projectDirs: string[] = []
       try {
         const entries = await readdir(root, { withFileTypes: true })
         projectDirs = entries.filter((e) => e.isDirectory()).map((e) => join(root, e.name))
       } catch {
-        return // 本机没有 Claude 数据目录
+        return [] // 本机没有 Claude 数据目录
       }
+      const files: SourceFile[] = []
       for (const dir of projectDirs) {
-        let files: string[] = []
+        let names: string[] = []
         try {
-          files = (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))
+          names = (await readdir(dir)).filter((f) => f.endsWith('.jsonl'))
         } catch {
           continue
         }
-        for (const name of files) {
-          const file = join(dir, name)
-          if (opts?.since !== undefined) {
-            const info = await stat(file)
-            if (info.mtime <= opts.since) continue
-          }
-          yield* collectFile(file)
+        for (const name of names) {
+          const path = join(dir, name)
+          const info = await stat(path)
+          if (opts?.since !== undefined && info.mtimeMs <= opts.since.getTime()) continue
+          files.push({ path, size: info.size, mtimeMs: info.mtimeMs })
         }
       }
+      return files
     },
+    collectFile,
   }
 }

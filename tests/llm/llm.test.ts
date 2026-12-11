@@ -131,6 +131,12 @@ describe('createLlmModel / getLlmModel', () => {
     }
   })
 
+  it('cost 取模型目录单价(美元/百万 token)', () => {
+    const m = createLlmModel({ provider: 'anthropic', model: 'claude-haiku-4-5' })
+    expect(m.cost?.input).toBeGreaterThan(0)
+    expect(m.cost?.output).toBeGreaterThan(m.cost?.input ?? 0)
+  })
+
   it('未知模型 id 报错', () => {
     expect(() => createLlmModel({ provider: 'anthropic', model: 'no-such-model' })).toThrow(
       '未知模型',

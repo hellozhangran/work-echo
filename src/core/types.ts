@@ -52,3 +52,10 @@ export interface Activity {
   refinedBy: string
   refinedAt: Date
 }
+
+/** 一次或一段 LLM 调用的用量,供预算记账(提炼器产出、存储累加) */
+export interface TokenUsage {
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+}

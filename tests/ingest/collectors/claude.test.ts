@@ -5,11 +5,12 @@ import { createClaudeCollector } from '../../../src/ingest/collectors/claude.js'
 
 const FIXTURE_ROOT = fileURLToPath(new URL('../fixtures/claude', import.meta.url))
 
+/** 列文件 + 逐个解析,汇总全部记录 */
 async function collectAll(since?: Date): Promise<RawRecord[]> {
   const collector = createClaudeCollector(FIXTURE_ROOT)
   const records: RawRecord[] = []
-  for await (const r of collector.collect(since !== undefined ? { since } : undefined)) {
-    records.push(r)
+  for (const file of await collector.listFiles(since !== undefined ? { since } : undefined)) {
+    for await (const r of collector.collectFile(file.path)) records.push(r)
   }
   return records
 }
@@ -61,10 +62,12 @@ describe('createClaudeCollector', () => {
     expect(await collectAll(future)).toEqual([])
   })
 
-  it('目录不存在时静默返回空', async () => {
-    const collector = createClaudeCollector('/nonexistent/path')
-    const records: RawRecord[] = []
-    for await (const r of collector.collect()) records.push(r)
-    expect(records).toEqual([])
+  it('listFiles 返回 size 与 mtime;目录不存在时静默返回空', async () => {
+    const [file] = await createClaudeCollector(FIXTURE_ROOT).listFiles()
+    expect(file?.path).toContain('11111111-2222-3333-4444-555555555555.jsonl')
+    expect(file?.size).toBeGreaterThan(0)
+    expect(file?.mtimeMs).toBeGreaterThan(0)
+    expect(createClaudeCollector(FIXTURE_ROOT).root).toBe(FIXTURE_ROOT)
+    expect(await createClaudeCollector('/nonexistent/path').listFiles()).toEqual([])
   })
 })

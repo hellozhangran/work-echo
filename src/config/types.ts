@@ -16,9 +16,25 @@ export interface LlmSettings {
   batch?: string
 }
 
+/** config.json 的 ingest 段(spec 0007 §8),均有默认值 */
+export interface IngestSettings {
+  /** setup 回溯 raw 的天数(按文件 mtime 粗筛),默认 90 */
+  setupDays: number
+  /** recent 档天数,默认 7 */
+  refineDays: number
+  /** 静置时长(分钟),默认 30 */
+  settleMinutes: number
+  /** LLM 提炼并发,默认 3 */
+  concurrency: number
+  /** 补历史每日 token 预算,0 关闭,默认 500000 */
+  backfillDailyTokens: number
+}
+
 export interface EchoConfig {
   paths: EchoPaths
   logLevel: LogLevel
   /** LLM 分档配置(来自 config.json,未配则为空对象) */
   llm: LlmSettings
+  /** ingest 参数(来自 config.json,未配取默认值) */
+  ingest: IngestSettings
 }

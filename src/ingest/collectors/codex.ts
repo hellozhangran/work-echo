@@ -8,7 +8,7 @@ import { basename, join } from 'node:path'
 import { makeRawRecord, truncate } from '../../core/normalize.js'
 import type { RawRecord } from '../../core/types.js'
 import { readJsonLines } from './jsonl.js'
-import type { CollectOptions, Collector } from './types.js'
+import type { CollectOptions, Collector, SourceFile } from './types.js'
 
 const MAX_CONTENT_CHARS = 50_000
 
@@ -54,6 +54,7 @@ function turnToRecord(
   })
 }
 
+/** 解析一个 rollout 文件:首行 session_meta 给出 id 与 cwd,按 user_message 切轮次 */
 async function* collectFile(file: string): AsyncGenerator<RawRecord> {
   let sessionId = basename(file, '.jsonl')
   let cwd: string | undefined
@@ -99,26 +100,29 @@ async function* collectFile(file: string): AsyncGenerator<RawRecord> {
   if (turn !== undefined) yield turnToRecord(turn, sessionId, cwd, file)
 }
 
-/** 创建 Codex 采集器。root 可注入(测试用 fixtures 目录)。 */
+/** 创建 Codex 采集器。root 可注入(测试用 fixtures 目录);since 按文件 mtime 过滤。 */
 export function createCodexCollector(root = join(homedir(), '.codex', 'sessions')): Collector {
   return {
     source: 'codex',
-    async *collect(opts?: CollectOptions): AsyncIterable<RawRecord> {
-      let files: string[] = []
+    root,
+    async listFiles(opts?: CollectOptions): Promise<SourceFile[]> {
+      let names: string[] = []
       try {
         // 目录结构 YYYY/MM/DD/*.jsonl,直接递归列出
         const entries = await readdir(root, { recursive: true })
-        files = entries.filter((f) => f.endsWith('.jsonl')).map((f) => join(root, f))
+        names = entries.filter((f) => f.endsWith('.jsonl'))
       } catch {
-        return // 本机没有 Codex 数据目录
+        return [] // 本机没有 Codex 数据目录
       }
-      for (const file of files) {
-        if (opts?.since !== undefined) {
-          const info = await stat(file)
-          if (info.mtime <= opts.since) continue
-        }
-        yield* collectFile(file)
+      const files: SourceFile[] = []
+      for (const name of names) {
+        const path = join(root, name)
+        const info = await stat(path)
+        if (opts?.since !== undefined && info.mtimeMs <= opts.since.getTime()) continue
+        files.push({ path, size: info.size, mtimeMs: info.mtimeMs })
       }
+      return files
     },
+    collectFile,
   }
 }

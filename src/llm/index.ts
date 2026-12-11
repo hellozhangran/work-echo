@@ -41,10 +41,18 @@ export interface CompleteOptions {
   forceTool?: string
 }
 
+/** 模型单价:美元 / 每百万 token */
+export interface ModelPrice {
+  input: number
+  output: number
+}
+
 /** 可调用的模型:屏蔽 pi-ai 的 provider 装配与各家 toolChoice 差异 */
 export interface LlmModel {
   readonly provider: ProviderName
   readonly id: string
+  /** 单价(取 pi-ai 模型目录);目录里没有单价时为 undefined,预估只显示 token */
+  readonly cost?: ModelPrice | undefined
   complete(context: Context, options?: CompleteOptions): Promise<AssistantMessage>
 }
 
@@ -135,9 +143,15 @@ export function createLlmModel(choice: ModelChoice): LlmModel {
   models.setProvider(entry.factory())
   const model = models.getModel(choice.provider, choice.model)
   if (model === undefined) throw new Error(`未知模型: ${choice.provider}/${choice.model}`)
+  // 目录里单价全为 0 视为未知
+  const cost =
+    model.cost.input > 0 || model.cost.output > 0
+      ? { input: model.cost.input, output: model.cost.output }
+      : undefined
   return {
     provider: choice.provider,
     id: choice.model,
+    cost,
     complete(context, options = {}) {
       const toolChoice =
         options.forceTool !== undefined ? entry.forceTool(options.forceTool) : undefined
