@@ -138,7 +138,9 @@ describe('renderMarkdown', () => {
     expect(md).toContain('| 完成率 | 50.0% |')
     expect(md).toContain('| 非法引用率 | 50.0% |')
     expect(md).toContain('| 引用召回率 | 100.0% |')
-    expect(md).toContain('| 反例通过率 | 100.0% |')
+    // 反例 e2 预算用尽:没有引用(零引用率 100%),但没完成所以不通过
+    expect(md).toContain('| 反例通过率 | 0.0% |')
+    expect(md).toContain('| 反例零引用率(仅参考) | 100.0% |')
     expect(md).toContain('| 平均输入 / 输出 token | 12,345 / 678 |')
     expect(md).toContain('| 总费用 | $0.0246 |')
     expect(md).toContain('累计费用达到上限,以下 1 条没有运行:e3')
@@ -182,6 +184,7 @@ describe('renderMarkdown', () => {
     expect(md).not.toContain('## 检索')
     expect(md).not.toContain('没有运行')
     expect(md).toContain('| 反例通过率 | - |')
+    expect(md).toContain('| 反例零引用率(仅参考) | - |')
   })
 })
 

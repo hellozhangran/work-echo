@@ -153,7 +153,6 @@ describe('casePassed', () => {
   const positive: PassInput = {
     type: 'topic',
     status: 'completed',
-    citations: 2,
     invalidCitations: 0,
     citationRecall: 0.5,
     factCoverage: 0.5,
@@ -172,17 +171,20 @@ describe('casePassed', () => {
     expect(casePassed({ ...positive, factCoverage: undefined })).toBe(true)
   })
 
-  it('反例:完成且没有任何引用', () => {
+  it('反例:完成、无非法引用、答案说了「没查到」(事实覆盖率 ≥ 0.5);有没有引用不参与判定', () => {
     const negative: PassInput = {
       type: 'negative',
       status: 'completed',
-      citations: 0,
       invalidCitations: 0,
       citationRecall: undefined,
-      factCoverage: undefined,
+      factCoverage: 1,
     }
     expect(casePassed(negative)).toBe(true)
-    expect(casePassed({ ...negative, citations: 1 })).toBe(false)
+    expect(casePassed({ ...negative, factCoverage: 0.5 })).toBe(true)
+    // 没说「没查到」(多半是编了个答案)
+    expect(casePassed({ ...negative, factCoverage: 0 })).toBe(false)
+    expect(casePassed({ ...negative, factCoverage: undefined })).toBe(false)
+    expect(casePassed({ ...negative, invalidCitations: 1 })).toBe(false)
     expect(casePassed({ ...negative, status: 'aborted' })).toBe(false)
   })
 })
@@ -244,49 +246,65 @@ describe('summarizeE2e', () => {
           factCoverage: undefined,
         }),
         result({
+          // 反例:说了没查到,还引用了一条活动说明查过的范围 → 通过,但不算零引用
           id: 'd',
           type: 'negative',
+          expectedGroups: [],
+          citations: 1,
+          citationRecall: undefined,
+          citationPrecision: undefined,
+          factCoverage: 1,
+        }),
+        result({
+          // 反例:没有引用,但也没说没查到 → 不通过
+          id: 'e',
+          type: 'negative',
+          passed: false,
           expectedGroups: [],
           citedGroups: [],
           citations: 0,
           citationRecall: undefined,
           citationPrecision: undefined,
-          factCoverage: undefined,
+          factCoverage: 0,
         }),
         result({
-          id: 'e',
+          id: 'f',
           type: 'negative',
           passed: false,
           expectedGroups: [],
-          citations: 1,
+          citedGroups: [],
+          citations: 0,
           citationRecall: undefined,
           citationPrecision: undefined,
-          factCoverage: undefined,
+          factCoverage: 0,
         }),
       ],
       3,
     )
-    expect(summary.ran).toBe(5)
+    expect(summary.ran).toBe(6)
     expect(summary.notRun).toBe(3)
     expect(summary.passed).toBe(2)
-    expect(summary.passRate).toBe(0.4)
-    expect(summary.completionRate).toBe(0.8)
-    expect(summary.invalidCitationRate).toBe(0.2)
+    expect(summary.passRate).toBeCloseTo(1 / 3)
+    expect(summary.completionRate).toBeCloseTo(5 / 6)
+    expect(summary.invalidCitationRate).toBeCloseTo(1 / 6)
     expect(summary.citationRecall).toBeCloseTo(0.5)
     expect(summary.citationPrecision).toBe(0.75)
+    // 事实覆盖率只看正例(a = 1、b = 0;c 没写事实);反例的「没查到」不计入
     expect(summary.factCoverage).toBe(0.5)
-    expect(summary.negativePassRate).toBe(0.5)
-    expect(summary.avgSteps).toBeCloseTo(2.4)
+    // 反例通过率看通过的比例(只有 d);零引用率是另一个数(e、f),仅供参考
+    expect(summary.negativePassRate).toBeCloseTo(1 / 3)
+    expect(summary.negativeNoCitationRate).toBeCloseTo(2 / 3)
+    expect(summary.avgSteps).toBeCloseTo(14 / 6)
     expect(summary.avgInputTokens).toBe(1000)
     expect(summary.avgOutputTokens).toBe(100)
-    expect(summary.avgCostUsd).toBeCloseTo(0.014)
+    expect(summary.avgCostUsd).toBeCloseTo(0.08 / 6)
     expect(summary.avgDurationMs).toBe(2000)
-    expect(summary.totalCostUsd).toBeCloseTo(0.07)
+    expect(summary.totalCostUsd).toBeCloseTo(0.08)
     expect(summary.byType).toEqual({
       topic: { ran: 1, passed: 1 },
       trace: { ran: 1, passed: 0 },
       time: { ran: 1, passed: 0 },
-      negative: { ran: 2, passed: 1 },
+      negative: { ran: 3, passed: 1 },
     })
   })
 
@@ -296,6 +314,7 @@ describe('summarizeE2e', () => {
     expect(summary.passRate).toBeUndefined()
     expect(summary.completionRate).toBeUndefined()
     expect(summary.negativePassRate).toBeUndefined()
+    expect(summary.negativeNoCitationRate).toBeUndefined()
     expect(summary.avgCostUsd).toBeUndefined()
   })
 })

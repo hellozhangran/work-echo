@@ -402,7 +402,7 @@ describe('formatCaseLine', () => {
     )
   })
 
-  it('失败的运行带错误信息;反例显示引用条数', () => {
+  it('失败的运行带错误信息;反例显示引用条数与「没查到」是否命中', () => {
     expect(
       formatCaseLine({
         ...base,
@@ -420,8 +420,11 @@ describe('formatCaseLine', () => {
         status: 'completed',
         stopReason: undefined,
         passed: true,
+        citations: 1,
         invalidCitations: [],
+        factCoverage: 1,
+        factHits: [true],
       }),
-    ).toBe('  ✓ e9 [negative] 引用 0 条 | 12 步 $0.5000 61.0s')
+    ).toBe('  ✓ e9 [negative] 引用 1 条 事实 1/1 | 12 步 $0.5000 61.0s')
   })
 })

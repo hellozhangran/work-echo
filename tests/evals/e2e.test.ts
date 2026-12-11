@@ -64,6 +64,9 @@ function options(
 
 const search = (query: string) => calls(['search_activities', { query }])
 
+/** 反例的事实:答案要说「没查到」 */
+const NOT_FOUND = { anyOf: ['没有查到', '没查到', '/not? found/'] }
+
 describe('runE2eEval', () => {
   it('通过 / 不通过 / 反例:按引用的 session 与事实打分并汇总', async () => {
     const cases = [
@@ -85,14 +88,21 @@ describe('runE2eEval', () => {
         question: '做过 K8s 迁移吗?',
         type: 'negative',
         expectedGroups: [],
-        facts: [],
+        facts: [NOT_FOUND],
       }),
       e2eCase({
-        id: 'neg-bad',
+        id: 'neg-cited',
         question: '做过支付宝接入吗?',
         type: 'negative',
         expectedGroups: [],
-        facts: [],
+        facts: [NOT_FOUND],
+      }),
+      e2eCase({
+        id: 'neg-bad',
+        question: '做过短信网关吗?',
+        type: 'negative',
+        expectedGroups: [],
+        facts: [NOT_FOUND],
       }),
     ]
     const answers: Record<string, string> = {}
@@ -109,7 +119,13 @@ describe('runE2eEval', () => {
         // 没检索到期望的 session,引用了别的,事实也没答上
         '退款最后怎么上线的?': [search('登录'), answer(`只查到登录页改版 ${cite(login)}`)],
         '做过 K8s 迁移吗?': [search('kubernetes'), answer('没有查到相关记录。')],
-        '做过支付宝接入吗?': [search('退款'), answer(`没有,但有相关的退款 ${cite(refund)}`)],
+        // 说了没查到,同时引用一条活动说明查过的范围 → 通过
+        '做过支付宝接入吗?': [
+          search('退款'),
+          answer(`没有查到支付宝接入;最接近的是退款 ${cite(refund)}`),
+        ],
+        // 没说没查到,拿不相干的活动凑了个答案 → 不通过
+        '做过短信网关吗?': [search('登录'), answer(`做过,见登录页改版 ${cite(login)}`)],
       },
       {
         onCase: (result, text) => {
@@ -120,7 +136,14 @@ describe('runE2eEval', () => {
     const { cases: results, summary, notRun } = await runE2eEval(opts)
 
     expect(notRun).toEqual([])
-    expect(results.map((r) => r.id)).toEqual(['pass', 'half', 'wrong', 'neg-ok', 'neg-bad'])
+    expect(results.map((r) => r.id)).toEqual([
+      'pass',
+      'half',
+      'wrong',
+      'neg-ok',
+      'neg-cited',
+      'neg-bad',
+    ])
     const byId = Object.fromEntries(results.map((r) => [r.id, r])) as Record<string, E2eCaseResult>
     expect(byId.pass).toMatchObject({
       status: 'completed',
@@ -156,24 +179,31 @@ describe('runE2eEval', () => {
       citationPrecision: 0,
       factCoverage: 0,
     })
-    expect(byId['neg-ok']).toMatchObject({ passed: true, citations: 0, citedGroups: [] })
+    expect(byId['neg-ok']).toMatchObject({
+      passed: true,
+      citations: 0,
+      citedGroups: [],
+      factCoverage: 1,
+    })
     expect(byId['neg-ok']?.citationRecall).toBeUndefined()
-    expect(byId['neg-ok']?.factCoverage).toBeUndefined()
-    expect(byId['neg-bad']).toMatchObject({ passed: false, citations: 1 })
+    // 反例看的是「说没说没查到」,引用了活动不影响通过
+    expect(byId['neg-cited']).toMatchObject({ passed: true, citations: 1, factCoverage: 1 })
+    expect(byId['neg-bad']).toMatchObject({ passed: false, citations: 1, factCoverage: 0 })
 
-    expect(summary).toMatchObject({ ran: 5, notRun: 0, passed: 3, completionRate: 1 })
+    expect(summary).toMatchObject({ ran: 6, notRun: 0, passed: 4, completionRate: 1 })
     expect(summary.citationRecall).toBeCloseTo(2 / 3)
-    expect(summary.negativePassRate).toBe(0.5)
+    expect(summary.negativePassRate).toBeCloseTo(2 / 3)
+    expect(summary.negativeNoCitationRate).toBeCloseTo(1 / 3)
     expect(summary.invalidCitationRate).toBe(0)
     expect(summary.avgSteps).toBe(2)
-    expect(summary.totalCostUsd).toBeCloseTo(0.01)
+    expect(summary.totalCostUsd).toBeCloseTo(0.012)
 
     // 答案原文只经回调给出,结果里没有
     expect(answers.pass).toContain('加了幂等键')
     expect(JSON.stringify(results)).not.toContain('加了幂等键')
     // 会话与运行都写进了传入的库(每条用例一个新会话)
-    expect((await store.listChatSessions()).total).toBe(5)
-    expect(await store.listRuns()).toHaveLength(5)
+    expect((await store.listChatSessions()).total).toBe(6)
+    expect(await store.listRuns()).toHaveLength(6)
   })
 
   it('非法引用:被移除并计入非法引用率,该条不通过', async () => {

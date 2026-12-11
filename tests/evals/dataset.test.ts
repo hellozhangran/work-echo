@@ -74,19 +74,28 @@ describe('parseDataset', () => {
     })
   })
 
-  it('反例的期望为空数组', () => {
+  it('反例:期望为空数组,facts 必填(写「没查到」的等价表述)', () => {
+    const negative = {
+      id: 'n1',
+      kind: 'e2e',
+      question: 'q',
+      lang: 'en',
+      type: 'negative',
+      expectedGroups: [],
+    }
     const ds = parseDataset(
-      jsonl({
-        id: 'n1',
-        kind: 'e2e',
-        question: 'q',
-        lang: 'en',
-        type: 'negative',
-        expectedGroups: [],
-      }),
+      jsonl({ ...negative, facts: [{ anyOf: ['没查到', '/not? found/'] }] }),
       'x',
     )
-    expect(ds.e2e[0]?.type).toBe('negative')
+    expect(ds.e2e[0]).toMatchObject({
+      type: 'negative',
+      facts: [{ anyOf: ['没查到', '/not? found/'] }],
+    })
+    // 不写 facts 或写成空数组都报错
+    expect(problemsOf(jsonl(negative, { ...negative, id: 'n2', facts: [] }))).toEqual([
+      expect.stringContaining('第 1 行: 反例(negative)的 facts 不能为空:写「没查到」的等价表述'),
+      expect.stringContaining('第 2 行: 反例(negative)的 facts 不能为空'),
+    ])
   })
 
   it('各类格式错误都带行号与原因,并一次列全', () => {

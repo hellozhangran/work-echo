@@ -149,8 +149,6 @@ export function factCoverage(hits: boolean[]): number | undefined {
 export interface PassInput {
   type: E2eCaseType
   status: RunStatus
-  /** 合法引用条数 */
-  citations: number
   /** 非法引用条数 */
   invalidCitations: number
   citationRecall: number | undefined
@@ -158,15 +156,15 @@ export interface PassInput {
 }
 
 /**
- * 单条用例是否通过:
- * 正例 = 完成 且 无非法引用 且 引用召回率 ≥ 0.5 且 事实覆盖率 ≥ 0.5(没写事实则不看这一项);
- * 反例 = 完成 且 没有任何引用。budget_exceeded / failed 等都不算完成。
+ * 单条用例是否通过(都要求 完成 且 无非法引用;budget_exceeded / failed 等都不算完成):
+ * 正例 = 引用召回率 ≥ 0.5 且 事实覆盖率 ≥ 0.5(没写事实则不看这一项);
+ * 反例 = 事实覆盖率 ≥ 0.5——反例的 facts 写的是「没查到」的等价表述,即答案要明确说没查到。
+ * 反例里有没有引用不参与判定:为了说明查过哪些范围而引用活动是正常的。
  */
 export function casePassed(input: PassInput): boolean {
-  if (input.status !== 'completed') return false
-  if (input.type === 'negative') return input.citations === 0
+  if (input.status !== 'completed' || input.invalidCitations > 0) return false
+  if (input.type === 'negative') return (input.factCoverage ?? 0) >= PASS_MIN_FACT_COVERAGE
   return (
-    input.invalidCitations === 0 &&
     (input.citationRecall ?? 0) >= PASS_MIN_CITATION_RECALL &&
     (input.factCoverage ?? 1) >= PASS_MIN_FACT_COVERAGE
   )
@@ -217,10 +215,12 @@ export interface E2eSummary {
   citationRecall: number | undefined
   /** 有引用的正例的平均引用精确率 */
   citationPrecision: number | undefined
-  /** 写了事实的用例的平均事实覆盖率 */
+  /** 写了事实的正例的平均事实覆盖率(反例的「没查到」表述不计入,它体现在反例通过率里) */
   factCoverage: number | undefined
-  /** 反例中没有任何引用的比例 */
+  /** 反例中通过的比例 */
   negativePassRate: number | undefined
+  /** 反例中没有任何引用的比例(仅供参考,不参与通过判定) */
+  negativeNoCitationRate: number | undefined
   avgSteps: number | undefined
   avgInputTokens: number | undefined
   avgOutputTokens: number | undefined
@@ -254,8 +254,12 @@ export function summarizeE2e(cases: E2eCaseResult[], notRun = 0): E2eSummary {
     ),
     citationRecall: mean(cases.map((c) => c.citationRecall)),
     citationPrecision: mean(cases.map((c) => c.citationPrecision)),
-    factCoverage: mean(cases.map((c) => c.factCoverage)),
-    negativePassRate: ratio(negatives.filter((c) => c.citations === 0).length, negatives.length),
+    factCoverage: mean(cases.filter((c) => c.type !== 'negative').map((c) => c.factCoverage)),
+    negativePassRate: ratio(negatives.filter((c) => c.passed).length, negatives.length),
+    negativeNoCitationRate: ratio(
+      negatives.filter((c) => c.citations === 0).length,
+      negatives.length,
+    ),
     avgSteps: mean(cases.map((c) => c.steps)),
     avgInputTokens: mean(cases.map((c) => c.inputTokens)),
     avgOutputTokens: mean(cases.map((c) => c.outputTokens)),

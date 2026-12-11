@@ -174,6 +174,7 @@ function e2eSection(e: NonNullable<EvalReport['e2e']>): string[] {
         ['引用精确率', fmtPct(s.citationPrecision)],
         ['事实覆盖率', fmtPct(s.factCoverage)],
         ['反例通过率', fmtPct(s.negativePassRate)],
+        ['反例零引用率(仅参考)', fmtPct(s.negativeNoCitationRate)],
         ['平均模型调用次数', s.avgSteps !== undefined ? s.avgSteps.toFixed(1) : '-'],
         ['平均输入 / 输出 token', `${fmtCount(s.avgInputTokens)} / ${fmtCount(s.avgOutputTokens)}`],
         ['平均费用', fmtCost(s.avgCostUsd)],

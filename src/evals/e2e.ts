@@ -99,7 +99,6 @@ async function runCase(
       passed: casePassed({
         type: c.type,
         status: run.status,
-        citations: run.citations.length,
         invalidCitations: run.invalidCitations.length,
         ...scores,
       }),

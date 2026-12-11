@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type Dataset, loadDataset } from '../../src/evals/dataset.js'
 import { demoPaths, loadDemoData } from '../../src/evals/demo.js'
+import { factHits } from '../../src/evals/metrics.js'
 import { knownGroups, runRetrievalEval } from '../../src/evals/retrieval.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
@@ -43,6 +44,30 @@ describe('演示评测集', () => {
     expect(new Set(dataset.retrieval.map((c) => c.lang))).toEqual(new Set(['zh', 'en']))
     // 端到端用例都固定了「今天」,结果不随运行日期变化
     for (const c of dataset.e2e) expect(c.asOf, c.id).toMatch(/^2026-11-2\d$/)
+  })
+
+  it('反例的 facts 是一条通用的「没查到」表述:中英常见说法都命中,正面作答不命中', () => {
+    const negatives = dataset.e2e.filter((c) => c.type === 'negative')
+    const said = [
+      '没有找到 Kubernetes 相关的记录。',
+      '查不到这方面的活动。',
+      '数据里没有任何 10 月份的记录。',
+      "I couldn't find any activity about push notifications.",
+      'I couldn’t find anything on that.',
+      'There are no records of a GraphQL gateway.',
+      'No matching activities were found.',
+      'I found no evidence of this work.',
+    ]
+    const notSaid = [
+      '11 月 3 日做了集群迁移,把服务搬到了新集群 [[act:0123456789]]。',
+      'Yes — you built the gateway on Nov 5 [[act:0123456789]].',
+    ]
+    for (const c of negatives) {
+      expect(c.facts, c.id).toHaveLength(1)
+      for (const text of said) expect(factHits(text, c.facts), `${c.id}: ${text}`).toEqual([true])
+      for (const text of notSaid)
+        expect(factHits(text, c.facts), `${c.id}: ${text}`).toEqual([false])
+    }
   })
 
   it('期望的 session 都真实存在于演示数据里', async () => {

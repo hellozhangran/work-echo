@@ -31,6 +31,7 @@ export interface E2eCase {
   type: E2eCaseType
   /** 答案应当依据的 session;反例(negative)为空数组 */
   expectedGroups: string[]
+  /** 答案里必须出现的事实;反例必填,写「没查到」的等价表述 */
   facts: Fact[]
   /** 注入的「今天」,本地日期 YYYY-MM-DD;不给则用当前时间 */
   asOf?: string | undefined
@@ -152,6 +153,9 @@ function parseCase(value: unknown): EvalCase | string {
   const facts = row.facts ?? []
   const factsProblem = checkFacts(facts)
   if (factsProblem !== undefined) return factsProblem
+  if (type === 'negative' && (facts as Fact[]).length === 0) {
+    return '反例(negative)的 facts 不能为空:写「没查到」的等价表述,例如 [{"anyOf":["没有找到","没查到","/no (records?|activit(y|ies))/"]}]'
+  }
   if (row.asOf !== undefined && (typeof row.asOf !== 'string' || !isValidDate(row.asOf))) {
     return `asOf 应为 YYYY-MM-DD 的有效日期,拿到: ${JSON.stringify(row.asOf)}`
   }

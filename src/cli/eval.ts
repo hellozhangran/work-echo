@@ -93,7 +93,7 @@ export function formatCaseLine(c: E2eCaseResult): string {
     c.factHits.length > 0 ? `${c.factHits.filter(Boolean).length}/${c.factHits.length}` : '-'
   const scores =
     c.type === 'negative'
-      ? `引用 ${c.citations} 条`
+      ? `引用 ${c.citations} 条 事实 ${facts}`
       : `召回 ${fmtPct(c.citationRecall)} 精确 ${fmtPct(c.citationPrecision)} 事实 ${facts}`
   const invalid = c.invalidCitations.length > 0 ? ` 非法引用 ${c.invalidCitations.length}` : ''
   const error = c.error !== undefined ? ` 错误: ${c.error.slice(0, 120)}` : ''
@@ -104,7 +104,7 @@ export function formatCaseLine(c: E2eCaseResult): string {
 function printE2eSummary(result: E2eEvalResult, maxCostUsd: number, io: CommandIo): void {
   const s = result.summary
   io.log(
-    `汇总: 通过 ${s.passed}/${s.ran} | 完成率 ${fmtPct(s.completionRate)} | 非法引用率 ${fmtPct(s.invalidCitationRate)} | 引用召回 ${fmtPct(s.citationRecall)} | 引用精确 ${fmtPct(s.citationPrecision)} | 事实覆盖 ${fmtPct(s.factCoverage)} | 反例通过 ${fmtPct(s.negativePassRate)}`,
+    `汇总: 通过 ${s.passed}/${s.ran} | 完成率 ${fmtPct(s.completionRate)} | 非法引用率 ${fmtPct(s.invalidCitationRate)} | 引用召回 ${fmtPct(s.citationRecall)} | 引用精确 ${fmtPct(s.citationPrecision)} | 事实覆盖 ${fmtPct(s.factCoverage)} | 反例通过 ${fmtPct(s.negativePassRate)}(零引用 ${fmtPct(s.negativeNoCitationRate)})`,
   )
   if (s.ran > 0) {
     io.log(
