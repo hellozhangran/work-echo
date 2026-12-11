@@ -31,4 +31,4 @@
 - [ ] mygo 原生壳(webview 模式,复用 Web 前端)
 - [x] git 提交采集——本人的非合并提交,同仓库同一天提炼成活动;仓库从会话的项目路径自动发现(spec 0017)
 - [x] 英文 README(主)+ README.zh-CN.md(截图用演示数据,在 `docs/assets/`)
-- [ ] 面试讲稿
+- [x] 演示走查稿(英文,5 分钟流程 + 常见设计问题):`docs/guides/demo-walkthrough.md`

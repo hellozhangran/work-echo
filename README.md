@@ -93,7 +93,7 @@ cp .env.example .env        # set DEEPSEEK_API_KEY or ANTHROPIC_API_KEY
 WECHO_DATA_DIR=~/.wecho-demo pnpm cli ask "What happened with the duplicate refund bug?"
 ```
 
-The demo dataset is entirely fictional: four made-up projects, 26 sessions over three weeks, in a mix of English and Chinese.
+The demo dataset is entirely fictional: four made-up projects, 26 sessions over three weeks, in a mix of English and Chinese. For a guided tour, see the [5-minute demo walkthrough](./docs/guides/demo-walkthrough.md).
 
 ## Use it on your own work
 
