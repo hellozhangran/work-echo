@@ -1,0 +1,176 @@
+/* 活动:详情页正文、逐轮清单,以及对话页右侧的活动面板(抽屉) */
+
+.activity {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+
+.activity > section {
+  min-width: 0;
+}
+
+.activity .lead {
+  font-size: 17px;
+  line-height: 1.75;
+  margin: 0;
+  padding-left: 18px;
+  border-left: 2px solid var(--accent);
+  overflow-wrap: break-word;
+}
+
+/* 逐轮清单 */
+.turns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.turn {
+  border-bottom: 1px solid var(--rule);
+}
+
+.turn-head {
+  display: grid;
+  grid-template-columns: 32px 128px minmax(0, 1fr) auto 12px;
+  gap: 14px;
+  align-items: baseline;
+  width: 100%;
+  padding: 10px 0;
+  font: 12px var(--mono);
+  color: var(--muted);
+  transition: background 0.2s, padding 0.2s;
+}
+
+.turn-head:hover {
+  background: var(--card);
+  padding-left: 8px;
+}
+
+.turn-n {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.turn-head time {
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-preview {
+  font: 14.5px / 1.5 var(--sans);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-head:hover .turn-preview {
+  color: var(--accent);
+}
+
+.turn-body {
+  padding: 4px 0 18px;
+}
+
+.turn-body .pre {
+  max-height: 560px;
+}
+
+/* ───────── 右侧活动面板 ───────── */
+
+@keyframes slide {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+.panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(560px, 100vw);
+  overflow-y: auto;
+  background: var(--card);
+  border-left: 1px solid var(--ink);
+  padding: 22px 32px 72px;
+  animation: slide 0.3s var(--ease) both;
+}
+
+.panel:focus {
+  outline: none;
+}
+
+.panel-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.panel-bar button {
+  letter-spacing: inherit;
+  text-transform: inherit;
+  white-space: nowrap;
+}
+
+.panel-bar button:hover {
+  color: var(--accent);
+}
+
+.panel-title {
+  font: 400 clamp(28px, 3vw, 36px) / 1.15 var(--serif);
+  letter-spacing: -0.01em;
+  margin: 24px 0 16px;
+  overflow-wrap: break-word;
+}
+
+.panel .md {
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.panel .md h1 {
+  font-size: 26px;
+}
+
+.panel .md h2 {
+  font-size: 22px;
+  margin-top: 28px;
+}
+
+.panel .pre {
+  background: var(--paper);
+}
+
+.panel .turn-head {
+  grid-template-columns: 28px minmax(0, 1fr) 12px;
+}
+
+.panel .turn-head time,
+.panel .turn-chars {
+  display: none;
+}
+
+.panel-more {
+  margin: 28px 0 0;
+}
+
+@media (max-width: 820px) {
+  .panel {
+    padding: 18px 18px 56px;
+  }
+
+  .turn-head {
+    grid-template-columns: 32px minmax(0, 1fr) 12px;
+  }
+
+  .turn-head time,
+  .turn-chars {
+    display: none;
+  }
+}

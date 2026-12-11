@@ -1,0 +1,489 @@
+/* 对话页:左栏会话列表 + 右侧运行流(文档式往下排,不是气泡)+ 贴底的输入框 */
+
+.chat {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 56px;
+  padding-top: 32px;
+}
+
+/* ───────── 会话列表 ───────── */
+
+.sessions {
+  position: sticky;
+  top: 24px;
+  align-self: start;
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  font: 13px var(--mono);
+  padding-bottom: 24px;
+}
+
+.sessions .label {
+  margin: 26px 0 6px;
+}
+
+.sessions ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sessions li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.sessions li a {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  padding: 9px 0 9px 0;
+  transition: color 0.2s, padding 0.2s;
+}
+
+.sessions li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--accent);
+  transform: scaleY(0);
+  transition: transform 0.2s;
+}
+
+.sessions li.on::before {
+  transform: scaleY(1);
+}
+
+.sessions li.on a {
+  padding-left: 12px;
+  color: var(--accent);
+}
+
+.sessions li a:hover {
+  color: var(--accent);
+}
+
+.s-title {
+  font: 14px / 1.45 var(--sans);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessions time {
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+
+.s-del {
+  flex: none;
+  font: 12px var(--mono);
+  color: var(--muted);
+  padding: 2px 4px;
+  opacity: 0;
+  transition: opacity 0.2s, color 0.2s;
+}
+
+.sessions li:hover .s-del,
+.s-del:focus-visible,
+.s-del.confirm {
+  opacity: 1;
+}
+
+.s-del:hover,
+.s-del.confirm {
+  color: var(--accent);
+}
+
+/* ───────── 运行流 ───────── */
+
+.thread {
+  min-width: 0;
+  max-width: 780px;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 260px);
+}
+
+.run {
+  padding: 8px 0 40px;
+  margin-bottom: 32px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.run-head .label {
+  margin: 0;
+}
+
+.run-head .sep,
+.run-foot .sep,
+.step .sep {
+  margin: 0 0.6em;
+  opacity: 0.5;
+}
+
+.run-q {
+  font: 400 clamp(26px, 3.4vw, 38px) / 1.18 var(--serif);
+  letter-spacing: -0.01em;
+  margin: 8px 0 22px;
+  overflow-wrap: break-word;
+}
+
+/* 步骤流:每个工具调用一行紧凑的等宽卡片,细线分隔 */
+.steps {
+  list-style: none;
+  margin: 0 0 26px;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+  font: 12.5px / 1.6 var(--mono);
+}
+
+.step {
+  position: relative;
+  border-bottom: 1px solid var(--rule);
+}
+
+.step-head {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(0, auto) 56px 12px;
+  gap: 14px;
+  align-items: baseline;
+  width: 100%;
+  padding: 9px 0;
+  transition: background 0.2s, padding 0.2s;
+}
+
+.step-head:hover {
+  background: var(--card);
+  padding-left: 8px;
+}
+
+.step-seq {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.step-call {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.step-call b {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.step-sum {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--muted);
+}
+
+.step-sum .tag {
+  margin-right: 8px;
+}
+
+.step-ms {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.step-toggle {
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 出错:强调色 + 左侧竖线(同时有 ERROR 文字标记) */
+.step.error::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  background: var(--accent);
+}
+
+.step.error .step-call b,
+.step.error .step-sum {
+  color: var(--accent);
+}
+
+.step.pending .step-sum {
+  color: var(--accent);
+  animation: blink 1.2s steps(2, start) infinite;
+}
+
+.step-body {
+  display: grid;
+  gap: 14px;
+  padding: 6px 0 18px 38px;
+}
+
+.step-body .label {
+  margin-bottom: 6px;
+}
+
+.step.aside,
+.step.retry {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 14px;
+  padding: 9px 0;
+  color: var(--muted);
+}
+
+.step-say {
+  font: 13.5px / 1.6 var(--sans);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.step.retry {
+  color: var(--accent);
+}
+
+/* 答案 */
+.answer {
+  margin: 0 0 26px;
+}
+
+/* 流式光标:跟在最后一个块的末尾 */
+.answer.streaming > :last-child::after,
+.answer.streaming:empty::after {
+  content: "▍";
+  color: var(--accent);
+  margin-left: 2px;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+/* 页脚:状态、引用列表、用量 */
+.run-foot {
+  display: grid;
+  gap: 16px;
+}
+
+.run-flag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  font: 12px / 1.7 var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.refs .label {
+  margin-bottom: 2px;
+}
+
+.refs ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.refs li {
+  border-bottom: 1px solid var(--rule);
+}
+
+.refs button {
+  display: grid;
+  grid-template-columns: 24px 48px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: baseline;
+  width: 100%;
+  padding: 8px 0;
+  transition: background 0.2s, padding 0.2s;
+}
+
+.refs button:hover {
+  background: var(--card);
+  padding-left: 8px;
+}
+
+.refs button:hover .ref-t {
+  color: var(--accent);
+}
+
+.ref-n {
+  font: 500 11px var(--mono);
+  color: var(--accent);
+}
+
+.refs time,
+.ref-p {
+  font: 12px var(--mono);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ref-t {
+  font-size: 14.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-usage .tag {
+  margin-right: 10px;
+}
+
+/* ───────── 空状态:示例问题 ───────── */
+
+.welcome {
+  padding: 8px 0 40px;
+}
+
+.welcome ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.welcome li {
+  border-bottom: 1px solid var(--rule);
+}
+
+.welcome button {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+  padding: 16px 12px 16px 0;
+  font: 400 24px / 1.25 var(--serif);
+  transition: color 0.2s, padding 0.2s, background 0.2s;
+}
+
+.welcome button span:last-child {
+  font: 14px var(--mono);
+  color: var(--muted);
+  align-self: center;
+}
+
+.welcome button:hover {
+  color: var(--accent);
+  background: var(--card);
+  padding-left: 12px;
+}
+
+/* ───────── 输入框:贴在视口底部,上方一条墨色线 ───────── */
+
+.dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin-top: auto;
+  padding: 0 0 18px;
+  background: var(--paper);
+}
+
+.dock > .note {
+  padding: 8px 0;
+}
+
+.composer {
+  border-top: 1px solid var(--ink);
+  padding-top: 12px;
+}
+
+.composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  font: 16px / 1.6 var(--sans);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 8px 0;
+  resize: none;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.composer textarea::placeholder {
+  color: var(--muted);
+}
+
+.composer textarea:focus {
+  border-color: var(--accent);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+@media (max-width: 1000px) {
+  .chat {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding-top: 20px;
+  }
+
+  .sessions {
+    position: static;
+    max-height: 168px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .sessions .label {
+    margin-top: 14px;
+  }
+
+  .s-del {
+    opacity: 1;
+  }
+
+  .thread {
+    max-width: none;
+    min-height: calc(100vh - 420px);
+  }
+
+  .step-head {
+    grid-template-columns: 24px minmax(0, 1fr) 56px 12px;
+  }
+
+  .step-sum {
+    grid-column: 2 / 4;
+    grid-row: 2;
+    max-width: none;
+    text-align: left;
+  }
+
+  .step.error::before {
+    left: -8px;
+  }
+
+  .refs button {
+    grid-template-columns: 24px 48px minmax(0, 1fr);
+  }
+
+  .ref-p {
+    display: none;
+  }
+}
