@@ -467,6 +467,19 @@ function likePattern(keyword: string): string {
   return `%${keyword.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
 }
 
+/**
+ * 用 SQLite 的在线备份接口把库完整复制到 dest(spec 0012):源库以只读方式打开,不会被写入;
+ * 源库正被 serve 使用时也能拿到一致的副本。源文件不存在时抛错。
+ */
+export async function backupSqliteFile(src: string, dest: string): Promise<void> {
+  const db = new Database(src, { readonly: true, fileMustExist: true })
+  try {
+    await db.backup(dest)
+  } finally {
+    db.close()
+  }
+}
+
 export function createSqliteStore(dbFile: string): Store {
   if (dbFile !== ':memory:') {
     mkdirSync(dirname(dbFile), { recursive: true })

@@ -2,7 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util'
 
 export interface CliArgs {
-  /** 子命令:setup / serve / status / ask / runs / list / search */
+  /** 子命令:setup / serve / status / ask / runs / list / search / eval / demo */
   command: string | undefined
   /** 子命令之后的位置参数 */
   positionals: string[]
@@ -38,6 +38,18 @@ export interface CliArgs {
   port: number | undefined
   /** serve:不起 HTTP,只做采集与提炼 */
   noHttp: boolean
+  /** eval:私有评测集路径(不给用演示集) */
+  dataset: string | undefined
+  /** eval:只跑检索层,不调 LLM */
+  retrievalOnly: boolean
+  /** eval:端到端累计费用上限(美元) */
+  maxCost: number | undefined
+  /** eval:端到端并发 */
+  concurrency: number | undefined
+  /** eval:把每条用例的答案原文打印到终端 */
+  verbose: boolean
+  /** demo init:目标数据目录 */
+  dir: string | undefined
 }
 
 function asString(value: unknown): string | undefined {
@@ -51,6 +63,17 @@ function asInt(value: unknown, flag: string, min: number): number | undefined {
   const n = Number(raw)
   if (!Number.isInteger(n) || n < min) {
     throw new Error(`${flag} 必须是 ≥ ${min} 的整数,拿到: ${raw}`)
+  }
+  return n
+}
+
+/** 解析金额等小数选项:未给返回 undefined,不是 > 0 的数报错 */
+function asPositiveNumber(value: unknown, flag: string): number | undefined {
+  const raw = asString(value)
+  if (raw === undefined) return undefined
+  const n = Number(raw)
+  if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) {
+    throw new Error(`${flag} 必须是大于 0 的数,拿到: ${raw}`)
   }
   return n
 }
@@ -79,6 +102,12 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       json: { type: 'boolean' },
       port: { type: 'string' },
       'no-http': { type: 'boolean' },
+      dataset: { type: 'string' },
+      'retrieval-only': { type: 'boolean' },
+      'max-cost': { type: 'string' },
+      concurrency: { type: 'string' },
+      verbose: { type: 'boolean' },
+      dir: { type: 'string' },
     },
   })
 
@@ -103,5 +132,11 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     json: values.json === true,
     port: asInt(values.port, '--port', 1),
     noHttp: values['no-http'] === true,
+    dataset: asString(values.dataset),
+    retrievalOnly: values['retrieval-only'] === true,
+    maxCost: asPositiveNumber(values['max-cost'], '--max-cost'),
+    concurrency: asInt(values.concurrency, '--concurrency', 1),
+    verbose: values.verbose === true,
+    dir: asString(values.dir),
   }
 }

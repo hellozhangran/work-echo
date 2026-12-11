@@ -82,4 +82,54 @@ describe('parseCliArgs', () => {
     expect(() => parseCliArgs(['serve', '--port', '0'])).toThrow('--port')
     expect(() => parseCliArgs(['serve', '--port', 'abc'])).toThrow('--port')
   })
+  it('eval 的 --dataset / --retrieval-only / --max-cost / --concurrency / --verbose', () => {
+    const r = parseCliArgs([
+      'eval',
+      '--dataset',
+      './golden.jsonl',
+      '--retrieval-only',
+      '--limit',
+      '5',
+      '--max-cost',
+      '0.5',
+      '--concurrency',
+      '3',
+      '--verbose',
+      '--model',
+      'deepseek',
+    ])
+    expect(r).toMatchObject({
+      command: 'eval',
+      dataset: './golden.jsonl',
+      retrievalOnly: true,
+      limit: 5,
+      maxCost: 0.5,
+      concurrency: 3,
+      verbose: true,
+      model: 'deepseek',
+    })
+    expect(parseCliArgs(['eval'])).toMatchObject({
+      dataset: undefined,
+      retrievalOnly: false,
+      maxCost: undefined,
+      concurrency: undefined,
+      verbose: false,
+    })
+  })
+
+  it('--max-cost 必须是大于 0 的数,--concurrency 必须是 ≥ 1 的整数', () => {
+    expect(() => parseCliArgs(['eval', '--max-cost', '0'])).toThrow(/--max-cost 必须是大于 0 的数/)
+    expect(() => parseCliArgs(['eval', '--max-cost', 'abc'])).toThrow(/--max-cost/)
+    expect(() => parseCliArgs(['eval', '--max-cost', ''])).toThrow(/--max-cost/)
+    expect(() => parseCliArgs(['eval', '--concurrency', '0'])).toThrow(/--concurrency/)
+  })
+
+  it('demo init 的 --dir', () => {
+    expect(parseCliArgs(['demo', 'init', '--dir', '/tmp/demo'])).toMatchObject({
+      command: 'demo',
+      positionals: ['init'],
+      dir: '/tmp/demo',
+    })
+    expect(parseCliArgs(['demo', 'init']).dir).toBeUndefined()
+  })
 })

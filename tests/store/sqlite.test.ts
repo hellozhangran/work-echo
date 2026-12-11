@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { Activity, RawRecord } from '../../src/core/types.js'
-import { createSqliteStore } from '../../src/store/sqlite.js'
+import { backupSqliteFile, createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 
 function makeRaw(
@@ -385,5 +385,32 @@ describe('schema 迁移', () => {
     const check = new Database(file)
     expect(check.pragma('user_version', { simple: true })).toBe(5)
     check.close()
+  })
+  it('backupSqliteFile:把库完整复制到新文件(含还在 WAL 里的写入),源库只读不变', async () => {
+    const file = join(dir, 'src.db')
+    const seed = createSqliteStore(file)
+    const raw = makeRaw('s1:0')
+    await seed.saveRaw(raw)
+    await refineGroup(seed, [raw])
+    // 不关库:此时写入还在 WAL 里,备份也要带上
+    const dest = join(dir, 'copy', 'dest.db')
+    mkdirSync(join(dir, 'copy'))
+    await backupSqliteFile(file, dest)
+
+    const copy = createSqliteStore(dest)
+    expect(await copy.listActivities({})).toHaveLength(1)
+    // 往副本里写,源库不受影响
+    const extra = makeRaw('s2:0')
+    await copy.saveRaw(extra)
+    expect(await copy.getRawsByIds([extra.id])).toHaveLength(1)
+    await copy.close()
+    expect(await seed.getRawsByIds([extra.id])).toHaveLength(0)
+    await seed.close()
+  })
+
+  it('backupSqliteFile:源库不存在时报错,不会顺手建一个空库', async () => {
+    const missing = join(dir, 'missing.db')
+    await expect(backupSqliteFile(missing, join(dir, 'x.db'))).rejects.toThrow()
+    expect(existsSync(missing)).toBe(false)
   })
 })

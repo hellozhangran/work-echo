@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // CLI 入口:组装 config / store / collectors / 提炼器,分发子命令;编排在 ingest pipeline 与 cli/。
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { serve as serveHttp } from '@hono/node-server'
@@ -17,9 +19,12 @@ import {
   runSetup,
   runStatus,
 } from './cli/commands.js'
+import { DEMO_USAGE, runDemoInit } from './cli/demo.js'
+import { runEval } from './cli/eval.js'
 import { type ServeListener, runServe } from './cli/serve.js'
 import { assertPort, loadConfig, loadDotEnv } from './config/index.js'
 import type { EchoConfig } from './config/types.js'
+import { gitCommit } from './evals/report.js'
 import { createClaudeCollector } from './ingest/collectors/claude.js'
 import { createCodexCollector } from './ingest/collectors/codex.js'
 import { acquireIngestLock } from './ingest/lock.js'
@@ -64,6 +69,17 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
     --to YYYY-MM-DD     结束日期(含)
     --project <片段>    项目路径包含该片段
     --limit <n>         条数上限(默认 10,最多 50)
+  eval                评测:检索层(Recall@k / MRR,不调 LLM)+ 端到端(逐条跑 Agent,确定性打分);
+                      默认用仓库里的虚构演示数据与演示评测集,报告写到数据目录的 evals/
+    --dataset <路径>    用本机私有评测集评测真实数据(在库的副本上跑,不改真实库)
+    --retrieval-only    只跑检索层
+    --limit <n>         检索与端到端各只跑前 n 条
+    --model <值>        指定 chat 档模型
+    --max-cost <美元>   端到端累计费用上限,到了就不再发起新用例(默认 1)
+    --concurrency <n>   端到端并发(默认 2)
+    --verbose           打印每条用例的答案原文(不进报告)
+  demo init           把虚构演示数据载入一个独立的数据目录(时间平移到最近),之后用它跑 serve / ask
+    --dir <路径>        目标目录(默认 ~/.wecho-demo;已存在且非空时报错)
 
 setup / serve 通用:
   --rule              强制规则提炼,不调 LLM、不补历史
@@ -75,9 +91,14 @@ setup / serve 通用:
   -v, --version       显示版本
 `
 
-/** 采集器:Claude + Codex */
-function collectors() {
-  return [createClaudeCollector(), createCodexCollector()]
+/** 源码运行(src/index.ts)与打包后(dist/index.js)都在仓库根的下一层 */
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
+/** 仓库里的虚构演示数据 */
+const DEMO_ROOT = join(REPO_ROOT, 'evals', 'demo')
+
+/** 采集器:Claude + Codex;config.json 的 sources 段可以改根目录(演示数据目录用它指向目录内的 session) */
+function collectors(config: EchoConfig) {
+  return [createClaudeCollector(config.sources.claude), createCodexCollector(config.sources.codex)]
 }
 
 /** 解析 batch 档模型:--rule 或全无 key 时返回 undefined(全程规则) */
@@ -102,7 +123,7 @@ function resolveBatchModel(
 function pipelineDeps(store: Store, config: EchoConfig, model: LlmModel | undefined): PipelineDeps {
   return {
     store,
-    collectors: collectors(),
+    collectors: collectors(config),
     settings: config.ingest,
     llmRefiner: model !== undefined ? createLlmRefiner({ model }) : undefined,
   }
@@ -232,8 +253,7 @@ async function serveCommand(
         port: args.port !== undefined ? assertPort(args.port, '--port') : config.server.port,
       },
       http: !args.noHttp,
-      // 源码运行(src/index.ts)与打包后(dist/index.js)都在仓库根的下一层
-      webDir: fileURLToPath(new URL('../web/dist', import.meta.url)),
+      webDir: join(REPO_ROOT, 'web', 'dist'),
       processStartedAt,
       listen,
       onExitSignal: (handler) => {
@@ -261,12 +281,53 @@ async function main(argv: readonly string[]): Promise<void> {
 
   loadDotEnv()
   const config = loadConfig()
-  const store = createSqliteStore(config.paths.dbFile)
   const io: CommandIo = {
     log: (line: string) => console.log(line),
     write: (text: string) => process.stdout.write(text),
     warn: (line: string) => console.error(line),
   }
+
+  // demo / eval 不打开默认数据目录里的库:demo 写自己的目录,eval 在临时库 / 副本上跑
+  if (args.command === 'demo') {
+    if (args.positionals[0] !== 'init') {
+      io.log(DEMO_USAGE)
+      process.exitCode = 1
+      return
+    }
+    await runDemoInit(
+      { dir: resolve(args.dir ?? join(homedir(), '.wecho-demo')), demoRoot: DEMO_ROOT },
+      io,
+    )
+    return
+  }
+  if (args.command === 'eval') {
+    const code = await runEval(
+      {
+        demoRoot: DEMO_ROOT,
+        dataDir: config.paths.dataDir,
+        dbFile: config.paths.dbFile,
+        // 只跑检索层时不解析模型,没有 key 也能跑
+        model: args.retrievalOnly
+          ? undefined
+          : getLlmModel('chat', { config: config.llm, override: args.model, onNotice: io.log }),
+        settings: config.agent,
+        gitCommit: gitCommit(REPO_ROOT),
+      },
+      {
+        dataset: args.dataset,
+        retrievalOnly: args.retrievalOnly,
+        limit: args.limit,
+        maxCostUsd: args.maxCost,
+        concurrency: args.concurrency,
+        verbose: args.verbose,
+      },
+      io,
+    )
+    if (code !== 0) process.exitCode = code
+    return
+  }
+
+  const store = createSqliteStore(config.paths.dbFile)
 
   try {
     switch (args.command) {
