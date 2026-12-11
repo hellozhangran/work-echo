@@ -17,7 +17,7 @@ import type { LlmModel } from '../llm/index.js'
 import type { CaseLang } from './dataset.js'
 
 /** 评审提示的版本:改了提示(SYSTEM_PROMPT 或输入的组织方式)就要升,报告里记着它 */
-export const JUDGE_PROMPT_VERSION = 'j1'
+export const JUDGE_PROMPT_VERSION = 'j3'
 /** 单条依据(一条活动)送评审的字符上限 */
 export const EVIDENCE_MAX_CHARS = 3000
 /** 全部依据的字符上限 */
@@ -147,10 +147,10 @@ Factual claims are statements about the work: what was done, when, why, how, wit
 If the EVIDENCE is empty (the answer cited nothing) and the answer makes factual claims, there is nothing to check them against: the value is unsupported, even when the claims look right.
 Put the claims you could not find into unsupportedClaims (at most 5, short).
 
-2. relevance — does the ANSWER address what the QUESTION asks? Judge this independently of whether the content is true or supported.
-- full: it answers what was asked, including every part of a multi-part question; when REFERENCE FACTS are given, it covers them.
-- partial: it is on topic but leaves out part of what was asked, or clearly misses key points among the REFERENCE FACTS.
-- off: it talks about something else and does not answer the question.
+2. relevance — does the ANSWER address what the QUESTION asks? This is only about what the answer responds to and mentions. Do not lower it because the content is wrong, made up or unsupported — that is judged under faithfulness and negative. Lower it only for what the answer fails to address or, when REFERENCE FACTS are given, fails to mention.
+- full: it responds to everything that was asked, including every part of a multi-part question; when REFERENCE FACTS are given, it covers them.
+- partial: it responds to at least one part of what was asked but leaves out another part; or it clearly misses key points among the REFERENCE FACTS.
+- off: it responds to none of what was asked. Being about a neighbouring subject (the same project, component or vendor) is not enough: if the specific things asked for are not addressed, it is off.
 REFERENCE FACTS only hint at what should be mentioned: equivalent wording or another language counts, and an item written as /.../ is a regular expression. An answer that clearly says no relevant record was found does address the question: that is full.
 
 3. negative — only for TYPE = negative, where the data contains nothing that answers the question.

@@ -10,6 +10,7 @@ import {
 } from '../../src/cli/judge-check.js'
 import { type JudgeCheckReport, loadCalibration } from '../../src/evals/calibration.js'
 import { demoPaths } from '../../src/evals/demo.js'
+import { JUDGE_PROMPT_VERSION } from '../../src/evals/judge.js'
 import { answer } from '../agent/helpers.js'
 import { fakeJudge, judgeMessageOf, verdictReply } from '../evals/helpers.js'
 
@@ -85,7 +86,7 @@ describe('runJudgeCheckCommand', () => {
     const n = calibration.samples.length
     const text = out.join('\n')
     expect(out[0]).toBe(`校准集: ${n} 条(sha256 ${calibration.sha256.slice(0, 12)})`)
-    expect(text).toContain(`评审(${n} 条;deepseek/fake-judge,评审提示 j1):`)
+    expect(text).toContain(`评审(${n} 条;deepseek/fake-judge,评审提示 ${JUDGE_PROMPT_VERSION}):`)
     expect(text).toContain(
       '  ✓ c01 [positive/en] 忠实度 supported | 切题与完整 full | 反例处理 na | 语言 match',
     )
@@ -106,7 +107,7 @@ describe('runJudgeCheckCommand', () => {
     expect(report.kind).toBe('judge-check')
     expect(report.meta).toMatchObject({
       model: 'deepseek/fake-judge',
-      promptVersion: 'j1',
+      promptVersion: JUDGE_PROMPT_VERSION,
       calibrationSha256: calibration.sha256,
       gitCommit: 'abc1234',
       samples: n,

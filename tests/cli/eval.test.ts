@@ -22,6 +22,7 @@ import {
 import { DEFAULT_AGENT, DEFAULT_RETRIEVAL } from '../../src/config/index.js'
 import { DatasetError, loadDataset } from '../../src/evals/dataset.js'
 import { demoPaths } from '../../src/evals/demo.js'
+import { JUDGE_PROMPT_VERSION } from '../../src/evals/judge.js'
 import type { E2eCaseResult } from '../../src/evals/metrics.js'
 import type { EvalReport } from '../../src/evals/report.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
@@ -403,7 +404,7 @@ describe('runEval(--judge,LLM 评审)', () => {
     const { io, out } = collectIo()
     expect(await runEval(d, { ...run, verbose: false, judge: true }, io)).toBe(0)
     const text = out.join('\n')
-    expect(text).toContain('评审: deepseek/fake-judge,评审提示 j1')
+    expect(text).toContain(`评审: deepseek/fake-judge,评审提示 ${JUDGE_PROMPT_VERSION}`)
     // 评审模型与作答模型不同:没有「自己评自己」的提醒
     expect(text).not.toContain('自己评自己')
     expect(text).toContain(
@@ -430,7 +431,7 @@ describe('runEval(--judge,LLM 评审)', () => {
     const { report, text: json, files } = readReport(d.dataDir)
     expect(report.judge).toMatchObject({
       model: 'deepseek/fake-judge',
-      promptVersion: 'j1',
+      promptVersion: JUDGE_PROMPT_VERSION,
       summary: { judged: 2, failed: 0, faithfulRate: 0, languageMatchRate: 0.5 },
     })
     expect(report.e2e?.cases[0]?.judge?.verdict).toMatchObject({
@@ -477,7 +478,7 @@ describe('runEval(--judge,LLM 评审)', () => {
       io,
     )
     expect(out.join('\n')).toContain(
-      '评审: deepseek/fake-chat,评审提示 j1;⚠ 评审与作答是同一个模型,自己评自己容易偏宽',
+      `评审: deepseek/fake-chat,评审提示 ${JUDGE_PROMPT_VERSION};⚠ 评审与作答是同一个模型,自己评自己容易偏宽`,
     )
   })
 
