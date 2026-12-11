@@ -131,6 +131,9 @@ runAgent({ sessionId?, question, deps, signal?, onEvent? }) → RunResult
 - 提取答案中的 `[[act:xxxxxxxxxx]]`;合法 = 该短 id 出现在本会话(本次及之前的运行)任一工具结果的 `refs` 里。
 - 不合法的标记从答案文本中删除,短 id 记入 `invalid_citations`;合法的去重后按出现顺序组成 `citations`。
 - 流式输出时文本是原样推的(校验在结束后做),`run.completed` 里的 `answer` 是清理后的最终文本。
+- **解析容忍单层写法并规范化**(2026-12-11,M6 评测发现后补):工具结果里活动写成 `[act:短id]`,模型偶尔照抄成单层。
+  提取时 `[act:短id]` 同样算引用,合法的在最终 `answer` 里改写成 `[[act:短id]]`,非法的照旧删除。
+  不算引用的情况:后面紧跟 `(` 的(Markdown 链接 `[act:id](…)`)、括号不成对的(`[[act:id]`、`[act:id]]`)。工具结果的格式与提示词都没改。
 
 ### 7. Memory(`src/memory/`)
 

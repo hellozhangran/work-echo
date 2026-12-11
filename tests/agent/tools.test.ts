@@ -148,12 +148,59 @@ describe('格式化与引用', () => {
   })
 
   it('extractCitationIds / checkCitations', async () => {
-    expect(extractCitationIds('a [[act:x1]] b [[act:y2]][[act:x1]] [act:z]')).toEqual([
-      'x1',
-      'y2',
-      'x1',
-    ])
+    expect(extractCitationIds('a [[act:x1]] b [[act:y2]][[act:x1]]')).toEqual(['x1', 'y2', 'x1'])
     const r = await checkCitations('无引用', async () => undefined, new Set())
     expect(r).toEqual({ answer: '无引用', citations: [], invalid: [] })
+  })
+
+  it('extractCitationIds:单层写法 [act:id] 也算引用,链接写法与残缺的括号不算', () => {
+    // 模型偶尔照抄工具结果里的单层写法
+    expect(extractCitationIds('甲 [act:x1],乙 [[act:y2]] 丙 [act:z3][act:x1]')).toEqual([
+      'x1',
+      'y2',
+      'z3',
+      'x1',
+    ])
+    // 后面紧跟 ( 的是 Markdown 链接,不当引用
+    expect(extractCitationIds('见 [act:x1](https://example.com) 与 [act:y2]')).toEqual(['y2'])
+    // 双层不会被拆成「[ + 单层」;括号不成对的不认
+    expect(extractCitationIds('[[act:x1]]')).toEqual(['x1'])
+    expect(extractCitationIds('[[act:x1] 和 [act:y2]] 和 [act:] 和 [act:a-b]')).toEqual([])
+  })
+
+  it('checkCitations:合法的单层写法规范化成双层,非法的删除,双层与链接写法原样', async () => {
+    const store = createSqliteStore(':memory:')
+    const ok1 = await seedActivity(store, 'c1')
+    const ok2 = await seedActivity(store, 'c2')
+    // 库里有、但本次运行没检索到过的活动:非法
+    const out = await seedActivity(store, 'c3')
+    const [a, b, c] = [ok1.shortId, ok2.shortId, out.shortId]
+    const valid = new Set([ok1.id, ok2.id])
+    const lookup = (id: string) => store.getActivityByShortId(id)
+
+    const mixed = await checkCitations(
+      `甲 [act:${a}],乙 [[act:${b}]],丙 [act:${c}],丁 [act:none],再提甲 [[act:${a}]] [act:${b}]。`,
+      lookup,
+      valid,
+    )
+    expect(mixed.answer).toBe(
+      `甲 [[act:${a}]],乙 [[act:${b}]],丙 ,丁 ,再提甲 [[act:${a}]] [[act:${b}]]。`,
+    )
+    expect(mixed.citations.map((x) => x.shortId)).toEqual([a, b])
+    expect(mixed.invalid).toEqual([c, 'none'])
+
+    // 没有非法引用时,单层写法同样要规范化
+    const single = await checkCitations(`只有单层 [act:${a}][act:${b}]`, lookup, valid)
+    expect(single.answer).toBe(`只有单层 [[act:${a}]][[act:${b}]]`)
+    expect(single.invalid).toEqual([])
+
+    // 链接写法不动,也不计入引用
+    const text = `文档 [act:${a}](https://example.com) 完`
+    expect(await checkCitations(text, lookup, valid)).toEqual({
+      answer: text,
+      citations: [],
+      invalid: [],
+    })
+    await store.close()
   })
 })
