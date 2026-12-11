@@ -71,4 +71,15 @@ describe('parseCliArgs', () => {
   it('未知选项容错忽略', () => {
     expect(parseCliArgs(['list', '--unknown', 'x']).command).toBe('list')
   })
+
+  it('serve 的 --port / --no-http', () => {
+    expect(parseCliArgs(['serve'])).toMatchObject({ port: undefined, noHttp: false })
+    expect(parseCliArgs(['serve', '--port', '43190', '--no-http'])).toMatchObject({
+      command: 'serve',
+      port: 43190,
+      noHttp: true,
+    })
+    expect(() => parseCliArgs(['serve', '--port', '0'])).toThrow('--port')
+    expect(() => parseCliArgs(['serve', '--port', 'abc'])).toThrow('--port')
+  })
 })

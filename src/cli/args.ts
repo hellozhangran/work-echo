@@ -2,7 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util'
 
 export interface CliArgs {
-  /** 子命令:setup / serve / status / list / search */
+  /** 子命令:setup / serve / status / ask / runs / list / search */
   command: string | undefined
   /** 子命令之后的位置参数 */
   positionals: string[]
@@ -34,6 +34,10 @@ export interface CliArgs {
   resume: string | undefined
   /** ask:逐行输出事件 JSON */
   json: boolean
+  /** serve:HTTP 端口(覆盖 config 的 server.port) */
+  port: number | undefined
+  /** serve:不起 HTTP,只做采集与提炼 */
+  noHttp: boolean
 }
 
 function asString(value: unknown): string | undefined {
@@ -73,6 +77,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       session: { type: 'string' },
       resume: { type: 'string' },
       json: { type: 'boolean' },
+      port: { type: 'string' },
+      'no-http': { type: 'boolean' },
     },
   })
 
@@ -95,5 +101,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     session: asString(values.session),
     resume: asString(values.resume),
     json: values.json === true,
+    port: asInt(values.port, '--port', 1),
+    noHttp: values['no-http'] === true,
   }
 }

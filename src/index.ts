@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// CLI 入口:组装 config / store / collectors / 提炼器,分发子命令;编排在 ingest pipeline。
+// CLI 入口:组装 config / store / collectors / 提炼器,分发子命令;编排在 ingest pipeline 与 cli/。
 import { createInterface } from 'node:readline/promises'
+import { fileURLToPath } from 'node:url'
+import { serve as serveHttp } from '@hono/node-server'
+import type { Hono } from 'hono'
 import pkg from '../package.json' with { type: 'json' }
-import { markStaleRuns } from './agent/loop.js'
 import type { AgentDeps } from './agent/loop.js'
 import { createGroupRefiner } from './agent/tools/index.js'
 import { runAsk, runRunShow, runRuns } from './cli/agent.js'
@@ -10,21 +12,19 @@ import { type CliArgs, parseCliArgs } from './cli/args.js'
 import {
   type CommandIo,
   createEventPrinter,
-  formatCollect,
-  formatTick,
   runList,
   runSearch,
   runSetup,
   runStatus,
 } from './cli/commands.js'
-import { loadConfig, loadDotEnv } from './config/index.js'
+import { type ServeListener, runServe } from './cli/serve.js'
+import { assertPort, loadConfig, loadDotEnv } from './config/index.js'
 import type { EchoConfig } from './config/types.js'
 import { createClaudeCollector } from './ingest/collectors/claude.js'
 import { createCodexCollector } from './ingest/collectors/codex.js'
 import { acquireIngestLock } from './ingest/lock.js'
-import { META_LLM_FAILED, type PipelineDeps, createFailureTracker } from './ingest/pipeline.js'
+import { type PipelineDeps, createFailureTracker } from './ingest/pipeline.js'
 import { createLlmRefiner } from './ingest/refiner/llm.js'
-import { createScheduler } from './ingest/scheduler.js'
 import { type LlmModel, PROVIDERS, getLlmModel } from './llm/index.js'
 import { createKeywordRetriever } from './retrieval/index.js'
 import { createSqliteStore } from './store/sqlite.js'
@@ -40,7 +40,11 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
     --days <n>          raw 回溯天数(默认 config.json ingest.setupDays,90)
     --refine-days <n>   LLM 提炼的近期天数(默认 ingest.refineDays,7)
     -y, --yes           跳过费用确认
-  serve               常驻:监听新 session,静置后自动提炼,空闲时补历史(Ctrl-C 退出)
+  serve               常驻:监听新 session,静置后自动提炼,空闲时补历史;
+                      同时在 http://127.0.0.1:4319 提供 HTTP 接口与页面(Ctrl-C 退出)。
+                      未初始化的库只采集不提炼,在页面上看过预估并确认后才开始
+    --port <n>          HTTP 端口(默认 config.json server.port,4319)
+    --no-http           不起 HTTP,只做采集与提炼
   status              数据新鲜度、各档待提炼组数、今日 LLM 用量与补历史预算
   ask "<问题>"         问工作记忆:Agent 多步检索后给出带引用的答案(Ctrl-C 中断)
     --session <id>      续接会话(追问)
@@ -104,9 +108,14 @@ function pipelineDeps(store: Store, config: EchoConfig, model: LlmModel | undefi
   }
 }
 
-/** 组装 Agent 依赖:chat 档答题,batch 档做会话压缩与按需提炼 */
-function agentDeps(store: Store, config: EchoConfig, model: LlmModel): AgentDeps {
-  const batch = getLlmModel('batch', { config: config.llm })
+/** 组装 Agent 依赖:chat 档答题,batch 档做会话压缩与按需提炼(batchOverride 即 serve 的 --model) */
+function agentDeps(
+  store: Store,
+  config: EchoConfig,
+  model: LlmModel,
+  batchOverride?: string,
+): AgentDeps {
+  const batch = getLlmModel('batch', { config: config.llm, override: batchOverride })
   return {
     store,
     retriever: createKeywordRetriever(store),
@@ -164,31 +173,76 @@ async function ask(question: string): Promise<boolean> {
   }
 }
 
-/** serve:常驻调度,直到 SIGINT / SIGTERM;退出时等当前组完成 */
-async function serve(deps: PipelineDeps, io: CommandIo): Promise<void> {
-  const stamp = () => new Date().toTimeString().slice(0, 5)
-  const log = (line: string | undefined) => {
-    if (line !== undefined) io.log(`[${stamp()}] ${line}`)
-  }
-  const scheduler = createScheduler({
-    deps: { ...deps, onEvent: (e) => e.type === 'job.failed' && log(`${e.kind} 失败: ${e.error}`) },
-    watchDirs: deps.collectors.map((c) => c.root),
-    onCollect: (r) => log(formatCollect(r)),
-    onTick: (r) => log(formatTick(r)),
-    onError: (e) => log(`出错: ${e instanceof Error ? e.message : String(e)}`),
+/** 模型标签 provider/model */
+function modelLabel(model: LlmModel | undefined): string | undefined {
+  return model !== undefined ? `${model.provider}/${model.id}` : undefined
+}
+
+/** 在 127.0.0.1:<port> 上监听(只监听本机,不提供改成 0.0.0.0 的配置);端口被占用时 reject */
+function listen(app: Hono, port: number): Promise<ServeListener> {
+  return new Promise((resolve, reject) => {
+    const server = serveHttp({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => {
+      resolve({
+        close: () =>
+          new Promise<void>((done) => {
+            server.close(() => done())
+          }),
+        closeAllConnections: () => {
+          if ('closeAllConnections' in server) server.closeAllConnections()
+        },
+      })
+    })
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      reject(
+        error.code === 'EADDRINUSE'
+          ? new Error(
+              `端口 ${port} 已被占用:用 --port <n> 或 config.json 的 server.port 换一个,或先停掉占用它的进程`,
+            )
+          : error,
+      )
+    })
   })
-  const stopped = new Promise<void>((resolve) => {
-    const onSignal = () => {
-      log('收到退出信号,等当前组完成…')
-      void scheduler.stop().then(resolve)
-    }
-    process.once('SIGINT', onSignal)
-    process.once('SIGTERM', onSignal)
-  })
-  log(`serve 已启动(静置 ${deps.settings.settleMinutes} 分钟后提炼),Ctrl-C 退出`)
-  await scheduler.start()
-  await stopped
-  log('已退出')
+}
+
+/** serve:解析两档模型与端口,其余交给 runServe;直到 SIGINT / SIGTERM */
+async function serveCommand(
+  store: Store,
+  config: EchoConfig,
+  args: CliArgs,
+  io: CommandIo,
+  processStartedAt: Date,
+): Promise<void> {
+  const batch = resolveBatchModel(args, config, io)
+  // serve 的 --model 指的是 batch 档;chat 档用 WECHO_CHAT_MODEL / config.json 的 llm.chat
+  const chat = args.noHttp
+    ? undefined
+    : getLlmModel('chat', { config: config.llm, onNotice: io.log })
+  const keys = Object.values(PROVIDERS).map((p) => p.envKey)
+  await runServe(
+    {
+      store,
+      version: pkg.version,
+      pipeline: { ...pipelineDeps(store, config, batch), failures: createFailureTracker() },
+      agent: chat !== undefined ? agentDeps(store, config, chat, args.model) : undefined,
+      unavailableReason: `没有可用的 chat 档模型:请配置 ${keys.join(' 或 ')}`,
+      models: { chat: modelLabel(chat), batch: modelLabel(batch) },
+      batchPrice: batch?.cost,
+      server: {
+        ...config.server,
+        port: args.port !== undefined ? assertPort(args.port, '--port') : config.server.port,
+      },
+      http: !args.noHttp,
+      // 源码运行(src/index.ts)与打包后(dist/index.js)都在仓库根的下一层
+      webDir: fileURLToPath(new URL('../web/dist', import.meta.url)),
+      processStartedAt,
+      listen,
+      onExitSignal: (handler) => {
+        process.once('SIGINT', handler)
+        process.once('SIGTERM', handler)
+      },
+    },
+    io,
+  )
 }
 
 async function main(argv: readonly string[]): Promise<void> {
@@ -242,15 +296,7 @@ async function main(argv: readonly string[]): Promise<void> {
       case 'serve': {
         const release = await acquireIngestLock(store, 'serve')
         try {
-          await store.markInterruptedJobs()
-          // 失败计数是进程内的,重启即重新尝试;meta 里的展示记录同步清空
-          await store.deleteMeta(META_LLM_FAILED)
-          await markStaleRuns(store, processStartedAt, new Date())
-          const model = resolveBatchModel(args, config, io)
-          await serve(
-            { ...pipelineDeps(store, config, model), failures: createFailureTracker() },
-            io,
-          )
+          await serveCommand(store, config, args, io, processStartedAt)
         } finally {
           await release()
         }

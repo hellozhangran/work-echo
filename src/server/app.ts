@@ -17,6 +17,7 @@ import { registerSessionRoutes } from './routes/sessions.js'
 import { registerStatusRoutes } from './routes/status.js'
 import type { RunManager } from './run-manager.js'
 import type { IntervalTimers } from './sse.js'
+import { registerStaticRoutes } from './static.js'
 
 /** 应用依赖,由 serve 组装 */
 export interface ServerDeps {
@@ -38,12 +39,14 @@ export interface ServerDeps {
   runs: RunManager
   /** 全局事件(ingest 进度、初始化状态变化) */
   hub: EventHub
+  /** 前端构建产物目录(web/dist);不存在时 / 返回说明文字 */
+  webDir?: string | undefined
   now?: (() => Date) | undefined
   /** SSE 心跳用的定时器,可注入(测试) */
   timers?: IntervalTimers | undefined
 }
 
-/** 组装应用:守卫、各资源路由、未知接口 404、统一错误处理 */
+/** 组装应用:守卫、各资源路由、未知接口 404、静态托管、统一错误处理 */
 export function createApp(deps: ServerDeps): Hono {
   const app = new Hono()
   app.use('*', createGuard(deps.server))
@@ -58,6 +61,7 @@ export function createApp(deps: ServerDeps): Hono {
   app.all('/api/*', () => {
     throw new ApiError('not_found', '接口不存在')
   })
+  registerStaticRoutes(app, deps.webDir)
   app.notFound((c) => failFrom(c, new ApiError('not_found', '页面不存在')))
   return app
 }
