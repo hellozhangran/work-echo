@@ -10,7 +10,7 @@ import type { Hono } from 'hono'
 import pkg from '../package.json' with { type: 'json' }
 import type { AgentDeps } from './agent/loop.js'
 import { createGroupRefiner } from './agent/tools/index.js'
-import { runAsk, runRunShow, runRuns } from './cli/agent.js'
+import { DECIDE_USAGE, runAsk, runDecide, runRunShow, runRuns } from './cli/agent.js'
 import { type CliArgs, parseCliArgs } from './cli/args.js'
 import {
   type CommandIo,
@@ -25,6 +25,7 @@ import {
 import { DEMO_USAGE, runDemoInit } from './cli/demo.js'
 import { runEval } from './cli/eval.js'
 import { runMcp } from './cli/mcp.js'
+import { runMemory } from './cli/memory.js'
 import { type ServeListener, runServe } from './cli/serve.js'
 import { DEFAULT_RETRIEVAL, assertPort, loadConfig, loadDotEnv } from './config/index.js'
 import type { EchoConfig } from './config/types.js'
@@ -57,11 +58,20 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
     --port <n>          HTTP 端口(默认 config.json server.port,4319)
     --no-http           不起 HTTP,只做采集与提炼
   status              数据新鲜度、各档待提炼组数、今日 LLM 用量与补历史预算
-  ask "<问题>"         问工作记忆:Agent 多步检索后给出带引用的答案(Ctrl-C 中断)
+  ask "<问题>"         问工作记忆:Agent 多步检索后给出带引用的答案(Ctrl-C 中断)。
+                      它想记住一条长期偏好时会停下来等你确认:终端里就地询问(y / n / e 修改后保存);
+                      管道或 --json 时打印请求后退出,之后用 approve / reject 继续
     --session <id>      续接会话(追问)
     --model <值>        指定 chat 档模型(也可用 WECHO_CHAT_MODEL 或 config.json 的 llm.chat)
     --json              逐行输出事件 JSON
     --resume <runId>    恢复一次被中断的运行
+  approve <runId>     同意一次运行当前待确认的请求,运行从断点继续
+    --content <内容>    修改后再保存(只对「想记住」的请求有效)
+  reject <runId>      拒绝一次运行当前待确认的请求,运行从断点继续
+    --reason <原因>     告诉 Agent 为什么不要
+  memory              列出长期记忆(关于你的、跨会话有效的事实与偏好,每次回答都会带着)
+  memory add "<内容>"  手动添加一条
+  memory rm <短id>     删除一条
   runs                列出最近的运行
     --session <id>      只看某会话
     --limit <n>         条数上限(默认 20)
@@ -185,16 +195,48 @@ function agentDeps(
         ? createGroupRefiner(store, createLlmRefiner({ model: batch }))
         : undefined,
     settings: config.agent,
+    // ask / serve 带长期记忆与两个需确认的写操作工具;评测与 MCP 各自组装依赖,不走这里
+    memory: true,
   }
 }
 
-/** ask:解析 chat 档模型、接 Ctrl-C 中断,其余交给 runAsk;退出码由它给出 */
+/**
+ * 读一行终端输入(ask / approve / reject 遇到确认请求时用)。每次提问新开一个 readline,问完即关;
+ * Ctrl-C 或输入结束时 reject——由调用方当作「这次不做决定」处理,请求留着之后再说
+ */
+function readLine(prompt: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    let answered = false
+    rl.once('SIGINT', () => rl.close())
+    rl.once('close', () => {
+      if (!answered) reject(new Error('输入已结束'))
+    })
+    rl.question(prompt).then(
+      (answer) => {
+        answered = true
+        rl.close()
+        resolve(answer)
+      },
+      (error: unknown) => reject(error),
+    )
+  })
+}
+
+/** 在终端里(stdin / stdout 都是 TTY)且不是 --json 时才就地询问确认 */
+function approvalInput(args: CliArgs): ((prompt: string) => Promise<string>) | undefined {
+  const interactive = process.stdin.isTTY === true && process.stdout.isTTY === true
+  return interactive && !args.json ? readLine : undefined
+}
+
+/** ask / approve / reject:解析 chat 档模型、接 Ctrl-C 中断,其余交给 runAsk / runDecide;退出码由它们给出 */
 async function askCommand(
   store: Store,
   config: EchoConfig,
   args: CliArgs,
   io: CommandIo,
   processStartedAt: Date,
+  decision?: 'approved' | 'rejected',
 ): Promise<void> {
   // --json 时 stdout 只放事件 JSON,模型回退之类的提示走 stderr
   const onNotice = args.json ? (line: string) => console.error(line) : io.log
@@ -203,19 +245,39 @@ async function askCommand(
   const onSigint = () => controller.abort()
   process.once('SIGINT', onSigint)
   try {
-    const code = await runAsk(
-      store,
-      model !== undefined ? agentDeps(store, config, model, retrieverOf(store, config)) : undefined,
-      {
-        question: args.positionals.join(' ').trim(),
-        sessionId: args.session,
-        resume: args.resume,
-        json: args.json,
-        signal: controller.signal,
-        processStartedAt,
-      },
-      io,
-    )
+    const deps =
+      model !== undefined ? agentDeps(store, config, model, retrieverOf(store, config)) : undefined
+    const shared = {
+      json: args.json,
+      signal: controller.signal,
+      processStartedAt,
+      input: approvalInput(args),
+    }
+    const code =
+      decision !== undefined
+        ? await runDecide(
+            store,
+            deps,
+            {
+              ...shared,
+              runId: args.positionals[0] ?? '',
+              decision,
+              content: args.content,
+              reason: args.reason,
+            },
+            io,
+          )
+        : await runAsk(
+            store,
+            deps,
+            {
+              ...shared,
+              question: args.positionals.join(' ').trim(),
+              sessionId: args.session,
+              resume: args.resume,
+            },
+            io,
+          )
     if (code !== 0) process.exitCode = code
   } finally {
     process.off('SIGINT', onSigint)
@@ -496,6 +558,28 @@ async function main(argv: readonly string[]): Promise<void> {
       }
       case 'ask': {
         await askCommand(store, config, args, io, processStartedAt)
+        break
+      }
+      case 'approve':
+      case 'reject': {
+        if (args.positionals[0] === undefined) {
+          io.log(DECIDE_USAGE)
+          process.exitCode = 1
+          break
+        }
+        await askCommand(
+          store,
+          config,
+          args,
+          io,
+          processStartedAt,
+          args.command === 'approve' ? 'approved' : 'rejected',
+        )
+        break
+      }
+      case 'memory': {
+        const code = await runMemory(store, { positionals: args.positionals, now: new Date() }, io)
+        if (code !== 0) process.exitCode = code
         break
       }
       case 'runs': {

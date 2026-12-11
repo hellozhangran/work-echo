@@ -45,6 +45,25 @@ describe('parseCliArgs', () => {
     expect(parseCliArgs(['ask', '--resume', 'r1'])).toMatchObject({ resume: 'r1', json: false })
   })
 
+  it('memory / approve / reject:子命令在位置参数里,--content / --reason', () => {
+    expect(parseCliArgs(['memory', 'add', '周报按项目分组'])).toMatchObject({
+      command: 'memory',
+      positionals: ['add', '周报按项目分组'],
+    })
+    expect(parseCliArgs(['approve', 'r1', '--content', '改过的内容'])).toMatchObject({
+      command: 'approve',
+      positionals: ['r1'],
+      content: '改过的内容',
+      reason: undefined,
+    })
+    expect(parseCliArgs(['reject', 'r1', '--reason', '只是这一次'])).toMatchObject({
+      command: 'reject',
+      positionals: ['r1'],
+      content: undefined,
+      reason: '只是这一次',
+    })
+  })
+
   it('setup / serve 的 --rule 与 --model', () => {
     const r = parseCliArgs(['serve', '--rule', '--model', 'claude-sonnet-5'])
     expect(r.rule).toBe(true)

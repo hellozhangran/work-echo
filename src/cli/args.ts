@@ -2,7 +2,7 @@
 import { parseArgs as nodeParseArgs } from 'node:util'
 
 export interface CliArgs {
-  /** 子命令:setup / serve / status / ask / runs / list / search / index / eval / demo / mcp */
+  /** 子命令:setup / serve / status / ask / approve / reject / runs / memory / list / search / index / eval / demo / mcp */
   command: string | undefined
   /** 子命令之后的位置参数 */
   positionals: string[]
@@ -32,8 +32,12 @@ export interface CliArgs {
   session: string | undefined
   /** ask:恢复中断的运行 */
   resume: string | undefined
-  /** ask:逐行输出事件 JSON */
+  /** ask / approve / reject:逐行输出事件 JSON */
   json: boolean
+  /** approve:修改后的记忆内容 */
+  content: string | undefined
+  /** reject:拒绝原因 */
+  reason: string | undefined
   /** serve:HTTP 端口(覆盖 config 的 server.port) */
   port: number | undefined
   /** serve:不起 HTTP,只做采集与提炼 */
@@ -114,6 +118,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       session: { type: 'string' },
       resume: { type: 'string' },
       json: { type: 'boolean' },
+      content: { type: 'string' },
+      reason: { type: 'string' },
       port: { type: 'string' },
       'no-http': { type: 'boolean' },
       dataset: { type: 'string' },
@@ -146,6 +152,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     session: asString(values.session),
     resume: asString(values.resume),
     json: values.json === true,
+    content: asString(values.content),
+    reason: asString(values.reason),
     port: asInt(values.port, '--port', 1),
     noHttp: values['no-http'] === true,
     dataset: asString(values.dataset),
