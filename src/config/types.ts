@@ -56,6 +56,15 @@ export interface ServerSettings {
   maxConcurrentRuns: number
 }
 
+/**
+ * config.json 的 sources 段(spec 0012 实现期补充):采集源的根目录,不配则用各采集器的默认目录
+ * (~/.claude/projects、~/.codex/sessions)。演示数据目录用它把采集源指向目录内的演示 session。
+ */
+export interface SourceRoots {
+  claude?: string
+  codex?: string
+}
+
 export interface EchoConfig {
   paths: EchoPaths
   logLevel: LogLevel
@@ -67,4 +76,6 @@ export interface EchoConfig {
   agent: AgentSettings
   /** 本地服务参数(来自 config.json,未配取默认值) */
   server: ServerSettings
+  /** 采集源根目录(来自 config.json,未配为空对象 = 各采集器默认目录) */
+  sources: SourceRoots
 }

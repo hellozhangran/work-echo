@@ -188,6 +188,24 @@ describe('loadIngestSettings', () => {
     }
   })
 
+  it('sources 段:默认空、可只配一个、非法值报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    const file = join(dir, 'config.json')
+    const env = { WECHO_DATA_DIR: dir }
+    expect(loadConfig(env).sources).toEqual({})
+
+    writeFileSync(file, JSON.stringify({ sources: { claude: '/data/sessions/claude' } }))
+    expect(loadConfig(env).sources).toEqual({ claude: '/data/sessions/claude' })
+
+    writeFileSync(file, JSON.stringify({ sources: { claude: '/a', codex: '/b', other: 1 } }))
+    expect(loadConfig(env).sources).toEqual({ claude: '/a', codex: '/b' })
+
+    for (const bad of [{ claude: 1 }, { codex: '' }]) {
+      writeFileSync(file, JSON.stringify({ sources: bad }))
+      expect(() => loadConfig(env), JSON.stringify(bad)).toThrow(/sources\./)
+    }
+  })
+
   it('assertPort:合法返回原值,非法报错并带上标签', () => {
     expect(assertPort(43190, '--port')).toBe(43190)
     expect(() => assertPort(0, '--port')).toThrow(/--port 必须是 1~65535 的整数/)

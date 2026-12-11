@@ -1,0 +1,757 @@
+{
+  "version": 1,
+  "refinedBy": "llm:deepseek/deepseek-v4-flash",
+  "groups": [
+    {
+      "source": "claude",
+      "groupId": "fernlog-post-title-brainstorm",
+      "activities": [
+        {
+          "id": "act:claude:fernlog-post-title-brainstorm:0",
+          "rawIds": [
+            "claude:fernlog-post-title-brainstorm:0",
+            "claude:fernlog-post-title-brainstorm:1"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-14T04:00:00.000Z",
+          "project": "/Users/demo/code/fernlog",
+          "title": "规划幂等实践博客的标题与结构",
+          "summary": "用户想把工作中处理重复退款、给接口加幂等的经历写成博客,请助手先想标题,再从备选中选定一个,最后确定文章结构和篇幅。产出为4个备选标题、选定的主标题,以及四段式大纲和2000字篇幅目标。",
+          "detail": "背景:用户在工作中遇到重复退款问题,通过给接口加幂等解决,想写成一篇博客分享。\n\n过程:\n1. 用户先要求提供几个标题。助手给出 4 个备选:\n   - 《退了两次款之后,我才认真对待幂等》\n   - 《Webhook 会重试,你的接口准备好了吗》\n   - 《一个唯一约束解决的线上事故》\n   - 《幂等键设计笔记:从一次重复退款说起》\n2. 用户选定第一个标题(《退了两次款之后,我才认真对待幂等》),接着询问文章结构如何安排。\n3. 助手建议分四段:\n   - 事故经过:用户被退款两次\n   - 原因:网关超时重试、接口没有去重\n   - 解法:幂等键 + 唯一约束 + 异步处理\n   - 复盘:灰度开关、如何验证\n   并建议篇幅控制在 2000 字左右,配一张时序图。\n\n结果:标题与文章大纲均已确定。\n遗留:实际正文撰写、时序图绘制尚未开始。",
+          "type": "chat",
+          "tags": [
+            "幂等",
+            "博客写作",
+            "退款"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:22.602Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "fernlog-rss-sitemap",
+      "activities": [
+        {
+          "id": "act:claude:fernlog-rss-sitemap:0",
+          "rawIds": [
+            "claude:fernlog-rss-sitemap:0",
+            "claude:fernlog-rss-sitemap:1",
+            "claude:fernlog-rss-sitemap:2"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-07T03:30:00.000Z",
+          "project": "/Users/demo/code/fernlog",
+          "title": "为 Astro 博客 fernlog 添加 RSS 与 sitemap 订阅",
+          "summary": "用 @astrojs/rss 生成 rss.xml,输出最近 20 篇文章;装 @astrojs/sitemap 并配置 site,构建生成 sitemap-index.xml;在 BaseLayout 的 head 与页脚加上 RSS 订阅链接,本地构建验证通过。",
+          "detail": "目标:给 Astro 博客 fernlog 增加 RSS 订阅与 sitemap,并在页面里暴露订阅入口。\n\n步骤与决策:\n1. RSS:采用官方 @astrojs/rss,新增 src/pages/rss.xml.js;从 content collection 读取全部文章,过滤掉 draft: true 的草稿,按发布日期倒序取最近 20 篇,条目包含标题、摘要和链接。\n2. Sitemap:安装 @astrojs/sitemap,在 astro.config.mjs 中把 site 配成 https://fernlog.example,构建后产出 sitemap-index.xml;同样在 sitemap 中过滤草稿文章。\n3. 页面集成:在 BaseLayout.astro 的 head 中加入 <link rel=\"alternate\" type=\"application/rss+xml\">,并在页脚添加 RSS 图标链接。\n\n问题与解决:未出现阻塞性问题,关键是草稿过滤需在 RSS 与 sitemap 两处都做,避免草稿泄露。\n\n结果:本地构建验证通过,rss.xml 中实际包含 14 篇文章(少于 20 篇上限,说明当前已发布文章总数即为 14)。\n遗留:无明确未完成事项;注意 site 目前是示例域名 https://fernlog.example,上线前需换成真实域名。",
+          "type": "coding",
+          "tags": [
+            "Astro",
+            "@astrojs/rss",
+            "sitemap"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:22.627Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "lumenstall-cart-coupon-stacking",
+      "activities": [
+        {
+          "id": "act:claude:lumenstall-cart-coupon-stacking:0",
+          "rawIds": [
+            "claude:lumenstall-cart-coupon-stacking:0",
+            "claude:lumenstall-cart-coupon-stacking:1",
+            "claude:lumenstall-cart-coupon-stacking:2",
+            "claude:lumenstall-cart-coupon-stacking:3",
+            "claude:lumenstall-cart-coupon-stacking:4"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-02T02:10:00.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "实现购物车优惠券叠加规则",
+          "summary": "按产品规则实现满减券与折扣券互斥、运费券可叠加、单单最多 2 张券。抽离独立的校验函数 validateCouponCombo,改造 pricing 计算顺序,补充前端冲突提示与单测后提交。遗留运费券导致金额可能为负的下限保护问题。",
+          "detail": "背景与目标:\n- 产品规则:满减券和折扣券互斥;运费券可与任意一张叠加;一单最多 2 张券。\n\n现状排查:\n- 优惠计算集中在 src/cart/pricing.ts 的 applyCoupon,原本只支持单张券,直接把 cart.coupon 的减免额从小计里扣掉。\n- 结论:需把 coupon 字段改为数组,并在计算前做组合校验。\n\n规则校验实现:\n- 新增 src/cart/coupon-rules.ts,导出 validateCouponCombo(coupons):\n  1) 超过 2 张直接拒绝;\n  2) 同时出现满减券(threshold)与折扣券(percent)时返回错误码 CONFLICT_THRESHOLD_PERCENT;\n  3) 运费券(shipping)不参与互斥判断。\n- 抽成独立函数是为了以后加新券种方便扩展。\n\n计算改造:\n- pricing.ts 中 cart.coupon 改为 cart.coupons 数组;\n- 计算顺序固定为:先商品券(满减或折扣),再运费券。\n\n前端提示:\n- CouponPicker 中选中第二张冲突券时,把冲突的那张置灰,并显示文案「满减券与折扣券不可同时使用」,文案走 i18n key cart.coupon.conflict;\n- 接口层同时返回 409 与错误码 CONFLICT_THRESHOLD_PERCENT 兜底,防止绕过前端。\n\n单测:\n- 新增 6 个用例:满减+运费通过、折扣+运费通过、满减+折扣拒绝、3 张券拒绝、单张券通过、空数组通过;全部通过。\n\n结果与遗留:\n- 已提交:feat(cart): 支持优惠券叠加(满减与折扣互斥,运费券可叠加,最多 2 张)。\n- 遗留:运费券叠加后未处理金额下限,订单金额理论上可能被减成负数,建议后续补下限保护。",
+          "type": "coding",
+          "tags": [
+            "购物车",
+            "优惠券",
+            "TypeScript"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:23.184Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "lumenstall-checkout-safari-blank",
+      "activities": [
+        {
+          "id": "act:claude:lumenstall-checkout-safari-blank:0",
+          "rawIds": [
+            "claude:lumenstall-checkout-safari-blank:0",
+            "claude:lumenstall-checkout-safari-blank:1",
+            "claude:lumenstall-checkout-safari-blank:2",
+            "claude:lumenstall-checkout-safari-blank:3"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-03T03:00:00.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "修复 Safari 结算页白屏并加错误边界与兼容性检查",
+          "summary": "定位线上结算页白屏原因:老版本 Safari 不支持 structuredClone,抛 ReferenceError 且无错误边界导致整页白屏。改用项目内 deepClone 工具函数,新增 CheckoutErrorBoundary 包裹结算页,并引入 eslint-plugin-compat + browserslist 防止再次使用不兼容 API。",
+          "detail": "背景:线上用户反馈结算页填完地址点提交后白屏,仅 Safari 复现,Chrome 正常。\n\n1) 定位原因:查阅 AddressForm 提交流程,onSubmit 里用 structuredClone(formState) 复制表单数据;structuredClone 在 Safari 15.4 之前不存在,老版本 Safari 会抛 ReferenceError,而组件外层没有错误边界,导致整页白屏。\n2) 监控验证:查错误监控过去 7 天共 132 条「ReferenceError: Can't find variable: structuredClone」,全部来自 Safari 15.0~15.3,与用户反馈时间吻合,确认根因。\n3) 修复:把 structuredClone 替换为项目已有的 deepClone 工具函数(src/utils/clone.ts);新增 CheckoutErrorBoundary 包住结算页,出错时显示「页面出了点问题,请刷新重试」并上报错误,避免整页白屏。\n4) 预防:引入 eslint-plugin-compat,在 package.json 的 browserslist 中声明 safari >= 14,使用目标浏览器不支持的 API 会在 lint 阶段报错;本地跑过一遍 lint,目前仅 structuredClone 一处(已修)。\n\n结果:故障点已修复并加上兜底与静态检查,无遗留事项。",
+          "type": "debugging",
+          "tags": [
+            "Safari兼容",
+            "structuredClone",
+            "错误边界"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:24.492Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "lumenstall-coupon-negative-total",
+      "activities": [
+        {
+          "id": "act:claude:lumenstall-coupon-negative-total:0",
+          "rawIds": [
+            "claude:lumenstall-coupon-negative-total:0",
+            "claude:lumenstall-coupon-negative-total:1",
+            "claude:lumenstall-coupon-negative-total:2"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-16T02:40:00.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "修复运费券叠加导致订单金额为负的问题",
+          "summary": "排查线上订单应付金额为负的问题,定位到 pricing.ts 中运费券从订单总额扣减而非只抵扣运费。改为 min(券面额, 实际运费) 并对最终金额统一 Math.max(0, total),补 3 个单测。同时统计出 11 月 2 日上线以来 17 单受影响、合计 -143 元,已导出订单号交运营处理。",
+          "detail": "**背景**:此前做优惠券叠加功能时遗留问题,线上出现订单金额为负。\n\n**原因确认(轮 1)**:\n- 案例:订单小计 52 元,先用「满 50 减 45」满减券,商品金额剩 7 元;再叠加 10 元运费券,而该单本身包邮(运费 0)。\n- 问题代码在 pricing.ts:运费券的减免额直接从订单总额扣减,没有限制在实际运费范围内,导致总额 7 - 10 = -3 元。\n- 通过 Read / Bash 工具查看代码与数据确认根因。\n\n**修复(轮 2)**:\n- 改动一:运费券减免额改为 min(券面额, 实际运费),即只抵扣运费部分。\n- 改动二:最终应付金额统一过一层 Math.max(0, total),保证任何情况下金额不小于 0。\n- 补充 3 个单测:包邮订单使用运费券、满减后再叠加运费券、运费小于券面额。\n\n**线上影响评估(轮 3)**:\n- 查询 11 月 2 日上线以来订单,共 17 单应付金额为负,合计 -143 元。\n- 这些订单均未实际打款(支付网关拒绝负金额),状态停在待支付。\n- 已导出订单号列表给运营,建议批量关闭这些订单后给用户补发同面额优惠券。\n\n**结果与遗留**:代码修复 + 单测已完成;异常订单的关闭与补券动作交由运营执行,尚未确认执行结果。",
+          "type": "debugging",
+          "tags": [
+            "pricing",
+            "优惠券叠加",
+            "单测"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:25.019Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "lumenstall-i18n-library-research",
+      "activities": [
+        {
+          "id": "act:claude:lumenstall-i18n-library-research:0",
+          "rawIds": [
+            "claude:lumenstall-i18n-library-research:0",
+            "claude:lumenstall-i18n-library-research:1",
+            "claude:lumenstall-i18n-library-research:2",
+            "claude:lumenstall-i18n-library-research:3"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-10T02:15:00.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "调研并选定 next-intl 作为国际化方案",
+          "summary": "为下季度上线德语和日语站做 i18n 选型,对比 next-intl、react-i18next、Lingui 三个方案。从 App Router 适配、ICU 复数与货币格式化、打包体积三方面评估,最终选定 next-intl。并规划了按 checkout →商品页→账户页的渐进迁移顺序。",
+          "detail": "背景与目标:团队计划下季度为 storefront 增加德语和日语支持,需要为 Next.js App Router 项目选定 i18n 方案,候选为 next-intl、react-i18next、Lingui。\n\n对比结论(按维度):\n- App Router 适配:next-intl 专为 App Router 设计,原生支持 server components 和 locale-prefixed 路由(/[locale]/ 段),几乎无需胶水代码;react-i18next 使用最广,但 server component 需要额外接线;Lingui 抽词工具链最强(基于 macro),但引入编译步骤和 SWC 插件。\n- ICU 复数与货币格式化:三者都支持 ICU message 语法。next-intl 内置基于 Intl 的 number/date/currency formatter 并支持 per-locale 默认值,useFormatter 写起来代码最少;react-i18next 需要额外 i18next-icu 插件;Lingui 原生支持 ICU。\n- 客户端包体积(约值,gzip):next-intl ~14 KB,react-i18next + i18next ~22 KB,Lingui ~6 KB(Lingui 因消息预编译所以运行时最小)。\n\n决策:选 next-intl。理由:原生 App Router 与 server component 支持、自带 locale 路由、胶水代码最少。已知取舍:抽词工具比不上 Lingui,计划自建一个小脚本来检测未使用的 key。\n\n后续计划:按计算/结算流程(checkout)→ 商品页 → 账户页的顺序分批迁移。\n\n遗留事项:自建未使用 key 检测脚本尚未实现;具体迁移排期与各页面文案抽取工作待开展。",
+          "type": "research",
+          "tags": [
+            "next-intl",
+            "i18n",
+            "Next.js App Router"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:26.237Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "lumenstall-i18n-nextintl-migration",
+      "activities": [
+        {
+          "id": "act:claude:lumenstall-i18n-nextintl-migration:0",
+          "rawIds": [
+            "claude:lumenstall-i18n-nextintl-migration:0",
+            "claude:lumenstall-i18n-nextintl-migration:1",
+            "claude:lumenstall-i18n-nextintl-migration:2",
+            "claude:lumenstall-i18n-nextintl-migration:3",
+            "claude:lumenstall-i18n-nextintl-migration:4",
+            "claude:lumenstall-i18n-nextintl-migration:5"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-11T05:40:00.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "完成 next-intl 迁移主体：路由、结账文案、货币与构建",
+          "summary": "安装 next-intl，将路由迁到 app/[locale] 并接入中件做 en/de/ja 多语言路由；抽取结账流程 87 条文案到 messages/en.json 并改用 useTranslations；修复 de 价格仍显示 $ 的问题，改用 useFormatter 按 locale 格式化货币；排查并修复静态页面构建报错 \"Unable to find next-intl locale\"；新增未使用/缺失翻译 key 检查脚本并接入 CI。目前检查结果为 0 未使用、0 缺失。",
+          "detail": "背景：按此前决定启动 next-intl 国际化迁移，整体分多步推进。\n\n一、语言路由（轮次1）\n- 安装 next-intl 依赖。\n- 把所有路由移动到 app/[locale]/ 目录下。\n- 新增 middleware.ts，配置 locales = ['en', 'de', 'ja']，defaultLocale = 'en'。\n- 访问 / 会重定向到 /en。\n\n二、结账文案抽取（轮次2）\n- 从 checkout 流程中抽取 87 条文案，写入 messages/en.json 的 checkout.* 命名空间。\n- 代码中替换为 useTranslations('checkout') 调用。\n- 同步创建 de.json、ja.json，先用英文文案占位并标记待翻译。\n\n三、货币显示问题修复（轮次3）\n- 用户反馈：德语（de）环境下价格仍显示 $。\n- 原因：使用了手写的 formatPrice 函数，未按 locale 处理货币。\n- 方案：改为 next-intl 的 useFormatter().number(value, { style: 'currency', currency })。\n- 货币由各 locale 的 storefront 配置决定（de 用 EUR，ja 用 JPY）；JPY 正确显示为无小数。\n\n四、静态构建报错排查（轮次4，承接前一天的工作）\n- 问题：静态页面构建失败，报 \"Unable to find next-intl locale\"。\n- 原因：静态渲染下 locale 需要显式设置。\n- 方案：在 app/[locale]/layout.tsx 中增加 generateStaticParams 返回全部 locale，并在每个静态 page/layout 顶部调用 setRequestLocale(locale)。\n- 结果：构建通过。\n\n五、翻译 key 检查脚本（轮次5）\n- 新增 scripts/check-i18n-keys.mjs：加载 messages/en.json，在源码中检索每个 key，若存在未使用 key 或 de/ja 缺少 en 中已有的 key，则以非零码退出。\n- 在 CI 中挂为 pnpm i18n:check。\n- 当前运行结果：0 个未使用、0 个缺失。\n\n六、进度盘点（轮次6）\n- 已完成：locale 路由、结账文案（87 条）、货币格式化、静态构建、CI key 检查。\n- 遗留：product 页面与 account 页面尚未迁移；de/ja 的真实译文需由本地化供应商提供（当前为英文占位）；头部语言切换器未实现。",
+          "type": "coding",
+          "tags": [
+            "next-intl",
+            "i18n",
+            "Next.js"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:27.731Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "lumenstall-plp-lcp-images",
+      "activities": [
+        {
+          "id": "act:claude:lumenstall-plp-lcp-images:0",
+          "rawIds": [
+            "claude:lumenstall-plp-lcp-images:0",
+            "claude:lumenstall-plp-lcp-images:1",
+            "claude:lumenstall-plp-lcp-images:2",
+            "claude:lumenstall-plp-lcp-images:3"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-04T02:30:00.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "优化商品列表页移动端LCP性能",
+          "summary": "诊断商品列表页移动端 LCP 4.1s 的原因:首图与 40+ 张未视口内图片争夺带宽。改为首屏图片 eager+high 优先级、其余懒加载,并加 srcset/sizes 与显式宽高,再启用 CDN 格式协商。移动端 LCP 降至 1.9s,CLS 0.01,首屏图片传输 5.3MB→0.7MB。",
+          "detail": "目标:商品列表页移动端性能差,Lighthouse LCP 4.1s,定位并修复瓶颈。\n\n诊断(#1):LCP 元素是第一个商品图片。网格中 48 张商品图全部以完整 1200px 宽度立即请求,且均无显式尺寸,首屏图片要与 40+ 张视口外图片争抢带宽。工具:Bash、Read。\n\n修复加载策略(#2):前 4 张置于首屏的卡片保持 loading=\"eager\" 并加 fetchpriority=\"high\",其余改为 loading=\"lazy\";每张卡片图新增 320/640/960 三档宽度的 srcset 与 sizes 属性,并补显式 width/height 以避免布局偏移(CLS)。\n\n图片格式(#3):确认图片 CDN 支持格式协商,在 src/lib/image-url.ts 的 URL 辅助函数中加 format=auto,支持 AVIF/WebP 的浏览器自动拿到这些格式而非 JPEG,卡片图平均体积由约 180KB 降到 46KB。\n\n验证结果(#4):重跑 Lighthouse,移动端 LCP 4.1s→1.9s,CLS 0.12→0.01,首屏图片总传输量 5.3MB→0.7MB。\n\n遗留:仍有一项可优化点——对图片 CDN 域名添加 preconnect。",
+          "type": "debugging",
+          "tags": [
+            "性能优化",
+            "Lighthouse",
+            "图片加载"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:27.200Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "lumenstall-wishlist-sync",
+      "activities": [
+        {
+          "id": "act:claude:lumenstall-wishlist-sync:0",
+          "rawIds": [
+            "claude:lumenstall-wishlist-sync:0",
+            "claude:lumenstall-wishlist-sync:1",
+            "claude:lumenstall-wishlist-sync:2",
+            "claude:lumenstall-wishlist-sync:3",
+            "claude:lumenstall-wishlist-sync:4"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-19T02:50:00.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "实现心愿单功能:游客本地保存与登录合并",
+          "summary": "为 lumenstall 实现心愿单:游客用 localStorage(lumenstall.wishlist.v1, 上限 200 个商品 id)保存,登录用户走 GET /api/wishlist。用 zustand store + persistence 中间件实现 add/remove/toggle,商品卡片与详情页加 WishlistButton,乐观更新失败回滚。登录时通过单次 POST /api/wishlist/merge 原子合并并清空本地 key,补充单测与 Playwright 测试后提交。",
+          "detail": "目标:实现心愿单功能,游客可收藏商品,登录后本地列表跟随账号合并到服务端。\n\n方案设计(轮1):\n- 游客:心愿单存 localStorage,key 为 lumenstall.wishlist.v1,内容为商品 id 数组,上限 200 条。\n- 登录用户:列表来自 GET /api/wishlist。\n- 登录时把本地列表合并进服务端列表。\n\nstore 与 UI 实现(轮2):\n- 新增 src/wishlist/store.ts:zustand store,提供 add / remove / toggle,并使用 persistence 中间件做本地持久化。\n- 新增 WishlistButton 组件,接入商品卡片和商品详情页。\n- 更新策略为乐观更新,API 调用失败时回滚。\n\n合并语义(轮3):\n- 按 product id 求并集:先服务端顺序,再接本地独有条目(按加入时间排序),去重。\n- 合并通过单次 POST /api/wishlist/merge 完成,保证服务端原子性;成功后清除本地 key。\n\n边界情况(轮4,含一处 Edit):\n- 已删除商品:合并不再保留,服务端返回被忽略的 id 列表,前端据此丢弃。\n- 缺货商品:保留在列表中,显示 \"Sold out\" 徽标与 \"Notify me\" 链接。\n\n测试与提交(轮5):\n- 为 store 与合并逻辑新增 9 个单元测试。\n- 新增 1 个 Playwright 测试覆盖游客→登录合并流程。\n- 提交信息:feat(wishlist): guest wishlist with merge on login。\n\n遗留:无明确未完成事项;已删除商品的返回 id 需前端配合丢弃。",
+          "type": "coding",
+          "tags": [
+            "zustand",
+            "wishlist",
+            "localStorage"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:29.166Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "pebblectl-deploy-rollback",
+      "activities": [
+        {
+          "id": "act:claude:pebblectl-deploy-rollback:0",
+          "rawIds": [
+            "claude:pebblectl-deploy-rollback:0",
+            "claude:pebblectl-deploy-rollback:1",
+            "claude:pebblectl-deploy-rollback:2",
+            "claude:pebblectl-deploy-rollback:3",
+            "claude:pebblectl-deploy-rollback:4"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-11T02:10:00.000Z",
+          "project": "/Users/demo/code/pebblectl",
+          "title": "为 pebblectl deploy 增加 --rollback 与历史记录",
+          "summary": "目标是让 pebblectl deploy 支持一条命令回滚到上一个版本。做法是每次部署成功后把版本信息追加到 .pebble/releases.json,--rollback 时读取上一条记录用其镜像 tag 重新部署。保留了最近 20 条历史,并新增 deploy history 子命令;生产环境加确认保护,最后在 staging 演练并补单测通过。",
+          "detail": "背景/目标:pebblectl deploy 原本只能往前发,出问题需要手动回滚,用户希望加 --rollback 参数一条命令回到上一个版本。\n\n关键设计与决策:\n- 部署历史落地在 .pebble/releases.json,每条记录含版本号、镜像 tag、时间、操作人。\n- 历史最多保留最近 20 条,超出丢弃最旧的(第 2 轮确定)。\n- 新增 `pebblectl deploy history` 子命令用于列出历史。\n- 回滚本身也写一条历史记录,标记 rollback: true(保留完整审计链)。\n\n实现(第 3 轮):\n- 新增 internal/deploy/history.go,负责读写 releases.json;写入采用先写临时文件再 rename 的方式,避免文件写坏。\n- deploy 命令新增 --rollback 和 --to <版本号> 两个参数;不带 --to 时默认回到上一条记录。\n\n安全确认(第 4 轮):\n- 用户要求回滚前确认,尤其生产环境。\n- 实现为:环境是 production 时必须输入环境名才能继续,或显式加 --yes 绕过;输出会打印「将从 v1.8.2 回滚到 v1.8.1」这样的版本对比。\n\n验证(第 5 轮):\n- 在 staging 演练一次,从 v1.8.2 回滚到 v1.8.1 用时 48 秒,健康检查通过。\n- 补了 8 个单测,覆盖空历史、只有一条记录、--to 指定不存在的版本等边界情况。\n\n结果:功能完成并验证通过。遗留:未提及生产环境实际回滚验证,也未提到 releases.json 并发写保护。",
+          "type": "coding",
+          "tags": [
+            "pebblectl",
+            "deploy",
+            "rollback"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:29.709Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "pebblectl-release-notes-command",
+      "activities": [
+        {
+          "id": "act:claude:pebblectl-release-notes-command:0",
+          "rawIds": [
+            "claude:pebblectl-release-notes-command:0",
+            "claude:pebblectl-release-notes-command:1",
+            "claude:pebblectl-release-notes-command:2",
+            "claude:pebblectl-release-notes-command:3"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-03T06:40:00.000Z",
+          "project": "/Users/demo/code/pebblectl",
+          "title": "实现 pebblectl release notes 命令",
+          "summary": "为 pebblectl 新增 release notes 子命令,从两个 tag 之间的 commit 生成发布说明。使用 cobra 按现有命令风格实现,解析 Conventional Commits 并分组成 Features/Fixes/Other 及置顶的 Breaking changes。支持 markdown/json 输出与链接跳转 commit,并补充了解析器表驱动测试和 markdown golden 文件测试。",
+          "detail": "目标:新增 `peblectl release notes --from v1.4.0 --to v1.5.0` 命令,基于两个 tag 之间的 commit 生成发布说明;若省略 --from 则取上一个 tag。\n\n关键动作与决策:\n1. 方案设计:用 git log 取两个 tag 之间的提交,按 Conventional Commits 规范解析,分组为 Features、Fixes、Other 三个 section。\n2. 实现(turn 2):按用户要求用 Go + cobra,风格与现有命令一致。新增 cmd/release_notes.go(命令入口)与 internal/changelog/parse.go(解析逻辑)。解析使用正则匹配 \"type(scope)!: subject\";带 ! 标记或含 BREAKING CHANGE footer 的提交单独归入置于顶部的 \"Breaking changes\" 区块。\n3. 输出能力扩展(turn 3):增加 --format markdown|json(markdown 为默认值)和 --output <file> 参数;markdown 输出每行链接到对应 commit,仓库 URL 取自 git remote。\n4. 测试(turn 4):为解析器编写表驱动测试,共 14 个用例,覆盖 scope、breaking 标记、格式不规范的 subject;另为 markdown 输出编写 golden-file 测试。\n\n结果:全部测试通过(\"All green\");命令与输出格式、测试齐备。\n\n遗留/未提及:未说明 git remote 缺失时链接如何退化、非法 tag 范围的错误处理,以及是否更新 README/文档。",
+          "type": "coding",
+          "tags": [
+            "Go",
+            "cobra",
+            "Conventional Commits"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:30.024Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "pebblectl-shell-completion",
+      "activities": [
+        {
+          "id": "act:claude:pebblectl-shell-completion:0",
+          "rawIds": [
+            "claude:pebblectl-shell-completion:0",
+            "claude:pebblectl-shell-completion:1",
+            "claude:pebblectl-shell-completion:2"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-17T06:30:00.000Z",
+          "project": "/Users/demo/code/pebblectl",
+          "title": "为 pebblectl 添加 zsh/fish/bash 补全及 env 补全",
+          "summary": "基于 Cobra 的补全能力，新增 pebblectl completion zsh|fish|bash 子命令并在 README 补充安装说明；随后为 --env 标志注册补全函数，从配置文件读取环境名，使 staging、production 及自定义环境可补全。",
+          "detail": "目标：给 pebblectl 命令行工具提供 shell 补全体验。\n\n时间线：\n1. 用户要求为 zsh 和 fish 添加补全。助手指出 Cobra 本身已能生成补全脚本，于是新增了 `peblectl completion zsh|fish|bash` 子命令（写文件操作），并在 README 中补充了各 shell 的安装/启用说明。\n2. 用户反馈 `pebblectl deploy --env` 之后环境名无法补全。原因分析：Cobra 的标志补全需要显式注册补全函数。做法：为 --env 调用 RegisterFlagCompletionFunc，函数从配置文件中读取环境名列表，因此能提示 staging、production 以及用户自定义的环境（编辑文件操作）。\n3. 补全可用但性能问题：用户反馈每次按 Tab 要等超过 1 秒。原因：补全路径会加载完整配置并调用 API 校验 token。解决：增加快速路径——当二进制以 __complete（Cobra 的补全调用模式）方式被调用时，只解析配置文件、跳过完整配置加载和 token 校验。效果：补全延迟从约 1.3 秒降到 40 毫秒。\n\n结果：zsh/fish/bash 三种 shell 的补全可用，--env 能补全环境名，补全响应时间降至约 40ms。遗留/未提及：未说明是否对其他标志（如 --cluster 等）做类似补全。",
+          "type": "coding",
+          "tags": [
+            "Cobra",
+            "shell completion",
+            "peblectl"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:31.670Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "tallybrook-duplicate-refund",
+      "activities": [
+        {
+          "id": "act:claude:tallybrook-duplicate-refund:0",
+          "rawIds": [
+            "claude:tallybrook-duplicate-refund:0",
+            "claude:tallybrook-duplicate-refund:1",
+            "claude:tallybrook-duplicate-refund:2",
+            "claude:tallybrook-duplicate-refund:3",
+            "claude:tallybrook-duplicate-refund:4",
+            "claude:tallybrook-duplicate-refund:5"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-04T06:10:00.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "定位并修复重复退款问题（ORD-48213）",
+          "summary": "排查客服升级的重复退款案例，确认是支付网关 webhook 重试 + 我方无幂等导致。统计出 23 笔订单共多退 1,846.50 USD，随后用幂等键 + 异步记账实现修复，补并发与部分退款测试，并输出事故总结。",
+          "detail": "目标/背景：客服升级案例，同一订单 ORD-48213 被退款两次，需查清原因并修复。\n\n排查（轮1）：日志显示 Corvid Pay 在 40 秒内两次投递 refund.requested webhook，event id 相同。根因是我们的首次响应耗时 31 秒超过网关 30 秒超时，网关重试；而 handler 没有去重，两次投递各发了一次退款。\n\n量化影响（轮2）：按 order_id 对近 60 天退款分组，筛出同一事件多笔退款的订单——23 笔订单存在重复退款，多退总额 1,846.50 USD。\n\n方案（轮3）：把退款做成幂等。新增 refund_requests 表，(order_id, idempotency_key) 唯一约束，idempotency_key 用网关 event id；handler 先插入，唯一约束冲突则返回 200 并跳过后续处理。同时把慢操作（ledger posting）移到后台任务，使 webhook 能在 2 秒内响应，从源头避免触发网关重试。\n\n实现（轮4）：新增迁移 0042_refund_requests.sql；修改 src/webhooks/refund-handler.ts，用 INSERT ... ON CONFLICT DO NOTHING 判断是否插入成功，未插入则直接退出；记账改走 enqueueLedgerPosting()。\n\n测试（轮5）：新增集成测试，并发投递同一 webhook 两次，断言只产生一条退款记录和一条 ledger 记录；另加测试验证同一订单的两个不同事件（部分退款）仍都能通过。\n\n收尾（轮6）：输出了事故文档总结（原因、影响、修复方案）。\n\n结果与遗留：代码、迁移、测试均已完成。遗留事项：修复需在 feature flag 后灰度上线；多退的 1,846.50 USD 需与财务协作追回。",
+          "type": "debugging",
+          "tags": [
+            "webhook",
+            "幂等",
+            "退款"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:32.840Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "tallybrook-job-queue-research",
+      "activities": [
+        {
+          "id": "act:claude:tallybrook-job-queue-research:0",
+          "rawIds": [
+            "claude:tallybrook-job-queue-research:0",
+            "claude:tallybrook-job-queue-research:1",
+            "claude:tallybrook-job-queue-research:2"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-12T06:30:00.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "调研并选定 pg-boss 做定时任务方案",
+          "summary": "为月度结账和发票生成的定时任务,对比 BullMQ、pg-boss、Temporal 三种方案。团队日常量约 5k jobs/天,现有栈是 Node + Postgres 且没有 Redis。最终决定采用 pg-boss,下一步在其上实现月度结账任务。",
+          "detail": "**目标/背景**:需要为月度结账(monthly close)和发票生成(invoice generation)引入定时任务调度能力;技术栈为 Node + Postgres,目前没有 Redis。\n\n**方案对比(第 1 轮)**:\n- BullMQ:成熟、速度快,但必须依赖 Redis,意味着要额外部署和监控一套 Redis。\n- pg-boss:基于 Postgres 的队列,使用 SKIP LOCKED 实现,自带 cron 调度和重试能力,不需要引入任何新基础设施。\n- Temporal:持久化工作流,保证性强,但要部署整套平台(server + workers),对少量定时任务来说是过度设计。\n\n**规模评估(第 2 轮)**:用户确认日任务量约 5k。结论是该量级对 pg-boss 毫无压力(中等规格 Postgres 实例即可轻松支撑每秒数百个任务,5k/天非常小)。需注意三点:pg-boss 会自建 pgboss schema;需要关注 archive 与清理(cleanup)配置;由于投递语义是 at-least-once,任务处理器必须保持幂等。\n\n**最终决策(第 3 轮)**:选择 pg-boss。理由:已有 Postgres、任务量低、开箱即得 cron、重试和死信队列(dead letter queue)。\n\n**遗留/后续**:只有在未来出现多步骤工作流且需要人工审批(human approval)时,才重新考虑 Temporal;下一步动作是在 pg-boss 上实现月度结账任务。",
+          "type": "research",
+          "tags": [
+            "pg-boss",
+            "Postgres",
+            "定时任务"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:32.229Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "tallybrook-month-end-slow-query",
+      "activities": [
+        {
+          "id": "act:claude:tallybrook-month-end-slow-query:0",
+          "rawIds": [
+            "claude:tallybrook-month-end-slow-query:0",
+            "claude:tallybrook-month-end-slow-query:1",
+            "claude:tallybrook-month-end-slow-query:2",
+            "claude:tallybrook-month-end-slow-query:3"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-10T06:00:00.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "优化月结报表接口 SQL,耗时从12秒降到380毫秒",
+          "summary": "针对月结报表接口 12 秒延迟，用 EXPLAIN ANALYZE 定位到 journal_lines 的顺序扫描；先加复合索引 (account_id, posted_at) 把耗时降到 1.1 秒，再把按账户重复执行的月度汇总 CTE 改写为单次 GROUP BY 聚合，最终降到 380 毫秒，并记录结论与迁移文件。",
+          "detail": "目标/背景：月结报表接口响应约 12 秒，需要定位并优化慢 SQL。\n\n过程与决策：\n1) 定位瓶颈：用 EXPLAIN ANALYZE 分析，发现耗时集中在 journal_lines 的 Seq Scan（约 11.4 秒）。原因是查询按 account_id 和 posted_at 范围过滤，但表上只有 account_id 单列索引，时间范围条件无法走索引，导致大量回表扫描行。\n2) 第一步优化：新增复合索引 idx_journal_lines_account_posted (account_id, posted_at)。为不锁表，使用 CREATE INDEX CONCURRENTLY 创建。执行计划由 Seq Scan 变为 Index Scan，耗时从 12 秒降到 1.1 秒。\n3) 第二步优化：发现报表 SQL 中存在按月汇总的 CTE，且每个账户都会重复执行一次。将其改写为一次 GROUP BY account_id, date_trunc('month', posted_at) 的聚合，避免重复计算，耗时进一步降到 380 毫秒。\n\n结果与遗留：月结报表接口从 12 秒优化到 380 毫秒。索引对应迁移文件为 0045_idx_journal_lines_account_posted.sql。遗留事项：若数据继续增长，可考虑对 journal_lines 按月分区。",
+          "type": "debugging",
+          "tags": [
+            "SQL",
+            "PostgreSQL",
+            "索引优化"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:33.958Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "tallybrook-refund-idempotency-rollout",
+      "activities": [
+        {
+          "id": "act:claude:tallybrook-refund-idempotency-rollout:0",
+          "rawIds": [
+            "claude:tallybrook-refund-idempotency-rollout:0",
+            "claude:tallybrook-refund-idempotency-rollout:1",
+            "claude:tallybrook-refund-idempotency-rollout:2"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-06T03:20:00.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "给退款幂等修复加开关并灰度上线生产",
+          "summary": "把周三完成的退款幂等修复用开关 refund_idempotency_v2 包住(默认关闭),迁移为增量式可先行发布。在 staging 用 500 条录制 webhook(注入 20% 重复)回放验证,再按 10% → 100% 灰度发布到生产,首日成功跳过 12 条重复投递。",
+          "detail": "目标:把既有的退款幂等修复安全推上线,先通过开关控制曝露面。\n\n1) 加开关(轮次1,11:20)\n- 新增开关 refund_idempotency_v2,默认关闭。\n- 关闭时 handler 行为与原来完全一致;开启时改用 refund_requests 表做幂等判断。\n- 相关数据库迁移设计为增量式(additive),因此迁移可以先于代码开关单独发布。\n\n2) staging 验证(轮次2,11:27)\n- 回放 500 条录制 webhook,并注入 20% 重复请求。\n- 结果:500 次投递、创建 400 笔退款、跳过 100 条重复、0 报错。\n- 因改为异步记账(asynchronous ledger posting),webhook 响应 p95 从 2.8 s 降到 180 ms。\n\n3) 生产灰度(轮次3,11:34)\n- 先按 10% 放量观察 1 小时,无报错后再放开到 100%。\n- 上线首日 handler 共跳过 12 条重复投递。\n\n遗留事项:\n- 已创建清理任务,计划两周后移除该开关。\n- 已把 23 个受影响订单的清单发给财务做回收处理。",
+          "type": "coding",
+          "tags": [
+            "feature flag",
+            "幂等",
+            "灰度发布"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:34.451Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "tallybrook-regional-tax-rates",
+      "activities": [
+        {
+          "id": "act:claude:tallybrook-regional-tax-rates:0",
+          "rawIds": [
+            "claude:tallybrook-regional-tax-rates:0",
+            "claude:tallybrook-regional-tax-rates:1",
+            "claude:tallybrook-regional-tax-rates:2",
+            "claude:tallybrook-regional-tax-rates:3",
+            "claude:tallybrook-regional-tax-rates:4"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-18T02:20:00.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "改造硬编码税率为按地区可配置税率表",
+          "summary": "将原本写死 13% 的税率改为按地区/类目/生效日期配置。先设计 tax_rates 表（基点存整数、daterange 生效区间），用 PostgreSQL 排它约束在数据库层保证区间不重叠，再实现查询函数、接入发票计算，最后补种子数据与 11 个单测。",
+          "detail": "背景：原系统中税率硬编码为 13%（invoice/total.ts 中常量 TAX_RATE = 0.13），需要支持按地区配置税率，且税率会调整、需要生效日期。\n\n1) 表结构设计（轮次 1）：新增 tax_rates 表，字段为 region_code（地区编码）、category（商品类目，可空表示通用）、rate_bps（税率，单位基点，1300 = 13%）、effective_from、effective_to（可空表示至今有效）。决策：用基点存整数以避免小数精度问题；约束要求同一地区同一类目的生效区间不允许重叠。\n\n2) 重叠约束方案（轮次 2）：采用 PostgreSQL 排它约束 EXCLUDE USING gist (region_code WITH =, category WITH =, daterange(effective_from, effective_to) WITH &&)，需要安装 btree_gist 扩展，使重叠区间在数据库层面被直接拒绝。\n\n3) 迁移与查询实现（轮次 3）：新增迁移文件 0046_tax_rates.sql 和 src/tax/lookup.ts，提供 getTaxRate(regionCode, category, date)。查找逻辑：优先匹配类目专属税率，找不到再回退到该地区的通用税率（category 为空），都没有则抛 TaxRateNotFound。另加一层进程内缓存，TTL 5 分钟。\n\n4) 接入发票计算（轮次 4）：修改 invoice/total.ts，删除常量 TAX_RATE = 0.13，改为按发票的 region_code 和开票日期调用 getTaxRate。兼容处理：老数据 region_code 为空时默认使用 CN-DEFAULT，维持 13% 不变。\n\n5) 种子数据与测试（轮次 5）：种子数据录入 3 个地区——CN-DEFAULT 13%、CN-HK 0%、SG 9%；新增 11 个单测，覆盖生效当天/失效当天等区间边界、类目回退、找不到税率抛错等场景，全部通过。\n\n结果：功能完整落地，测试全绿。遗留/注意点：进程内缓存按 5 分钟 TTL，多实例部署时税率更新存在最长 5 分钟延迟；未提及缓存主动失效机制。",
+          "type": "coding",
+          "tags": [
+            "tax_rates",
+            "PostgreSQL",
+            "发票计算"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:35.549Z"
+        }
+      ]
+    },
+    {
+      "source": "claude",
+      "groupId": "tallybrook-webhook-signature",
+      "activities": [
+        {
+          "id": "act:claude:tallybrook-webhook-signature:0",
+          "rawIds": [
+            "claude:tallybrook-webhook-signature:0",
+            "claude:tallybrook-webhook-signature:1",
+            "claude:tallybrook-webhook-signature:2",
+            "claude:tallybrook-webhook-signature:3"
+          ],
+          "source": "claude",
+          "timestamp": "2026-11-20T06:15:00.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "为 Corvid Pay webhook 增加签名验证",
+          "summary": "安全评审发现支付 webhook 未校验签名，按 Corvid Pay 的 HMAC-SHA256 规范（<timestamp>.<raw body>，X-Corvid-Signature: t=,v1=）实现验证函数与中间件，失败返回 401。修复了因 express.json 提前解析导致 raw body 无法复现而全量 401 的问题，改为 express.raw 并在验证后再解析 JSON。补充 7 个测试，并支持逗号分隔的多密钥以支持轮换。",
+          "detail": "目标/背景：安全评审指出支付 webhook 端点未校验签名，需为 Corvid Pay webhook 增加签名验证。\n\n签名规范（助手调研得到）：Corvid Pay 对 \"<timestamp>.<raw body>\" 做 HMAC-SHA256，放在 X-Corvid-Signature 头中，格式为 t=<timestamp>,v1=<hex>。\n\n关键动作与决策：\n- 方案确定（轮1）：用 endpoint secret 验证，采用常数时间比较（防时序攻击），并拒绝超过 5 分钟的旧时间戳以阻止重放。\n- 实现（轮2）：新增 src/webhooks/verify-signature.ts，导出 verifyCorvidSignature(rawBody, header, secret)，内部用 crypto.timingSafeEqual；配套中间件校验失败返回 401；密钥从环境变量 CORVID_WEBHOOK_SECRET 读取。\n\n遇到的问题与解决（轮3）：staging 环境所有 webhook 均返回 401。排查发现 express.json() 在自定义中间件之前执行，代码用 JSON.stringify(req.body) 重新序列化，无法还原原始字节（key 顺序与空白不同），导致签名不匹配。改为 webhook 路由使用 express.raw({ type: 'application/json' })，对精确原始 body 做验证，验证通过后再解析 JSON。\n\n测试与遗留（轮4）：新增 7 个测试，覆盖有效签名、错误密钥、篡改 body、缺失 header、格式错误的 header、过期时间戳（超过 5 分钟）、未来时间戳。为支持密钥轮换，验证器接受逗号分隔的多个密钥，使新旧密钥在轮换窗口期重叠生效。\n\n结果：签名验证上线路径打通，staging 的 401 问题解决，测试覆盖主要异常分支。",
+          "type": "debugging",
+          "tags": [
+            "webhook",
+            "HMAC-SHA256",
+            "express"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:36.654Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "fernlog-dark-mode",
+      "activities": [
+        {
+          "id": "act:codex:fernlog-dark-mode:0",
+          "rawIds": [
+            "codex:fernlog-dark-mode:0",
+            "codex:fernlog-dark-mode:1",
+            "codex:fernlog-dark-mode:2"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-15T07:00:02.000Z",
+          "project": "/Users/demo/code/fernlog",
+          "title": "为博客实现暗色模式切换并修复相关问题",
+          "summary": "用 CSS 变量为博客实现暗色模式：:root 定义颜色，[data-theme=\"dark\"] 覆盖，默认跟随 prefers-color-scheme，头部开关把选择存入 localStorage 的 theme 键。随后修复了暗色模式加载白屏闪烁（把读取 localStorage 并设置 data-theme 的内联脚本移入 head，在首次绘制前执行）。最后把 Shiki 代码高亮改为 github-light/github-dark 双主题 + CSS 变量，让代码块也跟随主题。",
+          "detail": "目标：给博客加上暗色模式切换。\n\n1) 实现主题切换（轮次 1）：\n- 采用 CSS 变量方案：颜色变量在 :root 定义，在 [data-theme=\"dark\"] 下覆盖。\n- 默认主题跟随系统 prefers-color-scheme。\n- 页面头部放置切换开关，用户选择写入 localStorage，键名为 theme。\n- 通过 apply_patch 落地修改。\n\n2) 修复加载白屏闪烁（轮次 2）：\n- 现象：暗色模式刷新页面时出现白色闪屏。\n- 原因：主题是在 hydration 之后才应用的，首次绘制用的还是默认（浅色）。\n- 解决：把一段极小的内联脚本放到 head 中，在首次绘制之前读取 localStorage 并设置 data-theme。\n- 结果：闪烁消失。\n\n3) 代码块暗色适配（轮次 3）：\n- 现象：代码块在暗色模式下样式不协调。\n- 解决：Shiki 改用双主题（github-light 与 github-dark），配合 CSS 变量输出，代码块颜色随主题切换。\n\n遗留/未提及：未说明其他第三方组件（如评论、图片灯箱）是否也做了暗色适配。",
+          "type": "coding",
+          "tags": [
+            "dark mode",
+            "CSS variables",
+            "Shiki"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:36.791Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "lumenstall-flaky-checkout-e2e",
+      "activities": [
+        {
+          "id": "act:codex:lumenstall-flaky-checkout-e2e:0",
+          "rawIds": [
+            "codex:lumenstall-flaky-checkout-e2e:0",
+            "codex:lumenstall-flaky-checkout-e2e:1",
+            "codex:lumenstall-flaky-checkout-e2e:2"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-17T03:10:02.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "修复支付 saved card 测试的 flaky 问题",
+          "summary": "定位「checkout > pays with saved card」在 CI 中约 1/5 概率失败的根因:测试在支付 iframe 刚 attach 时就点击 Pay now,而 iframe 内卡片表单尚未完成初始化、事件处理器未绑定。改用 iframe 容器的 data-payment-ready=\"true\" 就绪信号替代固定等待,并把最终断言改为 expect.poll,重跑验证为 0 失败。",
+          "detail": "背景/目标:Playwright 测试「checkout > pays with saved card」在 CI 中约每 5 次有 1 次失败,需要找出原因并修复。\n\n1. 复现与定位:\n- 用 --repeat-each=30 复现出 6 次失败,说明失败频率与报告一致。\n- 结论:测试在支付 iframe 刚 attach 时就直接点击 \"Pay now\",但 iframe 内部的卡片表单初始化略有延迟,点击有时落在事件处理器绑定之前,导致点击无效而失败。\n\n2. 修复(用户要求彻底修复、不能用 sleep):\n- 去掉原来的固定等待 waitForTimeout(500)。\n- 改为等待 iframe 自身暴露的就绪信号:先等 iframe 容器上出现 data-payment-ready=\"true\",再执行点击。\n- 同时把最终断言换成 expect.poll 轮询订单状态,避免对时序敏感的即时断言。\n\n3. 验证与收尾:\n- 本地用 --repeat-each=100 以及 3 轮完整 CI 运行验证,均为 0 失败。\n- 已把该测试从 quarantine(隔离)名单中移除。\n\n遗留/说明:修复完全依赖应用侧 data-payment-ready 属性,若后续该属性被改名或移除,测试的就绪等待会失效。",
+          "type": "debugging",
+          "tags": [
+            "Playwright",
+            "flaky-test",
+            "payment-iframe"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:37.911Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "lumenstall-search-debounce",
+      "activities": [
+        {
+          "id": "act:codex:lumenstall-search-debounce:0",
+          "rawIds": [
+            "codex:lumenstall-search-debounce:0",
+            "codex:lumenstall-search-debounce:1",
+            "codex:lumenstall-search-debounce:2"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-05T06:20:02.000Z",
+          "project": "/Users/demo/code/lumenstall-web",
+          "title": "修复搜索建议请求竞态与抖动",
+          "summary": "头部搜索框每次按键都发请求,且结果会回退到旧查询。定位为无防抖 + 请求竞态(后到响应覆盖新查询),在 useSearchSuggestions 中加 300ms 防抖与 AbortController 取消旧请求,并补充竞态回归测试。",
+          "detail": "目标:修复 header 搜索框的两个问题——每次按键触发请求、结果偶发回退到旧查询。\n\n问题定位(第 1 轮):根因是竞态。每次按键都会在 src/search/useSearchSuggestions.ts 的 useSearchSuggestions 中发起 fetch,谁最后返回谁生效,导致旧查询的响应可能覆盖新查询的结果。方案:输入防抖 + 取消过期请求。\n\n实现(第 2 轮,用户确认后执行):\n- 输入防抖 300ms。\n- 每个新请求通过 AbortController 中止上一个请求。\n- 吞掉 AbortError,避免取消操作误触发错误状态。\n- 效果:每输入一个词产生的请求数从约 9 次降到 1~2 次。\n\n测试(第 3 轮,用户要求为竞态补测试):使用 fake timers 编写用例——先输入 \"sho\" 再输入 \"shoes\",让第一个响应延迟返回,断言建议列表仍然显示 \"shoes\" 的结果。该测试在旧代码上失败、在新代码上通过,确认修复有效。\n\n结果:竞态与请求风暴均已解决,并有回归测试保护。无遗留事项提到。",
+          "type": "debugging",
+          "tags": [
+            "useSearchSuggestions",
+            "AbortController",
+            "防抖"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:39.022Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "pebblectl-ci-build-cache",
+      "activities": [
+        {
+          "id": "act:codex:pebblectl-ci-build-cache:0",
+          "rawIds": [
+            "codex:pebblectl-ci-build-cache:0",
+            "codex:pebblectl-ci-build-cache:1",
+            "codex:pebblectl-ci-build-cache:2"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-19T06:10:02.000Z",
+          "project": "/Users/demo/code/pebblectl",
+          "title": "优化 pebblectl CI 流水线耗时",
+          "summary": "针对 pebblectl CI 约 6 分钟、大部分时间花在编译的问题,分析出根因是每次运行都重新下载模块并全量重建。通过缓存 Go module 缓存与 build 缓存(以 go.sum 作为 checksum key)、将 lint 与 test 拆为并行 job、加 -trimpath、PR 下不再构建 Windows 二进制等措施优化。5 次运行平均耗时从 6m05s 降到 2m10s,除非 go.sum 变更否则缓存命中率 100%。",
+          "detail": "目标/背景:pebblectl 的 CI 耗时约 6 分钟,其中大部分时间用于编译,用户要求提速。\n\n诊断:AI 判断原因是流水线在每次运行中都重新下载 Go 模块并从头全量重建,没有任何缓存复用。\n\n关键动作(修改 .ci/pipeline.yml):\n- 使用 key `go-{{ checksum \"go.sum\" }}` 分别缓存 `~/go/pkg/mod`(Go module 缓存)与 `~/.cache/go-build`(构建缓存),避免重复下载与全量编译。\n- 将 lint 与 test 拆分为两个并行 job,缩短串行等待时间。\n- 编译加 `-trimpath` 参数。\n- 不在 pull request 阶段构建 Windows 二进制,仅在有 tag 时构建,减少一次交叉编译。\n\n结果:统计 5 次运行的平均流水线耗时,从 6m05s 降至 2m10s;缓存命中率为 100%,仅在 go.sum 发生变化时失效。未提及遗留问题。",
+          "type": "coding",
+          "tags": [
+            "CI",
+            "Go",
+            "缓存"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:39.285Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "pebblectl-config-toml-migration",
+      "activities": [
+        {
+          "id": "act:codex:pebblectl-config-toml-migration:0",
+          "rawIds": [
+            "codex:pebblectl-config-toml-migration:0",
+            "codex:pebblectl-config-toml-migration:1",
+            "codex:pebblectl-config-toml-migration:2"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-05T02:20:02.000Z",
+          "project": "/Users/demo/code/pebblectl",
+          "title": "将 pebblectl 配置从 YAML 迁移到 TOML 并兼容旧用户",
+          "summary": "为用户提供从 ~/.pebblectl.yaml 平滑迁移到 ~/.config/pebblectl/config.toml 的方案。实现了带 YAML 回退的配置加载逻辑和 config migrate 子命令,并更新了配置文档。",
+          "detail": "目标:把 pebblectl 的配置文件格式从 YAML 换成 TOML,同时不破坏已在使用 ~/.pebblectl.yaml 的现有用户。\n\n方案设计(第 1 轮):\n- 新配置路径定为 ~/.config/pebblectl/config.toml。\n- 启动时若 TOML 不存在而旧 YAML 存在,则读取 YAML,打印一行 deprecation 提示后继续正常工作。\n- 新增 `pebblectl config migrate` 命令,写出 TOML 文件,并把旧文件重命名为 ~/.pebblectl.yaml.bak。\n\n实现(第 2 轮):\n- 新建 internal/config/load.go,加载优先级依次为:--config 命令行参数 → PEBBLECTL_CONFIG 环境变量 → config.toml → 旧 YAML 文件。\n- 实现 `config migrate` 子命令。\n- 为回退链的每条分支补充了测试。\n\n文档(第 3 轮):\n- 更新 docs/configuration.md,写明新的配置路径、加载回退顺序,并注明 YAML 支持将在 v2.0 移除。\n\n结果:功能、迁移命令、测试与文档均已完成。遗留:实际删除 YAML 支持的时间点是 v2.0,届时需移除回退逻辑。",
+          "type": "coding",
+          "tags": [
+            "pebblectl",
+            "config",
+            "TOML迁移"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:39.988Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "tallybrook-double-entry-ledger",
+      "activities": [
+        {
+          "id": "act:codex:tallybrook-double-entry-ledger:0",
+          "rawIds": [
+            "codex:tallybrook-double-entry-ledger:0",
+            "codex:tallybrook-double-entry-ledger:1",
+            "codex:tallybrook-double-entry-ledger:2",
+            "codex:tallybrook-double-entry-ledger:3",
+            "codex:tallybrook-double-entry-ledger:4"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-09T02:45:02.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "将账本写入重构为双分录记账",
+          "summary": "把原本向 account_transactions 追加带符号金额行的写法重构为 journal_entries + journal_lines 的双分录模型。分步实施:建表与 postEntry 校验函数、加数据库级延迟约束触发器、迁移 4 个写入方、回填并校验 120 万行历史数据。最终所有 3,418 个账户余额一致、试算平衡为零,旧读取方通过兼容视图继续可用。",
+          "detail": "目标/背景:现有记账方式是向 account_transactions 直接追加带符号金额的行(signed amount),不是复式记账,无法保证借贷平衡。用户要求重构为正规的双分录模型,并明确要求保持旧读取方(reader)可用。\n\n关键动作与决策:\n1) 目标设计:新增 journal_entries 表(每行业务事件一条)与 journal_lines 表(account_id, debit_cents, credit_cents);每笔分录必须满足借方合计等于贷方合计;account_transactions 改为基于 journal_lines 的视图以向后兼容。\n2) 分步实施第一步:编写迁移 0043_journal_entries.sql 和 0044_journal_lines.sql,并在 src/ledger/post-entry.ts 中实现 postEntry(lines) 函数,在触碰数据库之前就拒绝不平衡的分录(应用层前置校验)。\n3) 用户要求再加数据库层防护:新增名为 journal_balanced 的 DEFERRED 约束触发器,在事务提交时检查该分录 sum(debit_cents) <> sum(credit_cents) 则报错,使得即使调用方有 bug 也无法持久化不平衡分录。\n4) 迁移写入方:将 4 个写入路径(payment captured、refund、fee、payout)全部改为调用 postEntry;把原 account_transactions 表重命名为 account_transactions_legacy,并用同名列的视图替代它,保证旧读取方无需改动。\n5) 回填与验证:按每批 10,000 行将 120 万条历史行回填为 journal entries;验证结果:全部 3,418 个账户在 legacy 表与新表之间的余额一致,试算平衡(trial balance)合计为零。\n\n遇到的问题与解决:核心风险是重构期间旧读取路径被破坏,通过在写入方迁移完成后把旧表改名、以同名兼容视图替代来解决;避免不平衡数据落库则用应用层 postEntry 校验 + 数据库延迟触发器双重防护。\n\n最终结果与遗留:双分录模型落地,4 个写入方全部迁移,1.2M 历史数据回填完成并通过逐账户余额与试算平衡校验。legacy 表保留为 account_transactions_legacy,后续是否清理未提及。",
+          "type": "coding",
+          "tags": [
+            "双分录记账",
+            "数据库迁移",
+            "journal_entries"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:42.650Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "tallybrook-invoice-rounding",
+      "activities": [
+        {
+          "id": "act:codex:tallybrook-invoice-rounding:0",
+          "rawIds": [
+            "codex:tallybrook-invoice-rounding:0",
+            "codex:tallybrook-invoice-rounding:1",
+            "codex:tallybrook-invoice-rounding:2",
+            "codex:tallybrook-invoice-rounding:3"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-02T06:30:02.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "修复发票金额四舍五入差1分的问题",
+          "summary": "财务反馈部分发票合计与明细相差1分。排查发现 src/invoice/total.ts 用浮点数逐行 toFixed(2) 后求和,导致舍入误差累积。改为整数分存储、整票税额汇总后只舍入一次(银行家舍入),并对近90天历史发票对账生成差异清单交财务。",
+          "detail": "背景:财务反馈部分发票的合计金额与明细加总相差 1 分钱,需排查发票金额计算逻辑。\n\n排查(turn 1):定位到 src/invoice/total.ts,原实现为「每行金额 = 单价 × 数量 × (1 + 税率)」全程用浮点数的「元」计算,先逐行 toFixed(2) 再累加各行。逐行四舍五入再求和与先求和再四舍五入的结果可能相差 1 分(如 3 行各 0.335 元的情形),即为问题根因。\n\n方案确定(turn 2):提出两点改进——1) 金额全程用整数「分」存储和计算,避免浮点误差;2) 税额按整张发票汇总后只舍入一次,舍入规则采用银行家舍入(四舍六入五成双),与财务系统保持一致。\n\n实施(turn 3):新增 src/money/cents.ts,提供 toCents / fromCents / roundHalfEven;total.ts 改为整数分计算,税额汇总后统一舍入一次。确认数据库 invoices.total 本来就是 numeric(12,2),无需数据迁移。\n\n历史数据处理(turn 4):用新算法对最近 90 天的 4210 张发票做对账,发现有 37 张相差 1 分。由于历史发票已开具不能修改,生成差异清单 reports/invoice-rounding-diff.csv 交由财务做调账;新发票自本次改动起采用新算法。\n\n结果:新算法上线,历史差异清单已交付财务,遗留事项为财务侧的调账执行。",
+          "type": "debugging",
+          "tags": [
+            "发票金额",
+            "浮点精度",
+            "银行家舍入"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:41.568Z"
+        }
+      ]
+    },
+    {
+      "source": "codex",
+      "groupId": "tallybrook-monthly-close-job",
+      "activities": [
+        {
+          "id": "act:codex:tallybrook-monthly-close-job:0",
+          "rawIds": [
+            "codex:tallybrook-monthly-close-job:0",
+            "codex:tallybrook-monthly-close-job:1",
+            "codex:tallybrook-monthly-close-job:2",
+            "codex:tallybrook-monthly-close-job:3"
+          ],
+          "source": "codex",
+          "timestamp": "2026-11-13T02:30:02.000Z",
+          "project": "/Users/demo/code/tallybrook",
+          "title": "实现并验证 pg-boss 月度结账定时任务",
+          "summary": "按既定方案用 pg-boss 实现月度结账任务，每月 1 日 02:00 (UTC) 触发。增加了同月幂等双保险、重试与死信告警，并在预发快照上用上月数据验证通过。",
+          "detail": "目标：在 pg-boss 上实现月度结账（monthly close）任务，定于每月 1 日 02:00 执行。\n\n关键动作与决策：\n1. 基础设施：新增 src/jobs/boss.ts，复用已有的 DATABASE_URL 初始化 pg-boss；新增 src/jobs/monthly-close.ts 实现任务本体。\n2. 调度：通过 boss.schedule('monthly-close', '0 2 1 * *', null, { tz: 'UTC' }) 注册 cron 调度，明确以 UTC 为准。\n3. 幂等（用户要求“同一个月绝不能跑两次”）采用双层防护：\n   - 入队层：使用 singletonKey 'monthly-close:<YYYY-MM>'，pg-boss 不会重复入队同月的任务；\n   - 执行层：handler 首先向 period_closes(period) 插入记录，该表有唯一约束，若行已存在则提前退出。\n4. 重试与告警：retryLimit 设为 3，retryDelay 300 秒，指数退避；最终失败后任务进入死信队列 monthly-close-dlq，该队列的 handler 向 #billing-alerts 频道发告警。\n5. 验证：在预发（staging）快照上以 2026-10 期间运行 handler——41 秒内结清 3,418 个账户，试算平衡（trial balance）为零，第二次运行如预期提前退出。\n\n遇到的问题：无阻塞性问题；仅按用户追加需求逐步加固（幂等→重试/告警→实测）。\n\n结果与遗留：功能完成并自测通过，等待代码评审（ready for review）。",
+          "type": "coding",
+          "tags": [
+            "pg-boss",
+            "定时任务",
+            "幂等"
+          ],
+          "refinedBy": "llm:deepseek/deepseek-v4-flash",
+          "refinedAt": "2026-12-11T14:43:42.147Z"
+        }
+      ]
+    }
+  ]
+}

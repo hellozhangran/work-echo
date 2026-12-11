@@ -9,6 +9,7 @@ import type {
   LlmSettings,
   LogLevel,
   ServerSettings,
+  SourceRoots,
 } from './types.js'
 
 /** 极简 .env 解析:KEY=VALUE 行;已存在的环境变量不覆盖 */
@@ -188,6 +189,22 @@ function pickServer(parsed: unknown): ServerSettings {
   return result
 }
 
+/** sources 段:只认 claude / codex 两个键,配了但不是非空字符串直接报错 */
+function pickSources(parsed: unknown): SourceRoots {
+  const sources = section(parsed, 'sources')
+  const result: SourceRoots = {}
+  if (sources === undefined) return result
+  for (const key of ['claude', 'codex'] as const) {
+    const value = sources[key]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || value === '') {
+      throw new Error(`config.json 的 sources.${key} 必须是目录路径,拿到: ${JSON.stringify(value)}`)
+    }
+    result[key] = value
+  }
+  return result
+}
+
 /** 读 config.json 的 llm 段:文件不存在返回空;JSON 非法报错 */
 export function loadLlmSettings(file: string): LlmSettings {
   return pickLlm(readConfigFile(file))
@@ -215,5 +232,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EchoConfig {
     ingest: pickIngest(parsed),
     agent: pickAgent(parsed),
     server: pickServer(parsed),
+    sources: pickSources(parsed),
   }
 }

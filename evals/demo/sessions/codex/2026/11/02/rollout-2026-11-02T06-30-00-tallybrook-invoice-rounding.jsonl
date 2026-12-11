@@ -1,0 +1,22 @@
+{"timestamp":"2026-11-02T06:30:00.000Z","type":"session_meta","payload":{"id":"tallybrook-invoice-rounding","timestamp":"2026-11-02T06:30:00.000Z","cwd":"/Users/demo/code/tallybrook","originator":"codex-tui","cli_version":"0.60.0"}}
+{"timestamp":"2026-11-02T06:30:01.000Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-11-02T06:30:02.000Z","type":"event_msg","payload":{"type":"user_message","message":"财务反馈有些发票的合计和明细加起来差 1 分钱,帮我查一下发票金额是怎么算的。","images":[]}}
+{"timestamp":"2026-11-02T06:30:09.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"rg\",\"toFixed\",\"src/invoice\"]}"}}
+{"timestamp":"2026-11-02T06:30:14.000Z","type":"event_msg","payload":{"type":"token_count","info":{}}}
+{"timestamp":"2026-11-02T06:30:44.000Z","type":"event_msg","payload":{"type":"agent_message","message":"发票合计在 src/invoice/total.ts 里按「每行金额 = 单价 × 数量 × (1 + 税率)」用浮点数算出来,逐行 toFixed(2) 之后再把各行相加。逐行四舍五入再求和,和先求和再四舍五入的结果可能差 1 分,比如 3 行各 0.335 元的时候。"}}
+{"timestamp":"2026-11-02T06:37:01.000Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-11-02T06:37:02.000Z","type":"event_msg","payload":{"type":"user_message","message":"怎么改比较稳?","images":[]}}
+{"timestamp":"2026-11-02T06:37:07.000Z","type":"event_msg","payload":{"type":"token_count","info":{}}}
+{"timestamp":"2026-11-02T06:37:37.000Z","type":"event_msg","payload":{"type":"agent_message","message":"建议两点:1) 金额全程用整数「分」存储和计算,不再用浮点数的「元」;2) 税额按整张发票汇总后只舍入一次,舍入规则用银行家舍入(四舍六入五成双),和财务系统保持一致。"}}
+{"timestamp":"2026-11-02T06:44:01.000Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-11-02T06:44:02.000Z","type":"event_msg","payload":{"type":"user_message","message":"按这个改。","images":[]}}
+{"timestamp":"2026-11-02T06:44:09.000Z","type":"response_item","payload":{"type":"function_call","name":"apply_patch","arguments":"{\"path\":\"src/money/cents.ts\"}"}}
+{"timestamp":"2026-11-02T06:44:16.000Z","type":"response_item","payload":{"type":"function_call","name":"apply_patch","arguments":"{\"path\":\"src/invoice/total.ts\"}"}}
+{"timestamp":"2026-11-02T06:44:23.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"pnpm\",\"test\",\"invoice\"]}"}}
+{"timestamp":"2026-11-02T06:44:28.000Z","type":"event_msg","payload":{"type":"token_count","info":{}}}
+{"timestamp":"2026-11-02T06:44:58.000Z","type":"event_msg","payload":{"type":"agent_message","message":"已改:新增 src/money/cents.ts(toCents / fromCents / roundHalfEven),total.ts 改为整数分计算,税额汇总后舍入一次。数据库里 invoices.total 本来就是 numeric(12,2),不需要迁移。"}}
+{"timestamp":"2026-11-02T06:51:01.000Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-11-02T06:51:02.000Z","type":"event_msg","payload":{"type":"user_message","message":"历史发票要不要重算?","images":[]}}
+{"timestamp":"2026-11-02T06:51:09.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"node\",\"scripts/reconcile-invoices.mjs\",\"--days\",\"90\"]}"}}
+{"timestamp":"2026-11-02T06:51:14.000Z","type":"event_msg","payload":{"type":"token_count","info":{}}}
+{"timestamp":"2026-11-02T06:51:44.000Z","type":"event_msg","payload":{"type":"agent_message","message":"用新算法对最近 90 天的 4210 张发票做了对账:有 37 张相差 1 分。历史发票已经开具,不能改,所以生成了一份差异清单 reports/invoice-rounding-diff.csv 交给财务做调账;新发票从现在起用新算法。"}}

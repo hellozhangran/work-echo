@@ -27,6 +27,6 @@
     "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src", "tests", "*.config.ts", "web/vite.config.ts"],
+  "include": ["src", "tests", "scripts/*.ts", "*.config.ts", "web/vite.config.ts"],
   "exclude": ["node_modules", "dist", "web/dist"]
 }

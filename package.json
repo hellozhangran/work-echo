@@ -12,7 +12,7 @@
     "wecho": "./dist/index.js"
   },
   "main": "./dist/index.js",
-  "files": ["dist", "web/dist"],
+  "files": ["dist", "web/dist", "evals"],
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "dev:web": "vite --config web/vite.config.ts",
@@ -28,6 +28,7 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test",
+    "eval:refresh-demo": "tsx scripts/refresh-demo.ts",
     "prepare": "lefthook install"
   },
   "dependencies": {
