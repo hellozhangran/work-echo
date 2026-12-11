@@ -2,7 +2,14 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentSettings, EchoConfig, IngestSettings, LlmSettings, LogLevel } from './types.js'
+import type {
+  AgentSettings,
+  EchoConfig,
+  IngestSettings,
+  LlmSettings,
+  LogLevel,
+  ServerSettings,
+} from './types.js'
 
 /** 极简 .env 解析:KEY=VALUE 行;已存在的环境变量不覆盖 */
 export function loadDotEnv(
@@ -129,6 +136,58 @@ function pickAgent(parsed: unknown): AgentSettings {
   return result
 }
 
+export const DEFAULT_SERVER: ServerSettings = {
+  port: 4319,
+  allowedOrigins: [],
+  maxConcurrentRuns: 2,
+}
+
+/** 是否形如 `http://localhost:5173` 的源(协议 + 主机 + 可选端口,不带路径) */
+function isOrigin(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === value
+  } catch {
+    return false
+  }
+}
+
+/** 校验端口号:1~65535 的整数 */
+export function assertPort(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new Error(`${label} 必须是 1~65535 的整数,拿到: ${String(value)}`)
+  }
+  return value
+}
+
+/** server 段:缺省取默认值;配了但不合法直接报错(同 ingest 段) */
+function pickServer(parsed: unknown): ServerSettings {
+  const server = section(parsed, 'server')
+  const result: ServerSettings = { ...DEFAULT_SERVER, allowedOrigins: [] }
+  if (server === undefined) return result
+  if (server.port !== undefined) result.port = assertPort(server.port, 'config.json 的 server.port')
+  const origins = server.allowedOrigins
+  if (origins !== undefined) {
+    if (!Array.isArray(origins) || !origins.every(isOrigin)) {
+      throw new Error(
+        `config.json 的 server.allowedOrigins 必须是源的数组(如 http://localhost:5173,不带路径),拿到: ${JSON.stringify(origins)}`,
+      )
+    }
+    result.allowedOrigins = [...origins]
+  }
+  const max = server.maxConcurrentRuns
+  if (max !== undefined) {
+    if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
+      throw new Error(
+        `config.json 的 server.maxConcurrentRuns 必须是 ≥ 1 的整数,拿到: ${String(max)}`,
+      )
+    }
+    result.maxConcurrentRuns = max
+  }
+  return result
+}
+
 /** 读 config.json 的 llm 段:文件不存在返回空;JSON 非法报错 */
 export function loadLlmSettings(file: string): LlmSettings {
   return pickLlm(readConfigFile(file))
@@ -139,7 +198,7 @@ export function loadIngestSettings(file: string): IngestSettings {
   return pickIngest(readConfigFile(file))
 }
 
-/** 汇总配置:数据目录、日志级别、config.json 里的 LLM 分档与 ingest 参数 */
+/** 汇总配置:数据目录、日志级别、config.json 里的 LLM 分档与 ingest / agent / server 参数 */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): EchoConfig {
   const dataDir =
     env.WECHO_DATA_DIR ??
@@ -155,5 +214,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): EchoConfig {
     llm: pickLlm(parsed),
     ingest: pickIngest(parsed),
     agent: pickAgent(parsed),
+    server: pickServer(parsed),
   }
 }

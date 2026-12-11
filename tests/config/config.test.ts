@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_AGENT,
   DEFAULT_INGEST,
+  DEFAULT_SERVER,
+  assertPort,
   loadConfig,
   loadDotEnv,
   loadIngestSettings,
@@ -146,5 +148,48 @@ describe('loadIngestSettings', () => {
     expect(() => loadConfig({ WECHO_DATA_DIR: dir })).toThrow('agent.maxSteps')
     writeFileSync(file, JSON.stringify({ agent: { maxCostUsd: -1 } }))
     expect(() => loadConfig({ WECHO_DATA_DIR: dir })).toThrow('agent.maxCostUsd')
+  })
+
+  it('server 段:默认值、部分覆盖、非法值报错', () => {
+    dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
+    const file = join(dir, 'config.json')
+    const env = { WECHO_DATA_DIR: dir }
+    expect(loadConfig(env).server).toEqual(DEFAULT_SERVER)
+    expect(DEFAULT_SERVER).toEqual({ port: 4319, allowedOrigins: [], maxConcurrentRuns: 2 })
+
+    writeFileSync(
+      file,
+      JSON.stringify({ server: { port: 5000, allowedOrigins: ['http://localhost:5173'] } }),
+    )
+    expect(loadConfig(env).server).toEqual({
+      port: 5000,
+      allowedOrigins: ['http://localhost:5173'],
+      maxConcurrentRuns: 2,
+    })
+    // 默认值对象不被配置污染
+    expect(DEFAULT_SERVER.allowedOrigins).toEqual([])
+
+    writeFileSync(file, JSON.stringify({ server: { maxConcurrentRuns: 4 } }))
+    expect(loadConfig(env).server.maxConcurrentRuns).toBe(4)
+
+    for (const bad of [
+      { port: 0 },
+      { port: 70000 },
+      { port: '4319' },
+      { allowedOrigins: 'http://localhost:5173' },
+      { allowedOrigins: ['http://localhost:5173/app'] },
+      { allowedOrigins: ['*'] },
+      { allowedOrigins: [1] },
+      { maxConcurrentRuns: 0 },
+      { maxConcurrentRuns: 1.5 },
+    ]) {
+      writeFileSync(file, JSON.stringify({ server: bad }))
+      expect(() => loadConfig(env), JSON.stringify(bad)).toThrow(/server\./)
+    }
+  })
+
+  it('assertPort:合法返回原值,非法报错并带上标签', () => {
+    expect(assertPort(43190, '--port')).toBe(43190)
+    expect(() => assertPort(0, '--port')).toThrow(/--port 必须是 1~65535 的整数/)
   })
 })

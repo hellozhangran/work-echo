@@ -46,6 +46,16 @@ export interface AgentSettings {
   runMaxChars: number
 }
 
+/** config.json 的 server 段(spec 0010),均有默认值 */
+export interface ServerSettings {
+  /** HTTP 监听端口(只监听 127.0.0.1),默认 4319 */
+  port: number
+  /** 额外允许的跨源 Origin(开发期配 Vite 的 http://localhost:5173),默认空 */
+  allowedOrigins: string[]
+  /** 全局同时进行的运行数上限,默认 2 */
+  maxConcurrentRuns: number
+}
+
 export interface EchoConfig {
   paths: EchoPaths
   logLevel: LogLevel
@@ -55,4 +65,6 @@ export interface EchoConfig {
   ingest: IngestSettings
   /** Agent 参数(来自 config.json,未配取默认值) */
   agent: AgentSettings
+  /** 本地服务参数(来自 config.json,未配取默认值) */
+  server: ServerSettings
 }
