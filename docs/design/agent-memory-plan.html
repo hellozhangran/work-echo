@@ -282,7 +282,7 @@ flowchart LR
     S2 --> S3["立即提炼最近 7 天<br/>从新到旧 限并发"]
   end
   subgraph Live["持续采集 serve 常驻"]
-    L1["监听文件变化<br/>+ 定时兜底"] --> L2["按文件游标<br/>只读新增"]
+    L1["监听文件变化<br/>+ 定时兜底"] --> L2["文件级游标<br/>只重读变化文件"]
     L2 --> L3{"session 静置<br/>30 分钟?"}
     L3 -->|"否"| L1
     L3 -->|"是"| L4["提炼"]
@@ -310,7 +310,7 @@ flowchart LR
         <h3>持续采集（serve 常驻）</h3>
         <ul class="tight">
           <li>监听 <code>~/.claude/projects</code>、<code>~/.codex/sessions</code> 变化 + 定时兜底。</li>
-          <li>新增 <code>file_cursors</code> 按文件记录已读位置，只读增量。</li>
+          <li>新增 <code>file_cursors</code> 按文件记录 size / mtime，未变化的文件直接跳过，变化的文件整文件重读（同一文件 60 秒内最多重读一次）；字节级增量留待实测有性能问题再做。</li>
           <li><strong>session 静置 30 分钟后才提炼</strong>，避免进行中的 session 反复重提炼烧钱。</li>
           <li>页面显示「数据更新到几点」，Agent 也知道数据新鲜度。</li>
         </ul>

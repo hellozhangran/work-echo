@@ -3,7 +3,7 @@
 **echo** — 抓取你的开发痕迹(Claude/Codex session、git 提交),用 LLM 提炼成活动摘要,按时间存到本地,随时 CLI 查阅。
 解决"用 AI 开发后产出太多、回想不起自己做过什么"的问题。纯 TypeScript,LLM 调用走 [pi](https://github.com/earendil-works/pi)。
 
-> MVP 已可用:`collect → refine → list/search` 闭环全通(CLI 名 `wecho`)。git 采集与常驻 daemon 在路上。
+> 当前:`setup / serve / status` 采集提炼服务化完成,`list / search` 查阅(CLI 名 `wecho`)。Agent 对话在路上。
 
 ## 快速开始
 
@@ -11,15 +11,14 @@
 pnpm install          # 安装依赖（自动装好 git hooks）
 cp .env.example .env  # 填 DEEPSEEK_API_KEY 或 ANTHROPIC_API_KEY(不配则提炼退回规则兜底)
 
-pnpm cli collect --since 7   # 采集最近 7 天的 Claude/Codex session
-pnpm cli refine              # LLM 提炼成活动摘要
+pnpm cli setup               # 首次回溯:采集近 90 天 session,近 7 天预估费用后 LLM 提炼
+pnpm cli serve               # 常驻:自动跟上新 session,静置 30 分钟后提炼(Ctrl-C 退出)
+pnpm cli status              # 数据更新到几点、还有多少没提炼、今天花了多少
 pnpm cli list --limit 20     # 按时间倒序查阅
 pnpm cli search 关键词       # 搜标题/摘要/标签/项目
 ```
 
-`wecho` 不带参数打印帮助;日常用上面的 `collect` / `refine` / `list` / `search` 四个子命令。
-
-全局安装后即 `wecho collect` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
+`wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
 
 ## 脚本
 

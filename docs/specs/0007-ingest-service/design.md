@@ -32,7 +32,7 @@
 | `getGroupRaws(source, groupId)` | 取组内 raw,替代 `listPendingGroups` 的整表加载。 |
 | `usage_daily` 表 | `(day, purpose, input_tokens, output_tokens, cost_usd)`,purpose ∈ `recent` / `backfill`;按本地日期累加;cost 取 pi-ai `usage.cost.total`。 |
 | `jobs` 表 | `(id, kind, status, progress JSON, started_at, finished_at, error)`;kind ∈ `setup` / `collect` / `refine` / `backfill`;启动时把遗留的 `running` 标为 `interrupted`。**只在有实际工作时建 job**(空转的 tick 不建),只保留最近 200 条。 |
-| `meta` 表 | `(key PK, value)`,记 `last_collect_at`(最近一次采集检查完成时间),供 status 显示数据新鲜度。 |
+| `meta` 表 | `(key PK, value)`,记 `last_collect_at`(最近一次采集检查完成时间),供 status 显示数据新鲜度;`llm_failed_groups`(serve 放弃 LLM 重试的组,只供 status 展示,见 §2);`ingest_lock`(setup / serve 互斥锁,见 §6)。 |
 
 `listPendingGroups` 删除(由 `listGroupStates` + pipeline 分档取代)。
 
@@ -44,8 +44,8 @@
 | --- | --- | --- |
 | 等待静置 | `now - lastActivityAt < settleMinutes` | 跳过,下次再看 |
 | recent | 最后活动在 `refineDays` 内,且(hash 不符,或已有活动是规则产出且有可用 LLM) | batch 档 LLM 提炼;无 key 退回规则 |
-| history-rule | 早于 `refineDays`,且 hash 不符 | 立即规则提炼,零成本,保证可搜 |
-| backfill | 早于 `refineDays`,hash 相符但 `refinedBy` 是规则,且有可用 LLM | 从新到旧,受每日预算约束,升级为 LLM 活动 |
+| history-rule | 早于 `refineDays`,且 hash 不符(已有 LLM 活动的组仅在无可用 LLM / 补历史关闭 / 已放弃重试时) | 立即规则提炼,零成本,保证可搜 |
+| backfill | 早于 `refineDays`,且有可用 LLM、补历史开启、未放弃重试;并且(hash 相符但 `refinedBy` 是规则,或 hash 不符但已有活动是 LLM 产出) | 从新到旧,受每日预算约束,(重新)提炼为 LLM 活动;后者保留旧 LLM 活动直到重提完成,不先降级为规则 |
 | 已完成 | 其余 | 不动 |
 
 - recent 档不设预算(setup 时已确认过预估,serve 期间是正常增量)。
@@ -53,7 +53,16 @@
 - 「有可用 LLM」= batch 档解析出模型且未传 `--rule`。`--rule` 下全部走规则,也不做 backfill。
 - **失败退避(防止坏组每 2 分钟烧一次钱)**:LLM 提炼失败(`LlmRefiner` 抛错)的组记到 job 的 progress 里,不阻塞其他组;
   serve 进程内按 `组 + currentHash` 记失败次数,连续 3 次后本进程不再重试该组,直到其 hash 变化或进程重启;
-  recent 档的组此时用规则提炼兜底(保证可查),并在 status 的「LLM 失败」计数里体现。setup 是一次性的,失败只汇报。
+  recent 档的组此时用规则提炼兜底(保证可查),并在 status 的「LLM 失败」计数里体现。
+  上限以 FailureTracker 的参数为准(默认 3)。
+- **setup 的 LLM 失败**:recent 组 LLM 失败一次就立即落规则活动兜底(key 错 / 网络不通时 setup 跑完也能 list / search),
+  输出「N 组 LLM 失败,已用规则兜底,serve 会重试」;之后 serve 按「规则产出且有可用 LLM」正常重试升级。
+- **失败原因**:最近一次 LLM 失败的错误信息(截断 200 字符)记入 job progress 的 `lastError`,setup 结束输出与 serve 的提炼日志都会打印。
+  已放弃重试的组在本进程内不会因「规则产出且有可用 LLM」被重新排进 LLM 队列。
+- **「LLM 失败」跨进程展示**:status 是另起的进程,读不到 serve 的内存计数。serve 在某组达到 3 次时把
+  `{source, groupId, currentHash}` 写入 meta 的 `llm_failed_groups`(只用于展示),serve 启动时清空;
+  status 只统计 hash 仍等于当前 `currentHash` 的条目。重试判定仍用进程内计数。
+- **静置判定对 setup 同样生效**:未静置的组 setup 不提炼,输出「等待静置 N 组」,并提示这些组会在 `wecho serve` 运行时静置满后自动提炼。
 - setup 时拒绝了费用确认(或非 TTY 未给 `--yes`):recent 组先落规则活动;之后跑 `serve` 会按正常增量用 LLM 升级它们。不想调 LLM 就给 serve 加 `--rule`。
 
 ### 3. 采集与游标
@@ -80,13 +89,18 @@
 - 监听:对 `~/.claude/projects`、`~/.codex/sessions` 用 `fs.watch(recursive)`(macOS 支持),事件去抖 5 秒后触发 collect;目录不存在则不监听该源,靠定时兜底。
 - 定时兜底:每 10 分钟全量 collect(有游标,只 stat 不读文件)。
 - 提炼 tick:每 2 分钟跑一次 plan → recent / history-rule;没有 recent 待办时再处理 backfill,每个 tick 最多 5 组。
+- 采集窗口:serve 的 collect 同样按 `since = now - setupDays` 用文件 mtime 粗筛,与 setup 一致(没跑过 setup 直接 serve 也不会全量解析所有历史)。
 - 单飞锁:collect / refine / backfill 串行,同一时刻只有一个在跑,避免重复提炼和并发写库。
+- **setup / serve 进程互斥**:两者同时跑会把同一批组重复送 LLM。meta 记 `ingest_lock = {pid, kind, startedAt}`,
+  setup / serve 启动时检查:持锁 pid 还活着(`process.kill(pid, 0)`)就报错退出并提示是哪个进程;
+  pid 已不存在视为残留,直接接管;正常退出时清掉(只清自己的)。status 不受锁影响。
+- 遗留 `running` 的 job 在 setup / serve 启动时标为 `interrupted`(不放在打开 store 时,否则 serve 运行期间跑 status 会误标)。
 - SIGINT / SIGTERM:停止定时器和监听,等当前组完成后关库退出。
 - 时间源 `now()` 与定时器可注入,便于测试。
 
 ### 7. 事件(为 M4 预留)
 
-pipeline 和 scheduler 接收 `onEvent(e)`:`job.started` / `job.progress`(phase、done、total、failed、tokens)/ `job.completed` / `job.failed`。
+pipeline 和 scheduler 接收 `onEvent(e)`:`job.started` / `job.progress`(phase、done、total、failed、tokens、failedGroups、lastError)/ `job.completed` / `job.failed`。
 CLI 把事件打印成一行行进度;M4 原样转成 SSE。
 
 ### 8. 配置(`config.json` 的 `ingest` 段,均可省略)
@@ -122,6 +136,10 @@ CLI 把事件打印成一行行进度;M4 原样转成 SSE。
 - 真机验收:用临时 `WECHO_DATA_DIR` 跑 `setup --days 3`,再起 `serve` 观察新增轮次入库与静置后提炼。
 
 ## 已定(2026-12-11,用户授权由方案方全权决定)
+
+> 实现期补充(2026-12-11,方案方确认):status 的「LLM 失败」经 meta 跨进程展示;serve 采集窗口同 setupDays;
+> 静置判定对 setup 生效;setup / serve 进程互斥锁;setup 的 LLM 失败组立即规则兜底;失败原因 `lastError`;
+> 已有 LLM 活动的历史组内容变化进 backfill 而非规则覆盖。见上文 §1 / §2 / §6 / §7。
 
 1. 游标先做文件级(变化文件整文件重读 + 60 秒节流),不做字节级增量。这与 HTML 方案里写的「只读新增部分」不同。
 2. 7 天外的组先用规则提炼保证可搜,后台再升级为 LLM。

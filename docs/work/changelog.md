@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,M1 Ingest 服务化 spec 0007)
+- `wecho setup`:回溯 90 天 raw;近 7 天先预估 token / 费用、确认后用 batch 档 LLM 提炼(从新到旧、限并发);
+  更早的组立即规则提炼保证可搜;未静置的组留给 serve;Ctrl-C 后重跑按组合 hash 续上。
+- `wecho serve`:监听 session 目录(去抖 5 秒)+ 10 分钟定时兜底采集;每 2 分钟提炼 tick,session 静置 30 分钟后才提炼;
+  空闲时按每日 token 预算补历史(规则 → LLM);同一组 LLM 连续失败 3 次停止重试并落规则兜底;SIGINT 等当前组完成再退出。
+- LLM 失败可排查:最近一次错误(`lastError`)记入 job 进度并打印;setup 中 LLM 失败的近期组立即规则兜底,serve 再重试。
+- 已有 LLM 活动的历史 session 又变长时,进补历史队列重提,不先被规则活动覆盖降级。
+- `wecho status`:最近采集检查时间、最新数据时间、各档组数(等待静置 / 近期待提炼 / 待补历史 / LLM 失败)、今日用量与补历史预算。
+- `src/ingest/pipeline.ts` / `scheduler.ts` / `lock.ts`:编排下沉;jobs 表记录任务与进度事件(M4 接 SSE);setup / serve 进程互斥锁。
+- 存储 schema v3:file_cursors(文件级游标)/ usage_daily / jobs / meta;`config.json` 新增 `ingest` 段。
+
+### Changed(2026-12-11,M1)
+- raw 层 `saveRaw` 改 upsert:最后一轮增长后正文会更新,组合 hash 变化触发重提炼(修复 `INSERT OR IGNORE` 不更新的老问题)。
+- 采集器契约拆为 `listFiles` + `collectFile`;提炼器返回 `{ activities, usage }` 供记账;`LlmModel` 带模型单价。
+
+### Removed(2026-12-11,M1)
+- CLI `collect` / `refine`(由 setup / serve 取代)。
+
 ### Changed(2026-12-11,M0:定位升级为工作记忆 Agent)
 - 定位从"采集 → 提炼 → CLI 查阅"升级为开发者工作记忆 Agent(ADR 0004~0008),
   docs 按新定位改写:vision / requirements / roadmap(P0/P1/P2)/ architecture,

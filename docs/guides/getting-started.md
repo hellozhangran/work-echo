@@ -9,22 +9,23 @@ pnpm install
 cp .env.example .env   # 填一个 LLM key;不配也能用,提炼退回规则兜底
 ```
 
-LLM key 二选一(refine 自动挑,Anthropic 优先):
+LLM key 二选一(自动挑,Anthropic 优先):
 
 - `DEEPSEEK_API_KEY` — [platform.deepseek.com](https://platform.deepseek.com) 申请,默认模型 deepseek-v4-flash
 - `ANTHROPIC_API_KEY` — [console.anthropic.com](https://console.anthropic.com) 申请(注意:Claude Code 订阅不含 API key),默认模型 claude-haiku-4-5
 
-也可 `wecho refine --model deepseek/deepseek-v4-pro` 显式指定。
+也可 `wecho setup --model deepseek/deepseek-v4-pro`(serve 同理)显式指定。
 
 数据存在 `~/.wecho/wecho.db`(可用 `WECHO_DATA_DIR` 改)。
 
 ## 2. 日常用法
 
-直接敲 `wecho`(开发期 `pnpm cli`)打印帮助;日常用 `collect` / `refine` / `list` / `search` 四个子命令:
+直接敲 `wecho`(开发期 `pnpm cli`)打印帮助。首次先 `setup`,之后开着 `serve`:
 
 ```bash
-wecho collect --since 7      # 采集最近 7 天 session(重复跑自动去重)
-wecho refine                 # 未提炼的记录送 LLM 出标题/摘要/分类
+wecho setup                  # 采集近 90 天 session;近 7 天先报预估费用,确认后 LLM 提炼,更早的规则提炼
+wecho serve                  # 常驻:新 session 静置 30 分钟后自动提炼,空闲时按预算补历史
+wecho status                 # 数据新鲜度、待提炼组数、今日用量
 wecho list --date 2026-07-22 # 看某天做了什么
 wecho search 登录            # 关键词搜标题/摘要/标签/项目
 ```
@@ -35,8 +36,9 @@ wecho search 登录            # 关键词搜标题/摘要/标签/项目
 
 | 命令 | 说明 | 常用选项 |
 | --- | --- | --- |
-| `collect` | 采集 Claude/Codex session 到 raw 层 | `--since <天数或日期>` |
-| `refine` | raw → 活动摘要(LLM 或规则) | `--rule` `--model <id>` `--limit <n>` |
+| `setup` | 首次回溯采集 + 提炼 | `--days <n>` `--refine-days <n>` `--yes` `--rule` `--model <值>` |
+| `serve` | 常驻采集 + 静置后提炼 + 补历史 | `--rule` `--model <值>` |
+| `status` | 数据新鲜度、各档组数、今日用量 | |
 | `list` | 按时间倒序列活动 | `--date YYYY-MM-DD` `--project <路径>` `--limit <n>` |
 | `search <词>` | 搜活动 | `--limit <n>` |
 

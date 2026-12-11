@@ -10,7 +10,7 @@
 愿景见 [docs/product/vision.md](./docs/product/vision.md),架构见 [docs/design/architecture.md](./docs/design/architecture.md),
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
-当前状态:**M0 已完成,下一步 M1(Ingest 服务化)**。数据管道(collect / refine / list / search)与 LLM 配置层已就位;Agent / Server / Web / Evals 未开工。
+当前状态:**M1 已完成,下一步 M2(FTS5 检索)**。Ingest 服务化(setup / serve / status)与 LLM 配置层已就位;Agent / Server / Web / Evals 未开工。
 
 ## 开工前先读 docs（重要）
 
@@ -36,15 +36,18 @@ docs 各目录职责见 [docs/README.md](./docs/README.md)。
 | 一键全检 | `pnpm check` |
 | 本地跑 CLI | `pnpm cli <command>`(等同 `wecho <command>`) |
 
-CLI 子命令(M0 现状,M1/M3 换成 `serve / setup / ask`):
+CLI 子命令(M1 现状,M3 加 `ask`;`list` / `search` 保留到 M5):
 
 | 命令 | 作用 |
 | --- | --- |
 | `wecho` / `wecho -h` | 打印帮助 |
-| `wecho collect [--since]` | 采集 Claude / Codex session 到 raw 层 |
-| `wecho refine [--rule] [--model] [--limit]` | 提炼 raw → 活动;`--model` 指定 batch 档模型 |
+| `wecho setup [--days] [--refine-days] [--yes] [--rule] [--model]` | 首次回溯:采集 raw,近期组预估费用后 LLM 提炼,更早的规则提炼 |
+| `wecho serve [--rule] [--model]` | 常驻:监听 + 定时采集,静置后提炼,空闲补历史 |
+| `wecho status` | 数据新鲜度、各档组数、今日用量与补历史预算 |
 | `wecho list [--date] [--project] [--limit]` | 按时间倒序列活动 |
 | `wecho search <关键词>` | 搜索活动 |
+
+ingest 参数在 `~/.wecho/config.json` 的 `ingest` 段(setupDays / refineDays / settleMinutes / concurrency / backfillDailyTokens),见 spec 0007。
 
 LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` 的 `llm.chat` / `llm.batch` > 默认(见 ADR 0007)。key 用 `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`。
 
@@ -73,9 +76,10 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | `store/` | SQLite:raw_records + activities | 已有 |
 | `config/` | 配置 + 数据目录 `~/.wecho/`(含 `config.json`) | 已有 |
 | `llm/` | provider 注册表 + chat / batch 分档,按 role 取模型 | 已有(M0) |
-| `ingest/collectors/` | 采集 Claude / Codex → RawRecord | 已有 |
+| `ingest/collectors/` | 采集 Claude / Codex → RawRecord(listFiles + collectFile) | 已有 |
 | `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
-| `cli/` | 子命令编排(M1 起编排下沉到 ingest pipeline / server) | 已有 |
+| `ingest/pipeline` `scheduler` `lock` | 采集游标 / 分档 / 提炼 / 预算 / 失败退避;serve 调度;setup·serve 互斥 | 已有(M1) |
+| `cli/` | 参数解析与输出,编排在 ingest pipeline | 已有 |
 | `retrieval/` | FTS5 检索;P1 向量 + RRF | M2 |
 | `agent/` `memory/` | 手写 Agent Loop + 工具;会话压缩 | M3 |
 | `server/` | Hono HTTP + SSE 统一事件协议 | M4 |
