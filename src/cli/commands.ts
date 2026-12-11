@@ -1,7 +1,7 @@
-// 子命令实现。依赖全部注入(store / collectors / refiner / 输出),便于测试与 daemon 复用。
-import type { Collector } from '../collectors/types.js'
 import type { Activity } from '../core/types.js'
-import type { Refiner } from '../refiner/types.js'
+// 子命令实现。依赖全部注入(store / collectors / refiner / 输出),便于测试与 daemon 复用。
+import type { Collector } from '../ingest/collectors/types.js'
+import type { Refiner } from '../ingest/refiner/types.js'
 import type { ListQuery, Store } from '../store/types.js'
 
 export interface CommandIo {

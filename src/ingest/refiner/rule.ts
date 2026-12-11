@@ -1,7 +1,7 @@
 // 规则提炼器:无 LLM 的兜底实现,也用于测试。
 // 整组归纳为一条活动:标题取首轮提问,摘要拼各轮提问,类型按关键词粗分。
-import { clip } from '../core/normalize.js'
-import type { Activity, ActivityType, RawRecord } from '../core/types.js'
+import { clip } from '../../core/normalize.js'
+import type { Activity, ActivityType, RawRecord } from '../../core/types.js'
 import { groupActivityId, majorityProject } from './group.js'
 import type { Refiner } from './types.js'
 

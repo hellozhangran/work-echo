@@ -6,11 +6,11 @@ import {
   runRefine,
   runSearch,
 } from '../../src/cli/commands.js'
-import type { Collector } from '../../src/collectors/types.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
 import type { RawRecord } from '../../src/core/types.js'
-import { createRuleRefiner } from '../../src/refiner/rule.js'
-import type { Refiner } from '../../src/refiner/types.js'
+import type { Collector } from '../../src/ingest/collectors/types.js'
+import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
+import type { Refiner } from '../../src/ingest/refiner/types.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 

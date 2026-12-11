@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { makeRawRecord } from '../../src/core/normalize.js'
+import { makeRawRecord } from '../../../src/core/normalize.js'
 import {
   type LlmResponse,
   buildGroupInput,
   createLlmRefiner,
   parseModelSpec,
   resolveLlmProvider,
-} from '../../src/refiner/llm.js'
+} from '../../../src/ingest/refiner/llm.js'
 
 function makeRaw(turn: number, content: string) {
   return makeRawRecord({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { makeRawRecord } from '../../src/core/normalize.js'
-import { createRuleRefiner } from '../../src/refiner/rule.js'
+import { makeRawRecord } from '../../../src/core/normalize.js'
+import { createRuleRefiner } from '../../../src/ingest/refiner/rule.js'
 
 function makeRaw(turn: number, content: string, project = '/tmp/demo') {
   return makeRawRecord({

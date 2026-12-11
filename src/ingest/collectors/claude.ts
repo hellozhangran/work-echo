@@ -4,8 +4,8 @@
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { makeRawRecord, truncate } from '../core/normalize.js'
-import type { RawRecord } from '../core/types.js'
+import { makeRawRecord, truncate } from '../../core/normalize.js'
+import type { RawRecord } from '../../core/types.js'
 import { readJsonLines } from './jsonl.js'
 import type { CollectOptions, Collector } from './types.js'
 

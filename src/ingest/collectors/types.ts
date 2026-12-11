@@ -1,5 +1,5 @@
 // 采集器契约。每个数据源一个实现,只产出 RawRecord,不碰提炼和存储。
-import type { RawRecord, Source } from '../core/types.js'
+import type { RawRecord, Source } from '../../core/types.js'
 
 export interface CollectOptions {
   /** 只采集此时间之后的记录,用于增量 */

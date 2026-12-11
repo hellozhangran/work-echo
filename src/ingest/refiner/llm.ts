@@ -4,8 +4,8 @@
 import { Type, createModels } from '@earendil-works/pi-ai'
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek'
-import { clip, truncate } from '../core/normalize.js'
-import type { Activity, ActivityType, RawRecord } from '../core/types.js'
+import { clip, truncate } from '../../core/normalize.js'
+import type { Activity, ActivityType, RawRecord } from '../../core/types.js'
 import { groupActivityId, majorityProject } from './group.js'
 import type { Refiner } from './types.js'
 

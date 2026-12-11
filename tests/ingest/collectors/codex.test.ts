@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { createCodexCollector } from '../../src/collectors/codex.js'
-import type { RawRecord } from '../../src/core/types.js'
+import type { RawRecord } from '../../../src/core/types.js'
+import { createCodexCollector } from '../../../src/ingest/collectors/codex.js'
 
 const FIXTURE_ROOT = fileURLToPath(new URL('../fixtures/codex', import.meta.url))
 

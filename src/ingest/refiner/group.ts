@@ -1,5 +1,5 @@
 // 组提炼的公共辅助:确定性活动 id 与组内公共字段推断。
-import type { RawRecord, Source } from '../core/types.js'
+import type { RawRecord, Source } from '../../core/types.js'
 
 /** 确定性活动 id:同组重提炼时覆盖旧记录 */
 export function groupActivityId(source: Source, groupId: string, n: number): string {
