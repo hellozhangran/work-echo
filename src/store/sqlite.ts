@@ -4,17 +4,22 @@
 // v3(spec 0007)加 file_cursors / usage_daily / jobs / meta,只加表,不动已有数据。
 // v4(spec 0008)加 activities_fts 全文索引,存应用侧切分后的文本(ADR 0009)。
 // v5(spec 0009)加 activities.short_id 与 chat_sessions / runs / steps(Agent 运行与 trace)。
+// v6(spec 0014)加 activity_embeddings(活动向量):普通表,距离用 sqlite-vec 的标量函数现算,不建近似索引。
 // 连接开 WAL + busy_timeout:ask 与 serve 会同时写同一个库,写锁冲突时等待而不是直接 SQLITE_BUSY。
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
+import * as sqliteVec from 'sqlite-vec'
 import { hashContent } from '../core/normalize.js'
 import type { Activity, ActivityType, RawRecord, Source } from '../core/types.js'
+import { embeddingTextHash } from '../retrieval/embedding-text.js'
 import { segmentText } from '../retrieval/segment.js'
 import type {
   ActivityRangeQuery,
   ChatSession,
   Citation,
+  EmbeddingRow,
+  EmbeddingStats,
   FileCursor,
   FtsHit,
   FtsQuery,
@@ -37,10 +42,13 @@ import type {
   Store,
   Usage,
   UsagePurpose,
+  VectorHit,
+  VectorQuery,
+  VectorSupport,
 } from './types.js'
 
 /** schema 版本,变更时在 migrate() 里加迁移路径 */
-const SCHEMA_VERSION = 5
+const SCHEMA_VERSION = 6
 
 /** jobs 表只保留最近的条数 */
 const MAX_JOBS = 200
@@ -172,6 +180,15 @@ CREATE TABLE IF NOT EXISTS steps (
   created_at INTEGER NOT NULL,
   UNIQUE (run_id, seq)
 );
+
+CREATE TABLE IF NOT EXISTS activity_embeddings (
+  activity_id TEXT PRIMARY KEY,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  text_hash TEXT NOT NULL,
+  embedding BLOB NOT NULL,
+  created_at INTEGER NOT NULL
+);
 `
 
 /**
@@ -181,6 +198,7 @@ CREATE TABLE IF NOT EXISTS steps (
  * v2→v3:只新增 file_cursors / usage_daily / jobs / meta 表,raw 与 activities 不动。
  * v3→v4:新增 activities_fts,为现有活动回填索引。
  * v4→v5:activities 加 short_id 并回填;新增 chat_sessions / runs / steps。
+ * v5→v6:只新增 activity_embeddings 表(向量之后由索引器补),已有数据不动。
  */
 function migrate(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number
@@ -480,7 +498,41 @@ export async function backupSqliteFile(src: string, dest: string): Promise<void>
   }
 }
 
-export function createSqliteStore(dbFile: string): Store {
+/** 向量 → BLOB:float32 小端字节(sqlite-vec 的向量二进制格式;受支持的平台都是小端) */
+function toVectorBlob(vector: Float32Array): Buffer {
+  return Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength)
+}
+
+/** 加载 sqlite-vec 扩展的函数;测试可注入一个会抛错的来模拟「当前平台加载不了」 */
+export type VectorLoader = (db: Database.Database) => void
+
+export interface SqliteStoreOptions {
+  /**
+   * 向量扩展的加载方式:不给用 sqlite-vec 自带的加载函数;
+   * 给 false 表示不加载(retrieval.mode = keyword 时,完全不碰向量相关逻辑)。
+   */
+  loadVector?: VectorLoader | false | undefined
+}
+
+/** 向量扩展没有加载时的说明(配置关闭) */
+export const VECTOR_DISABLED_REASON = '未启用(retrieval.mode 为 keyword)'
+
+/** 加载向量扩展:失败不抛错,只记下原因——库照常可用,检索退回纯关键词 */
+function loadVectorExtension(
+  db: Database.Database,
+  loader: VectorLoader | false | undefined,
+): VectorSupport {
+  if (loader === false) return { available: false, reason: VECTOR_DISABLED_REASON }
+  try {
+    ;(loader ?? sqliteVec.load)(db)
+    return { available: true }
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { available: false, reason: `sqlite-vec 扩展加载失败: ${message}` }
+  }
+}
+
+export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = {}): Store {
   if (dbFile !== ':memory:') {
     mkdirSync(dirname(dbFile), { recursive: true })
   }
@@ -488,6 +540,7 @@ export function createSqliteStore(dbFile: string): Store {
   db.pragma('journal_mode = WAL')
   db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`)
   migrate(db)
+  const vector = loadVectorExtension(db, options.loadVector)
 
   const insertRaw = db.prepare(`
     INSERT OR IGNORE INTO raw_records
@@ -553,9 +606,33 @@ export function createSqliteStore(dbFile: string): Store {
       (SELECT id FROM activities WHERE source = ? AND group_id = ?)
   `)
   const insertFts = db.prepare(INSERT_FTS)
+  const selectGroupEmbeddings = db.prepare(`
+    SELECT e.activity_id, e.text_hash FROM activity_embeddings e
+    JOIN activities a ON a.id = e.activity_id
+    WHERE a.source = ? AND a.group_id = ?
+  `)
+  const deleteEmbedding = db.prepare('DELETE FROM activity_embeddings WHERE activity_id = ?')
+  const selectActivityExists = db.prepare('SELECT 1 FROM activities WHERE id = ?')
+  const upsertEmbedding = db.prepare(`
+    INSERT INTO activity_embeddings (activity_id, model, dim, text_hash, embedding, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (activity_id) DO UPDATE SET
+      model = excluded.model, dim = excluded.dim, text_hash = excluded.text_hash,
+      embedding = excluded.embedding, created_at = excluded.created_at
+  `)
 
   const replaceGroupTx = db.transaction(
     (source: Source, groupId: string, groupHash: string, activities: Activity[]) => {
+      // 作废的向量先清掉(库没开外键级联,这里手动删):活动不在新结果里,或向量文本变了。
+      // 活动 id 是确定性的(同组重提炼得到同样的 id),内容没变的活动保留向量,不用重算
+      const nextHashes = new Map(activities.map((a) => [a.id, embeddingTextHash(a)]))
+      const kept = selectGroupEmbeddings.all(source, groupId) as {
+        activity_id: string
+        text_hash: string
+      }[]
+      for (const row of kept) {
+        if (nextHashes.get(row.activity_id) !== row.text_hash) deleteEmbedding.run(row.activity_id)
+      }
       // 先删旧活动的索引行,再删活动本身,保证索引不残留
       deleteGroupFts.run(source, groupId)
       deleteGroupActivities.run(source, groupId)
@@ -854,6 +931,92 @@ export function createSqliteStore(dbFile: string): Store {
         `)
         .all(...params) as (ActivityRow & { rank: number })[]
       return rows.map((row) => ({ activity: toActivity(row), score: -row.rank }))
+    },
+
+    vectorSupport(): VectorSupport {
+      return vector
+    },
+
+    async listActivitiesMissingEmbedding(model: string, limit: number): Promise<Activity[]> {
+      const rows = db
+        .prepare(`
+          SELECT a.* FROM activities a
+          LEFT JOIN activity_embeddings e ON e.activity_id = a.id
+          WHERE e.activity_id IS NULL OR e.model != ?
+          ORDER BY a.timestamp DESC, a.id ASC
+          LIMIT ?
+        `)
+        .all(model, limit) as ActivityRow[]
+      return rows.map(toActivity)
+    },
+
+    async upsertEmbeddings(rows: EmbeddingRow[]): Promise<void> {
+      const createdAt = Date.now()
+      db.transaction(() => {
+        for (const row of rows) {
+          // 生成向量期间活动可能已被重提炼删掉:不给不存在的活动留向量
+          if (selectActivityExists.get(row.activityId) === undefined) continue
+          upsertEmbedding.run(
+            row.activityId,
+            row.model,
+            row.embedding.length,
+            row.textHash,
+            toVectorBlob(row.embedding),
+            createdAt,
+          )
+        }
+      })()
+    },
+
+    async searchActivitiesVector(query: VectorQuery): Promise<VectorHit[]> {
+      if (!vector.available) throw new Error(`向量检索不可用: ${vector.reason ?? '未知原因'}`)
+      // 只比同模型、同维度的向量(维度不同 sqlite-vec 会报错);过滤条件与距离计算写在同一条语句里
+      const where = ['e.model = ?', 'e.dim = ?']
+      const params: (string | number | Buffer)[] = [
+        toVectorBlob(query.embedding),
+        query.model,
+        query.embedding.length,
+      ]
+      if (query.fromMs !== undefined) {
+        where.push('a.timestamp >= ?')
+        params.push(query.fromMs)
+      }
+      if (query.toMs !== undefined) {
+        where.push('a.timestamp < ?')
+        params.push(query.toMs)
+      }
+      if (query.project !== undefined) {
+        where.push("a.project LIKE ? ESCAPE '\\'")
+        params.push(likePattern(query.project))
+      }
+      params.push(query.limit)
+      const rows = db
+        .prepare(`
+          SELECT a.*, vec_distance_cosine(e.embedding, ?) AS distance
+          FROM activity_embeddings e JOIN activities a ON a.id = e.activity_id
+          WHERE ${where.join(' AND ')}
+          ORDER BY distance ASC, a.timestamp DESC, a.id ASC
+          LIMIT ?
+        `)
+        .all(...params) as (ActivityRow & { distance: number })[]
+      return rows.map((row) => ({ activity: toActivity(row), distance: row.distance }))
+    },
+
+    async embeddingStats(model: string): Promise<EmbeddingStats> {
+      const total = (db.prepare('SELECT COUNT(*) AS n FROM activities').get() as { n: number }).n
+      const embedded = (
+        db
+          .prepare(`
+            SELECT COUNT(*) AS n FROM activity_embeddings e
+            JOIN activities a ON a.id = e.activity_id WHERE e.model = ?
+          `)
+          .get(model) as { n: number }
+      ).n
+      return { total, embedded }
+    },
+
+    async clearEmbeddings(): Promise<number> {
+      return db.prepare('DELETE FROM activity_embeddings').run().changes
     },
 
     async getActivitiesByIds(ids: string[]): Promise<Activity[]> {

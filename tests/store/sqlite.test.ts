@@ -383,7 +383,39 @@ describe('schema 迁移', () => {
     expect(await store.getMeta('k')).toBe('v')
     await store.close()
     const check = new Database(file)
-    expect(check.pragma('user_version', { simple: true })).toBe(5)
+    expect(check.pragma('user_version', { simple: true })).toBe(6)
+    check.close()
+  })
+
+  it('v5 → v6:只加 activity_embeddings 表,已有活动不动,之后能写向量', async () => {
+    const file = join(dir, 'v5.db')
+    // 先用当前实现建库写数据,再删掉向量表并把版本号回拨到 5,模拟上一版的库
+    const seed = createSqliteStore(file)
+    const raw = makeRaw('s1:0')
+    await seed.saveRaw(raw)
+    await refineGroup(seed, [raw])
+    await seed.close()
+    const db = new Database(file)
+    db.exec('DROP TABLE activity_embeddings')
+    db.pragma('user_version = 5')
+    db.close()
+
+    const store = createSqliteStore(file)
+    const [activity] = await store.listActivities({})
+    expect(activity?.title).toBe('标题 s1:0')
+    expect(await store.embeddingStats('m')).toEqual({ total: 1, embedded: 0 })
+    await store.upsertEmbeddings([
+      {
+        activityId: activity?.id ?? '',
+        model: 'm',
+        textHash: 'h',
+        embedding: new Float32Array([1, 0, 0, 0]),
+      },
+    ])
+    expect(await store.embeddingStats('m')).toEqual({ total: 1, embedded: 1 })
+    await store.close()
+    const check = new Database(file)
+    expect(check.pragma('user_version', { simple: true })).toBe(6)
     check.close()
   })
   it('backupSqliteFile:把库完整复制到新文件(含还在 WAL 里的写入),源库只读不变', async () => {

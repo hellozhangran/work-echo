@@ -1,5 +1,5 @@
 // 存储契约。SQLite:raw_records + activities 两层,另有采集游标 / 用量 / jobs / meta(spec 0007)、
-// 活动全文索引 activities_fts(spec 0008)、Agent 的会话 / 运行 / 步骤(spec 0009)。
+// 活动全文索引 activities_fts(spec 0008)、Agent 的会话 / 运行 / 步骤(spec 0009)、活动向量 activity_embeddings(spec 0014)。
 // 提炼按组进行,见 ADR 0003。
 import type { Activity, RawRecord, Source, TokenUsage } from '../core/types.js'
 
@@ -26,6 +26,46 @@ export interface FtsQuery {
 export interface FtsHit {
   activity: Activity
   score: number
+}
+
+/** 向量检索是否可用(sqlite-vec 扩展是否加载成功);不可用时 reason 说明原因 */
+export interface VectorSupport {
+  available: boolean
+  reason?: string | undefined
+}
+
+/** 一条活动向量:embedding 须已做 L2 归一化;textHash 为生成它的向量文本的 hash */
+export interface EmbeddingRow {
+  activityId: string
+  /** 生成向量的模型标识(Embedder.model) */
+  model: string
+  textHash: string
+  embedding: Float32Array
+}
+
+/** 向量检索查询:只在 model 相同的向量里找,过滤条件与全文检索一致 */
+export interface VectorQuery {
+  embedding: Float32Array
+  model: string
+  /** 活动时间下界(含),epoch 毫秒 */
+  fromMs?: number | undefined
+  /** 活动时间上界(不含),epoch 毫秒 */
+  toMs?: number | undefined
+  /** 项目路径包含匹配 */
+  project?: string | undefined
+  limit: number
+}
+
+/** 向量检索命中:distance 为余弦距离(1 − 余弦相似度),越小越相近 */
+export interface VectorHit {
+  activity: Activity
+  distance: number
+}
+
+/** 向量索引覆盖情况:total 为活动总数,embedded 为已有该模型向量的活动数 */
+export interface EmbeddingStats {
+  total: number
+  embedded: number
 }
 
 /** saveRaw 结果:新插入 / 内容变化已更新 / 未变化 */
@@ -216,7 +256,10 @@ export interface Store {
   listGroupStates(): Promise<GroupState[]>
   /** 组内全部 raw,时间正序 */
   getGroupRaws(source: Source, groupId: string): Promise<RawRecord[]>
-  /** 事务内替换一组的活动:删同组旧活动,写入新活动与组合 hash */
+  /**
+   * 事务内替换一组的活动:删同组旧活动,写入新活动与组合 hash。
+   * 同一事务里清掉作废的向量:活动不在新结果里,或它的向量文本变了(spec 0014)
+   */
   replaceGroupActivities(
     source: Source,
     groupId: string,
@@ -245,6 +288,18 @@ export interface Store {
   listActivities(query: ListQuery): Promise<Activity[]>
   /** 全文检索活动(FTS5 + bm25 排序,相同分按时间倒序) */
   searchActivitiesFts(query: FtsQuery): Promise<FtsHit[]>
+  /** sqlite-vec 扩展的加载情况;不可用时向量检索不能用,其余方法照常 */
+  vectorSupport(): VectorSupport
+  /** 没有向量、或向量不是该模型生成的活动,新的在前 */
+  listActivitiesMissingEmbedding(model: string, limit: number): Promise<Activity[]>
+  /** 写入 / 覆盖活动向量(每条活动只保留一个向量);活动不存在的行跳过 */
+  upsertEmbeddings(rows: EmbeddingRow[]): Promise<void>
+  /** 向量检索:全表算余弦距离后排序(精确计算),相同距离按时间倒序;扩展不可用时抛错 */
+  searchActivitiesVector(query: VectorQuery): Promise<VectorHit[]>
+  /** 向量索引覆盖情况 */
+  embeddingStats(model: string): Promise<EmbeddingStats>
+  /** 清空全部向量(重建前调用),返回清掉的条数 */
+  clearEmbeddings(): Promise<number>
   /** 按活动 id 取活动(保持入参顺序,不存在的跳过) */
   getActivitiesByIds(ids: string[]): Promise<Activity[]>
   /** 按短 id 取活动 */
