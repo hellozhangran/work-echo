@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Changed(2026-12-12,README 与架构文档)
+- `README.md` 改为英文(面向公开仓库的首页):定位、能力对照表(每项对应到代码位置与 ADR)、架构图、两分钟上手(演示数据)、
+  评测的实测数字与评测发现的两个问题、隐私边界。原中文 README 移到 `README.zh-CN.md`,去掉了过时的「核心数据流」「目录」两节。
+- 截图放在 `docs/assets/`(对话、带引用的回答、时间线、trace),全部来自虚构的演示数据。
+- `docs/design/architecture.md` 按当前实现重写(原文还停在 M0 的视角):分层图、目录、关键设计要点、技术栈。
+
 ### Fixed(2026-12-12,英文界面里的中文残留)
 - 工具结果的一行摘要(对话页步骤卡片右侧、Trace 页工具步下面那行)跟随提问语言:英文提问时是英文
   (`3 hits`、`12 total, showing 12`、`2 turns listed`、`raw text of turn 2`、`1 project`、`re-refined into 2 activities`、

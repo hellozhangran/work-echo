@@ -1,76 +1,101 @@
 # 架构
 
-> 目标架构与目录约定。完整技术方案(架构图、模块设计、事件协议、里程碑)见
-> [agent-memory-plan.html](./agent-memory-plan.html),本文只写要点。
-> 当前进度:M0 进行中(数据管道 + LLM 配置层已就位,Agent / Server / Web 未开工)。
+> 当前实现的架构与目录约定(P0、P1 已完成)。接口清单见 [api.md](./api.md),数据模型见 [data-model.md](./data-model.md),
+> 决策见 [decisions/](./decisions/)。立项时的完整方案(含当时的里程碑规划)留档在 [agent-memory-plan.html](./agent-memory-plan.html)。
 
 ## 定位
 
-在已有数据管道(采集 / 提炼 / 存储)之上,新建四个核心层:**手写 Agent Loop、检索与记忆、Evals、本地服务**。
-渲染层可替换:所有客户端只消费同一套 HTTP + SSE 事件协议。见 [ADR 0004](./decisions/0004-work-memory-agent-handwritten-loop.md)、[ADR 0005](./decisions/0005-service-and-event-protocol.md)。
+本地运行的开发者工作记忆 Agent:**数据管道**(采集 / 提炼 / 存储)之上是**检索与记忆、手写 Agent Loop、本地服务、评测**四层。
+渲染层可替换——Web、CLI、MCP 客户端消费的是同一套工具与同一套事件协议。
+见 [ADR 0004](./decisions/0004-work-memory-agent-handwritten-loop.md)、[ADR 0005](./decisions/0005-service-and-event-protocol.md)。
 
 ## 分层与依赖
 
 ```
-客户端:Web(React+Vite,P0)· CLI(serve/setup/ask)· mygo 壳(P2)· MCP(P1,stdio)
-                │ HTTP + SSE(统一事件协议)
-server/ ─► agent/(手写 Loop · 熔断 · 恢复)─► tools(P0 只读)
-                │            │                  │
-             memory/       llm/            retrieval/ · ingest/
-                └────────────┴──── store/(SQLite)────┘
-core/(领域模型)被所有层依赖,自身不依赖任何层
-evals/ 独立运行:Golden Dataset → 驱动 Agent → 打分 → 报告
+入口   Web(React + Vite)        CLI(wecho …)          外部 Agent(Claude Code / Cursor)
+         │ HTTP + SSE               │ 进程内调用              │ MCP(stdio)
+         ▼                          ▼                         ▼
+       server/ ───────────────►  agent/(Loop)            mcp/(协议转换)
+       RunManager · 快照 + 增量     预算 · 重试 · 恢复 · 人工确认     │
+                                    │                         │
+                                    ▼                         ▼
+                              agent/tools/ ◄──────────────────┘   同一套工具
+                               │        │
+                    retrieval/ │        │ memory/(会话压缩 · 长期记忆)
+              FTS5 + 向量 + RRF │        │
+                               ▼        ▼
+   ingest/ ──────────────►  store/(SQLite:raw · 活动 · 索引 · 会话 / 运行 / 步骤 · 记忆 / 确认请求)
+   采集器 → raw → 提炼器 → 活动
+                               ▲
+   llm/(按用途取模型:chat / batch / judge)        evals/(独立运行:数据集 → Agent / 检索 → 打分 → 报告)
+
+   core/(领域模型)被所有层依赖,自身不依赖任何层
 ```
 
-- 依赖只能自上而下;`core/` 不依赖任何层;`agent/` 只认工具接口,不直接写 SQL。
-- MCP 走 stdio 直接复用只读工具,不经 HTTP。
+- 依赖只能自上而下;`agent/` 只认工具接口,不直接写 SQL;路由不写业务逻辑。
+- `mcp/` 与 `server/` 同级,都只是外壳:工具的声明与执行只有 `agent/tools/` 一份。
 
 ## 目录
 
 ```
 src/
-├── index.ts        # CLI 入口(M0 仍是 collect/refine/list/search,M1/M3 换成 serve/setup/ask)
+├── index.ts        # CLI 入口:解析参数、组装依赖、分发子命令
+├── cli/            # 各子命令的编排(可单测):setup / serve / status / ask / runs / memory / eval / demo / mcp / index
 ├── core/           # 领域模型 RawRecord / Activity + 归一化
-├── store/          # SQLite:raw_records + activities(后续加 FTS、会话、runs/steps、游标、jobs 表)
-├── config/         # 配置 + 数据目录 ~/.wecho/(含 config.json)
-├── llm/            # provider 注册表 + chat/batch 分档(已实现,ADR 0007)
+├── config/         # 配置与数据目录 ~/.wecho/(config.json 的 llm / ingest / agent / server / retrieval / sources 段)
+├── llm/            # provider 注册表 + 按用途分档(chat / batch / judge),ADR 0007
+├── store/          # SQLite(better-sqlite3):schema 迁移与全部读写
 ├── ingest/
-│   ├── collectors/ # Claude / Codex 采集器(文件型)+ git 提交采集器(查询型,spec 0017)
+│   ├── collectors/ # Claude / Codex(文件型,文件级游标)、git(查询型,git log)
 │   ├── refiner/    # LlmRefiner(batch 档)/ RuleRefiner(兜底)
-│   └── pipeline    # M1:setup / 持续采集 / 按需提炼共用编排
-├── retrieval/      # M2:FTS5;P1 向量 + RRF 混合检索(ADR 0006,spec 0014,已有)
-├── memory/         # M3:会话压缩;P1 长期记忆(全量注入系统提示,写入要用户确认,spec 0015,已有)
-├── agent/          # M3:手写 Loop + tools;P1 写操作的人工确认(持久化断点 + 恢复,ADR 0010)
-├── server/         # M4:Hono HTTP + SSE(接口清单见 api.md)
-└── cli/            # 薄入口
-web/                # M5:React + Vite
-evals/              # M6:数据集 + runner + 报告(真实数据 gitignore,ADR 0008)
+│   └── pipeline · scheduler · lock   # 分档、静置、预算、失败退避;serve 调度;setup / serve 互斥
+├── retrieval/      # Retriever 接口;关键词(FTS5,CJK 二元切分)与混合(+ 本机向量,RRF)两个实现;Embedder、向量索引器
+├── memory/         # 会话历史组装、超阈值压缩、运行内工具结果裁剪
+├── agent/          # 手写 Loop(runAgent / resumeRun / resolveApproval)、事件协议、系统提示、引用校验
+│   └── tools/      # 5 个只读工具 + 按需提炼 + 两个需确认的记忆写操作
+├── server/         # Hono 应用、路由、本机访问守卫、RunManager、SSE、静态托管 web/dist
+├── mcp/            # MCP server(stdio):把只读工具交给外部 Agent
+└── evals/          # 评测集、指标、检索评测、端到端评测、LLM 评审与校准、报告、对比;演示数据载入
+web/                # React + Vite 前端(构建产物由 serve 托管)
+evals/              # 虚构的演示数据、演示评测集、评审校准集(真实数据与报告只留本机,ADR 0008)
 ```
 
 ## 关键设计要点
 
-- **Ingest**:setup 采集 90 天 raw、默认立即提炼最近 7 天;常驻监听 + 文件游标只读增量;
-  session 静置 30 分钟(可配置)才提炼;7 天外降级为后台补历史 / Agent 按需提炼 / 规则兜底。
-- **LLM 配置层**:按用途取模型(chat 对话 / batch 提炼与压缩),调用方不感知厂商;
-  解析优先级 `--model` > `WECHO_<ROLE>_MODEL` > `config.json` > 默认。见 [ADR 0007](./decisions/0007-llm-config-layer-and-tiers.md)。
-- **Agent Loop**:pi-ai 只当模型调用层,不用 pi-agent-core;熔断(步数/token/成本)、死循环检测、
-  AbortSignal 中断、每步落库可恢复、答案带 `[[act:id]]` 引用。
-- **检索**:P0 FTS5(应用侧 CJK 二元切分,ADR 0009);P1 本地 embedding + sqlite-vec + RRF(已有,spec 0014),不可用时退回 FTS。
-- **事件协议**:`run.started · text.delta · tool.call · tool.result · step.usage · run.completed · run.failed · job.progress`(P1 加 `approval.required`)。
-- **隐私**:真实数据、Golden Dataset、trace、eval 报告只留本机。见 [ADR 0008](./decisions/0008-data-privacy-local-only.md)。
+- **Ingest**(spec 0007、0017):`setup` 回溯采集,近期的预估费用后用 LLM 提炼,更早的先用规则提炼保证可查、后台按每日预算升级;
+  `serve` 监听 + 定时采集,一个 session 静置满 30 分钟才提炼,内容变化(组合 hash)触发重提炼;LLM 连续失败有退避与规则兜底。
+  git 提交走查询型采集器:只采本人的非合并提交,同仓库同一天为一组。
+- **LLM 配置层**(ADR 0007):调用方按用途取模型,不感知厂商;解析优先级 命令行 > 环境变量 > `config.json` > 默认。
+- **Agent Loop**(spec 0009,ADR 0004):显式 while 循环——组装上下文 → 流式调用模型 → 落库 → 执行工具 → 继续。
+  预算(步数 / token / 费用)用尽时做一次不带工具的收尾作答;相同调用第 2 次拒绝、第 3 次熔断;可重试错误指数退避;
+  每一步落库,所以 trace 与断点恢复用的是同一份数据。
+- **人工确认**(spec 0015,ADR 0010):写操作工具不直接执行——落一条确认请求、运行置为 `waiting_approval` 后本次执行结束;
+  用户决定之后走与断点恢复相同的路径继续。等待是持久化的断点,不占进程,重启不丢;写入带幂等键。
+- **记忆**:会话内只带每次运行的「问题 + 最终答案」,超阈值时把较早的部分压成摘要;长期记忆条数少,全量注入系统提示,写入要用户确认。
+- **检索**(spec 0008、0014,ADR 0006、0009):关键词一路是 FTS5 + 应用侧 CJK 二元切分 + bm25 列权重;
+  向量一路用本机 Ollama 生成、存 SQLite、精确计算余弦距离;两路按 RRF 融合。Embedder 不可用时自动退回关键词并进入冷却。
+- **引用**:答案用 `[[act:短id]]` 标来源;只有出现在本会话工具结果里的活动才算合法引用,非法的从答案里删除。
+- **事件协议**(spec 0010):`run.started · text.delta · tool.call · tool.result · step.usage · model.retry · run.waiting · approval.resolved · run.completed · run.failed · run.aborted`;
+  SSE 是「快照 + 增量」——每个连接先收到一条完整快照,断线重连不需要事件编号回放。全局流另有 `job.*` 与 `status.changed`。
+- **本机访问守卫**:只监听 127.0.0.1;校验 Host;按 `Sec-Fetch-Site` 区分同源与跨站请求;写接口要求 JSON。
+- **评测**(spec 0012、0016):期望结果标在 session 级;检索评测零成本、确定,作为 `pnpm check` 的回归门槛;
+  端到端评测跑真实 Loop,用确定性规则判定通过;LLM 评审是附加指标,评审器先在人工标注的校准集上量一致率。
+- **隐私**(ADR 0008):真实数据、trace、评测报告只留本机;仓库只有虚构的演示数据。
 
 ## 技术栈
 
 | 用途 | 选择 |
 | --- | --- |
-| LLM 调用 | `@earendil-works/pi-ai`(不用 pi-agent-core / pi-tui) |
-| 本地存储 | SQLite(better-sqlite3,ADR 0002);FTS5;P1 sqlite-vec |
-| Embedding(P1) | 本地 Ollama `qwen3-embedding:0.6b`,接口可替换 |
+| LLM 调用 | `@earendil-works/pi-ai`(只当模型调用层,Loop 手写) |
+| 本地存储 | SQLite(better-sqlite3,ADR 0002);FTS5;sqlite-vec |
+| Embedding | 本机 Ollama `qwen3-embedding:0.6b`,接口可替换,不装也能用 |
 | 服务 | Hono(HTTP + SSE) |
-| Web | React + Vite + TS |
-| 语言 / 模块 | TypeScript / ESM(NodeNext) |
+| MCP | `@modelcontextprotocol/sdk`(stdio) |
+| Web | React + Vite + TypeScript,纯 CSS |
+| 语言 / 模块 | TypeScript(strict)/ ESM(NodeNext) |
+| 工程 | Biome、Vitest(覆盖率门槛 80%)、tsup、Lefthook |
 
 ## 已有基础
 
 采集与提炼解耦,raw 与 refined 都长期保留([ADR 0001](./decisions/0001-keep-raw-and-refined.md));
-提炼以 session 为粒度([ADR 0003](./decisions/0003-session-granularity-refine.md))。
+会话的提炼以 session 为粒度([ADR 0003](./decisions/0003-session-granularity-refine.md))。
