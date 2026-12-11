@@ -61,6 +61,10 @@ describe('状态页', () => {
     expect(screen.getByText(/3 次提问/)).toBeTruthy()
     // 没有初始化区块
     expect(screen.queryByText('首次初始化')).toBeNull()
+    // 向量索引一行:已覆盖 / 总数 · 模型 · 可用
+    expect(container.querySelector('.note.embedding')?.textContent).toBe(
+      '向量索引 1,200 / 1,234·qwen3-embedding:0.6b·可用',
+    )
 
     const rows = await waitFor(() => {
       const found = container.querySelectorAll('table.grid tbody tr')
@@ -72,6 +76,38 @@ describe('状态页', () => {
     expect(rows[0]?.textContent).toContain('42.0s')
     expect(rows[1]?.textContent).toContain('补历史')
     expect(rows[1]?.textContent).toContain('401 Unauthorized')
+  })
+
+  it('向量索引不可用时带上原因;没启用时单独说明', async () => {
+    const down: Status = {
+      ...STATUS,
+      embedding: {
+        ...STATUS.embedding,
+        embedded: 0,
+        available: false,
+        reason: '连不上 Ollama(http://127.0.0.1:11434): fetch failed',
+      },
+    }
+    installServer({ 'GET /api/status': () => down, 'GET /api/jobs': () => [] })
+    const first = renderApp('/status')
+    expect(await screen.findByText('已初始化')).toBeTruthy()
+    const line = first.container.querySelector('.note.embedding')
+    expect(line?.textContent).toBe(
+      '向量索引 0 / 1,234·qwen3-embedding:0.6b·不可用(连不上 Ollama(http://127.0.0.1:11434): fetch failed),检索只用关键词',
+    )
+    expect(line?.querySelector('.err')).not.toBeNull()
+    cleanup()
+
+    const off: Status = {
+      ...STATUS,
+      embedding: { ...STATUS.embedding, mode: 'keyword', available: false, reason: '未启用' },
+    }
+    installServer({ 'GET /api/status': () => off, 'GET /api/jobs': () => [] })
+    const second = renderApp('/status')
+    expect(await screen.findByText('已初始化')).toBeTruthy()
+    expect(second.container.querySelector('.note.embedding')?.textContent).toBe(
+      '向量索引·未启用(retrieval.mode 为 keyword),检索只用关键词',
+    )
   })
 
   it('LLM 提炼开关:显示当前状态,关闭 / 开启调接口并刷新;文案写明开启后按每日预算产生费用', async () => {

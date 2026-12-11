@@ -99,7 +99,8 @@
       "llmAvailable": true
     },
     "models": { "chat": "deepseek/deepseek-v4-pro", "batch": "deepseek/deepseek-v4-flash" },
-    "chatToday": { "runs": 3, "inputTokens": 15200, "outputTokens": 1100, "costUsd": 0.0046 }
+    "chatToday": { "runs": 3, "inputTokens": 15200, "outputTokens": 1100, "costUsd": 0.0046 },
+    "embedding": { "mode": "auto", "model": "qwen3-embedding:0.6b", "total": 1234, "embedded": 1200, "available": true, "reason": null }
   }
 }
 ```
@@ -111,6 +112,10 @@
   `today` 是今天的提炼用量,`todayBackfill` 是其中补历史的部分。
 - `models.chat` 为 `null` 表示没有可用的 chat 档模型,提问接口会返回 409。
 - `chatToday`:今天(本地日)开始的运行的合计;已删除会话的运行不计入。
+- `embedding`(spec 0014 新增):向量索引的状态。`total` 活动总数,`embedded` 已有当前模型向量的活动数;
+  `available` 表示向量检索现在能不能用(sqlite-vec 已加载,且探测到 Ollama 在运行、模型已拉取),为 `false` 时 `reason` 给出原因、检索只用关键词。
+  `mode` 是 `config.json` 的 `retrieval.mode`:为 `keyword` 时没有启用向量,`available` 恒为 `false`。
+  每次请求会向本机 Ollama 发一次 `GET /api/tags` 探测(超时 1 秒),不加载模型。
 
 ### `GET /api/projects`
 
@@ -212,6 +217,8 @@
 ### `GET /api/search?q&from&to&project&limit`
 
 `q` 必填;`limit` 默认 10、上限 50。按相关度排序,每项是活动列表项加 `score`(越大越相关)。
+检索方式跟随 `retrieval` 配置(spec 0014):向量可用时是关键词 + 向量的混合检索,`score` 是 RRF 融合分(量级约 0.01~0.03);
+只用关键词时 `score` 是 bm25 的相反数。两种分值不可互相比较,只用于同一次结果内排序。
 
 ```json
 {

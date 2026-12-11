@@ -37,6 +37,7 @@ import { createLlmRefiner } from './ingest/refiner/llm.js'
 import { type LlmModel, PROVIDERS, getLlmModel } from './llm/index.js'
 import type { Embedder } from './retrieval/embedder.js'
 import { type Retriever, createConfiguredEmbedder, createRetriever } from './retrieval/index.js'
+import { getEmbeddingStatus } from './retrieval/status.js'
 import { createSqliteStore } from './store/sqlite.js'
 import type { Store } from './store/types.js'
 
@@ -286,6 +287,7 @@ async function serveCommand(
       unavailableReason: `没有可用的 chat 档模型:请配置 ${keys.join(' 或 ')}`,
       retriever,
       embedder: indexEmbedder(store, config),
+      retrieval: config.retrieval,
       models: { chat: modelLabel(chat), batch: modelLabel(batch) },
       batchPrice: batch?.cost,
       server: {
@@ -457,7 +459,9 @@ async function main(argv: readonly string[]): Promise<void> {
       }
       case 'status': {
         const model = getLlmModel('batch', { config: config.llm })
-        await runStatus(pipelineDeps(store, config, model), io)
+        await runStatus(pipelineDeps(store, config, model), io, () =>
+          getEmbeddingStatus(store, config.retrieval, indexEmbedder(store, config)),
+        )
         break
       }
       case 'list': {

@@ -6,6 +6,7 @@ import type { PipelineDeps } from '../ingest/pipeline.js'
 import type { Scheduler } from '../ingest/scheduler.js'
 import type { ModelPrice } from '../llm/index.js'
 import type { Retriever } from '../retrieval/index.js'
+import type { EmbeddingStatus } from '../retrieval/status.js'
 import type { Store } from '../store/types.js'
 import { createGuard } from './guard.js'
 import { ApiError, failFrom } from './http.js'
@@ -31,6 +32,8 @@ export interface ServerDeps {
   pipeline: () => PipelineDeps
   /** 首次初始化经调度器的单飞链排入;LLM 提炼的开关也在调度器上 */
   scheduler: Pick<Scheduler, 'requestSetup' | 'setLlmRefine' | 'llmRefineEnabled'>
+  /** 向量索引的状态(覆盖情况、模型、当前是否可用);状态接口用 */
+  embedding: () => Promise<EmbeddingStatus>
   /** 两档当前模型 `provider/model`;没有可用模型为 undefined */
   models: { chat: string | undefined; batch: string | undefined }
   /** batch 档模型单价,预估用;目录里没有单价为 undefined */

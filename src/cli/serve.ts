@@ -2,7 +2,7 @@
 // 监听端口与退出信号由调用方注入(index.ts 接真实的,测试注入假的),所以启动与退出顺序可以单测。
 import type { Hono } from 'hono'
 import { type AgentDeps, markStaleRuns } from '../agent/loop.js'
-import type { ServerSettings } from '../config/types.js'
+import type { RetrievalSettings, ServerSettings } from '../config/types.js'
 import {
   META_LLM_FAILED,
   META_LLM_REFINE_OFF,
@@ -14,6 +14,7 @@ import type { ModelPrice } from '../llm/index.js'
 import type { Embedder } from '../retrieval/embedder.js'
 import type { Retriever } from '../retrieval/index.js'
 import { createAutoIndexer } from '../retrieval/indexer.js'
+import { getEmbeddingStatus } from '../retrieval/status.js'
 import { createApp } from '../server/app.js'
 import { createEventHub } from '../server/hub.js'
 import { createRunManager, markServeRunsInterrupted } from '../server/run-manager.js'
@@ -41,6 +42,8 @@ export interface ServeOptions {
   retriever: Retriever
   /** 生成活动向量用的 Embedder;不给表示不建向量(retrieval.mode 为 keyword,或向量扩展不可用) */
   embedder?: Embedder | undefined
+  /** retrieval 配置段(状态接口里的向量索引一项用) */
+  retrieval: RetrievalSettings
   /** 两档当前模型 `provider/model` */
   models: { chat: string | undefined; batch: string | undefined }
   /** batch 档单价(初始化预估用) */
@@ -145,6 +148,7 @@ export async function runServe(opts: ServeOptions, io: CommandIo): Promise<void>
       server: opts.server,
       store,
       retriever: opts.retriever,
+      embedding: () => getEmbeddingStatus(store, opts.retrieval, opts.embedder),
       pipeline: () => scheduler.pipelineDeps(),
       scheduler,
       models: opts.models,

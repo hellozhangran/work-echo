@@ -360,7 +360,7 @@ export function StatusPage(): ReactNode {
         ? { progress: progressOf(listedSetup) }
         : undefined
 
-  const { ingest } = status
+  const { ingest, embedding } = status
   const backfillUsed = ingest.todayBackfill.inputTokens + ingest.todayBackfill.outputTokens
 
   return (
@@ -426,6 +426,33 @@ export function StatusPage(): ReactNode {
             </div>
           </dl>
           <p className="note">{t('status.data.note')}</p>
+          {/* 向量索引一行:已覆盖 / 总数 · 模型 · 可用 / 不可用(原因) */}
+          <p className="note embedding">
+            {t('status.embedding.label')}
+            {embedding.mode === 'keyword' ? (
+              <>
+                <span className="sep">·</span>
+                {t('status.embedding.off')}
+              </>
+            ) : (
+              <>
+                {' '}
+                <b>
+                  {formatInt(embedding.embedded, lang)} / {formatInt(embedding.total, lang)}
+                </b>
+                <span className="sep">·</span>
+                {embedding.model}
+                <span className="sep">·</span>
+                {embedding.available ? (
+                  t('status.embedding.available')
+                ) : (
+                  <span className="err">
+                    {t('status.embedding.unavailable', { reason: embedding.reason ?? '—' })}
+                  </span>
+                )}
+              </>
+            )}
+          </p>
         </section>
 
         <section className="block">

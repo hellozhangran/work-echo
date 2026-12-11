@@ -38,6 +38,22 @@ export interface IngestStatus {
   llmAvailable: boolean
 }
 
+/** 向量索引(语义检索用)的状态 */
+export interface EmbeddingStatus {
+  /** auto:能用向量就混合检索;keyword:只用关键词(没启用向量) */
+  mode: 'auto' | 'keyword'
+  /** embedding 模型名 */
+  model: string
+  /** 活动总数 */
+  total: number
+  /** 已有向量的活动数 */
+  embedded: number
+  /** 向量检索现在能不能用 */
+  available: boolean
+  /** 不可用的原因;可用时为 null */
+  reason: string | null
+}
+
 export interface Status {
   version: string
   /** false:只采集不提炼,要先初始化 */
@@ -48,6 +64,7 @@ export interface Status {
   /** 两档当前模型;chat 为 null 表示不能提问,batch 为 null 表示没有可用的提炼模型 */
   models: { chat: string | null; batch: string | null }
   chatToday: TokenUsage & { runs: number }
+  embedding: EmbeddingStatus
 }
 
 export interface Project {

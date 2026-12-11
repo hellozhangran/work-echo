@@ -5,7 +5,7 @@ import { getStatus, isInitialized, localDay } from '../../ingest/pipeline.js'
 import { localDayEnd, localDayStart } from '../../retrieval/index.js'
 import type { ServerDeps } from '../app.js'
 import { ok, okList, parseQuery } from '../http.js'
-import { ingestStatusView, jobView, projectView } from '../views.js'
+import { embeddingStatusView, ingestStatusView, jobView, projectView } from '../views.js'
 
 /** 任务列表默认条数与上限 */
 const DEFAULT_JOBS = 20
@@ -21,7 +21,7 @@ export function registerStatusRoutes(app: Hono, deps: ServerDeps): void {
 
   app.get('/api/health', (c) => ok(c, { version: deps.version }))
 
-  // ingest 状态 + 是否已初始化 + LLM 提炼开关 + 两档模型 + 今日对话用量(按本地日汇总 runs)
+  // ingest 状态 + 是否已初始化 + LLM 提炼开关 + 两档模型 + 今日对话用量(按本地日汇总 runs)+ 向量索引
   app.get('/api/status', async (c) => {
     const day = localDay(now())
     const ingest = await getStatus(deps.pipeline())
@@ -37,6 +37,7 @@ export function registerStatusRoutes(app: Hono, deps: ServerDeps): void {
       ingest: ingestStatusView(ingest),
       models: { chat: deps.models.chat ?? null, batch: deps.models.batch ?? null },
       chatToday,
+      embedding: embeddingStatusView(await deps.embedding()),
     })
   })
 

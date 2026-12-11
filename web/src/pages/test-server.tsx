@@ -84,6 +84,14 @@ export const STATUS: Status = {
   },
   models: { chat: 'deepseek/fake-chat', batch: 'deepseek/fake-batch' },
   chatToday: { runs: 3, inputTokens: 15200, outputTokens: 1100, costUsd: 0.0046 },
+  embedding: {
+    mode: 'auto',
+    model: 'qwen3-embedding:0.6b',
+    total: 1234,
+    embedded: 1200,
+    available: true,
+    reason: null,
+  },
 }
 
 export const makeRun = (overrides: Partial<Run> = {}): Run => ({

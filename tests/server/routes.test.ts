@@ -64,7 +64,37 @@ describe('查询路由', () => {
         },
         models: { chat: 'deepseek/fake-chat', batch: null },
         chatToday: { runs: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        embedding: {
+          mode: 'keyword',
+          model: 'qwen3-embedding:0.6b',
+          total: 0,
+          embedded: 0,
+          available: false,
+          reason: '未启用(retrieval.mode 为 keyword)',
+        },
       })
+    })
+
+    it('向量索引:覆盖数、模型与是否可用;可用时 reason 为 null', async () => {
+      const app = createTestApp({
+        embedding: async () => ({
+          mode: 'auto',
+          model: 'qwen3-embedding:0.6b',
+          total: 26,
+          embedded: 20,
+          available: true,
+        }),
+      })
+      const { data } = await app.json<{ embedding: unknown }>('/api/status')
+      expect(data.embedding).toEqual({
+        mode: 'auto',
+        model: 'qwen3-embedding:0.6b',
+        total: 26,
+        embedded: 20,
+        available: true,
+        reason: null,
+      })
+      await app.store.close()
     })
 
     it('已有活动的库视为已初始化;setup_done_at 有值也算', async () => {

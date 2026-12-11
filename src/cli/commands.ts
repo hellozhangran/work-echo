@@ -17,6 +17,7 @@ import type { ModelPrice } from '../llm/index.js'
 import type { Embedder } from '../retrieval/embedder.js'
 import type { Retriever, SearchQuery } from '../retrieval/index.js'
 import { indexEmbeddings } from '../retrieval/indexer.js'
+import type { EmbeddingStatus } from '../retrieval/status.js'
 import type { ListQuery, Store } from '../store/types.js'
 
 export interface CommandIo {
@@ -174,14 +175,26 @@ export function formatStatus(s: IngestStatus, opts: { llmRefineOff?: boolean } =
   ]
 }
 
+/** status 里向量索引的一行:已覆盖 / 总数、模型、当前是否可用(不可用时带原因) */
+export function formatEmbeddingStatus(e: EmbeddingStatus): string {
+  if (e.mode === 'keyword') return '向量索引: 未启用(retrieval.mode 为 keyword),只用关键词检索'
+  const state = e.available ? '可用' : `不可用(${e.reason ?? '未知原因'}),检索只用关键词`
+  return `向量索引: ${fmtInt(e.embedded)} / ${fmtInt(e.total)} | 模型 ${e.model} | ${state}`
+}
+
 /**
- * status:打印数据新鲜度、各档组数、今日用量。
+ * status:打印数据新鲜度、各档组数、今日用量,以及向量索引的覆盖情况(给了 embedding 时)。
  * LLM 提炼被用户关闭时按「没有 LLM」统计各档(与 serve 的实际行为一致)。
  */
-export async function runStatus(deps: PipelineDeps, io: CommandIo): Promise<IngestStatus> {
+export async function runStatus(
+  deps: PipelineDeps,
+  io: CommandIo,
+  embedding?: (() => Promise<EmbeddingStatus>) | undefined,
+): Promise<IngestStatus> {
   const llmRefineOff = (await deps.store.getMeta(META_LLM_REFINE_OFF)) !== undefined
   const status = await getStatus(llmRefineOff ? { ...deps, llmRefiner: undefined } : deps)
   for (const line of formatStatus(status, { llmRefineOff })) io.log(line)
+  if (embedding !== undefined) io.log(formatEmbeddingStatus(await embedding()))
   return status
 }
 

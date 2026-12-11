@@ -2,11 +2,12 @@
 import { type AssistantMessage, type Context, fauxAssistantMessage } from '@earendil-works/pi-ai'
 import type { Hono } from 'hono'
 import type { AgentDeps } from '../../src/agent/loop.js'
-import { DEFAULT_INGEST, DEFAULT_SERVER } from '../../src/config/index.js'
+import { DEFAULT_INGEST, DEFAULT_RETRIEVAL, DEFAULT_SERVER } from '../../src/config/index.js'
 import type { PipelineDeps } from '../../src/ingest/pipeline.js'
 import { SetupConflictError } from '../../src/ingest/scheduler.js'
 import type { LlmModel, StreamCallOptions } from '../../src/llm/index.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
+import { getEmbeddingStatus } from '../../src/retrieval/status.js'
 import { type ServerDeps, createApp } from '../../src/server/app.js'
 import { createEventHub } from '../../src/server/hub.js'
 import { createRunManager } from '../../src/server/run-manager.js'
@@ -64,6 +65,9 @@ export function createTestApp(
     server: DEFAULT_SERVER,
     store,
     retriever: createKeywordRetriever(store),
+    // 默认按「没启用向量」返回;需要时由测试覆盖
+    embedding: () =>
+      getEmbeddingStatus(store, { ...DEFAULT_RETRIEVAL, mode: 'keyword' }, undefined),
     pipeline: () => pipelineDeps(store),
     // 默认没有调度器在跑:初始化请求一律当作已初始化拒绝;需要时由测试注入真的调度器
     scheduler: {

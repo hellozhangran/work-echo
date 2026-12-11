@@ -3,6 +3,7 @@ import {
   createEventPrinter,
   formatActivity,
   formatCollect,
+  formatEmbeddingStatus,
   formatEstimate,
   formatStatus,
   formatTick,
@@ -281,6 +282,35 @@ describe('cli commands', () => {
     await runStatus({ store, collectors: [], settings: DEFAULT_INGEST }, io)
     expect(lines[0]).toContain('从未')
     expect(lines.some((l) => l.includes('LLM: 不可用'))).toBe(true)
+  })
+
+  it('runStatus:给了向量索引状态时多打一行;不给不打', async () => {
+    const { io, lines } = collectIo()
+    await runStatus({ store, collectors: [], settings: DEFAULT_INGEST }, io, async () => ({
+      mode: 'auto',
+      model: 'qwen3-embedding:0.6b',
+      total: 1234,
+      embedded: 1200,
+      available: true,
+    }))
+    expect(lines.at(-1)).toBe('向量索引: 1,200 / 1,234 | 模型 qwen3-embedding:0.6b | 可用')
+
+    const plain = collectIo()
+    await runStatus({ store, collectors: [], settings: DEFAULT_INGEST }, plain.io)
+    expect(plain.lines.some((l) => l.includes('向量索引'))).toBe(false)
+  })
+
+  it('formatEmbeddingStatus:不可用带原因,没启用单独说明', () => {
+    const base = { mode: 'auto' as const, model: 'm', total: 5, embedded: 0, available: false }
+    expect(
+      formatEmbeddingStatus({ ...base, reason: '连不上 Ollama(http://127.0.0.1:11434)' }),
+    ).toBe(
+      '向量索引: 0 / 5 | 模型 m | 不可用(连不上 Ollama(http://127.0.0.1:11434)),检索只用关键词',
+    )
+    expect(formatEmbeddingStatus(base)).toContain('不可用(未知原因)')
+    expect(formatEmbeddingStatus({ ...base, mode: 'keyword', reason: 'x' })).toBe(
+      '向量索引: 未启用(retrieval.mode 为 keyword),只用关键词检索',
+    )
   })
 
   it('runStatus:LLM 提炼被关闭时单独说明,并按没有 LLM 统计各档', async () => {

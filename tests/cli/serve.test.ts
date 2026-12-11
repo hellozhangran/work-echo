@@ -3,7 +3,7 @@
 import type { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type ServeListener, type ServeOptions, runServe } from '../../src/cli/serve.js'
-import { DEFAULT_INGEST, DEFAULT_SERVER } from '../../src/config/index.js'
+import { DEFAULT_INGEST, DEFAULT_RETRIEVAL, DEFAULT_SERVER } from '../../src/config/index.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
 import type { Collector } from '../../src/ingest/collectors/types.js'
 import { META_LLM_FAILED, META_LLM_REFINE_OFF, META_SETUP_DONE } from '../../src/ingest/pipeline.js'
@@ -152,6 +152,7 @@ describe('runServe', () => {
       agent: agentDeps(store, model.model),
       unavailableReason: '没有可用的 chat 档模型:请配置 DEEPSEEK_API_KEY',
       retriever: createKeywordRetriever(store),
+      retrieval: DEFAULT_RETRIEVAL,
       models: { chat: 'deepseek/fake-chat', batch: undefined },
       server: DEFAULT_SERVER,
       http: true,
@@ -299,11 +300,27 @@ describe('runServe', () => {
   it('提炼之后自动补向量:有 Embedder 时新活动的向量随提炼生成并记一行日志', async () => {
     await store.setMeta(META_SETUP_DONE, NOW.toISOString())
     const embedder = fakeEmbedder(() => [1, 0, 0, 0])
-    const serving = runServe(options({ embedder }), io)
+    const retrieval = {
+      ...DEFAULT_RETRIEVAL,
+      embedding: { baseUrl: 'http://127.0.0.1:1', model: 'fake-embed' },
+    }
+    const serving = runServe(options({ embedder, retrieval }), io)
     await until(() => lines.some((l) => l.includes('向量索引:补了 1 条(fake-embed)')))
     expect(await store.embeddingStats('fake-embed')).toEqual({ total: 1, embedded: 1 })
     expect(embedder.calls).toHaveLength(1)
     expect(embedder.calls[0]?.kind).toBe('document')
+
+    // 状态接口里的向量索引一项:按配置的模型统计覆盖数,并探测 Embedder
+    const body = (await (await get('/api/status')).json()) as ApiBody<{ embedding: unknown }>
+    expect(body.data.embedding).toEqual({
+      mode: 'auto',
+      model: 'fake-embed',
+      total: 1,
+      embedded: 1,
+      available: true,
+      reason: null,
+    })
+    expect(embedder.checks).toBe(1)
     await exit(serving)
   })
 

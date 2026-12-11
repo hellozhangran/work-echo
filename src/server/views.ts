@@ -4,6 +4,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai'
 import type { ToolStepPayload } from '../agent/loop.js'
 import type { Activity, RawRecord, TokenUsage } from '../core/types.js'
 import type { IngestStatus } from '../ingest/pipeline.js'
+import type { EmbeddingStatus } from '../retrieval/status.js'
 import type {
   ChatSession,
   Citation,
@@ -237,6 +238,25 @@ export function ingestStatusView(s: IngestStatus): {
     todayBackfill: s.todayBackfill,
     backfillDailyTokens: s.backfillDailyTokens,
     llmAvailable: s.llmAvailable,
+  }
+}
+
+/** 向量索引状态(spec 0014);不可用时 reason 给出原因,可用时为 null */
+export function embeddingStatusView(e: EmbeddingStatus): {
+  mode: EmbeddingStatus['mode']
+  model: string
+  total: number
+  embedded: number
+  available: boolean
+  reason: string | null
+} {
+  return {
+    mode: e.mode,
+    model: e.model,
+    total: e.total,
+    embedded: e.embedded,
+    available: e.available,
+    reason: e.reason ?? null,
   }
 }
 
