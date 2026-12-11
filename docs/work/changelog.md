@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+### Added(2026-12-11,P1 MCP server spec 0013)
+- `wecho mcp`:stdio 传输的 MCP server,让 Claude Code、Cursor、Claude Desktop 这类外部 Agent 在自己的对话里查工作记忆。
+  进程由 MCP 客户端拉起,stdin 关闭或收到 SIGINT / SIGTERM 时关库并以 0 退出;没有参数,数据目录沿用 `WECHO_DATA_DIR`。
+- 暴露 5 个只读工具:`search_activities` / `list_activities` / `get_activity` / `read_raw` / `list_projects`。
+  名字、描述、参数 schema 和执行逻辑都直接用 `src/agent/tools/` 的那一份(和 `ask` 的 Agent Loop 同源),结果文本一致,活动以 `[act:<短id>]` 标识。
+  不暴露 `refine_on_demand`,没有任何写操作,不调用 LLM。
+- 参数不合法、未知工具、执行抛错、超时(沿用 `agent.toolTimeoutMs`)都返回 `isError: true` 的结果,进程不退出;客户端取消时工具收到中止信号。
+- 初始化时返回一段中英文使用说明(这是什么数据、先检索再看详情、活动 id 的写法、查不到就说查不到)。
+- stdout 上只有协议消息,启动提示(数据目录、活动条数、空库时提示先 `wecho setup`)都写 stderr。
+- 可以和 `wecho serve` 同时运行:不拿 setup / serve 的互斥锁,不采集、不提炼。
+- README 与上手指南加了 Claude Code、Cursor、Claude Desktop 的配置示例。
+- 新增依赖 `@modelcontextprotocol/sdk`(用它的低层 `Server`,typebox 的参数 schema 原样作为 `inputSchema`)。
+
 ### Fixed(2026-12-11,M6 真机评测发现)
 - 答案里的引用写成单层方括号 `[act:短id]` 时不被识别、等于没有引用:工具结果里活动就是这么写的,模型偶尔照抄。
   现在引用解析同时认 `[[act:短id]]` 与 `[act:短id]`,合法的单层写法在最终答案里规范化成双层,非法的照旧删除;

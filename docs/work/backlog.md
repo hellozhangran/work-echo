@@ -1,7 +1,7 @@
 # Backlog
 
 > 待办池。条目成熟后升级为 `specs/<功能>/`,或排进 `roadmap.md`。
-> roadmap 的 P0(M0~M6)已全部完成;P1 各项开工前拆 spec。
+> roadmap 的 P0(M0~M6)已全部完成;P1 各项开工前拆 spec(MCP server 已完成,spec 0013)。
 
 ## 待拆 spec(P0)
 
@@ -24,6 +24,10 @@
   - 演示评测集偏关键词式、数据量小(26 条活动),检索指标偏高;同义词查询(「任务队列 选型」)与跨语言查询是目前检索漏掉的两类,向量检索(P1)做完后再看。
   - 演示 session 的时间戳集中在 UTC 02:00~10:00,UTC-3 及以西的时区里按日期问的端到端用例可能对不上期望。
   - 评测报告之间的对比(两次运行的指标差异)没做,见 roadmap P1。
+- MCP(spec 0013 完工后留下的,2026-12-11):
+  - 只用 SDK 的内存传输和 stdio 客户端验过,没有在真实的 Claude Code / Cursor / Claude Desktop 里加配置实测。
+  - SDK 1.32 把低层 `Server` 标成了 `@deprecated`(建议用要 zod schema 的 `McpServer`);现在不影响 lint / typecheck,升级 SDK 大版本时要看它还在不在。
+  - 装上 SDK 后依赖树里多了一份 hono 4(SDK 自己用,仓库自己的仍是 hono 5,互不影响)。
 - 仓库何时推 GitHub、仓库名与公开时机。公开前要处理 git 历史:旧提交的内容与 1 条提交说明里有内部项目名和本机路径(工作区已清,见 c91b4b1),需要改写历史或以一个新的初始提交发布。
 
 ## 已废弃
@@ -33,6 +37,7 @@
 
 ## 已完成(归档)
 
+- [x] P1 MCP server(spec 0013,2026-12-11):`wecho mcp`,stdio 传输,5 个只读工具直接复用 `agent/tools`;stdout 只走协议;可与 serve 并存
 - [x] M6 Evals 与演示数据(spec 0012,2026-12-11):虚构演示数据(26 个 session + 活动快照)、`wecho demo init`、评测集格式、检索评测(进 `pnpm check` 当回归门槛)、端到端评测、报告;`wecho eval`
 - [x] M5 Web 界面(spec 0011,2026-12-11):对话 / 时间线 / 活动详情 / trace / 状态与初始化五个页面、中英双语、浅色深色、`wecho serve` 托管;连带把「只用规则初始化」持久化并加了 LLM 提炼开关
 - [x] M4 本地服务 HTTP + SSE(spec 0010,2026-12-11):Hono 接口、运行事件流「快照 + 增量」、RunManager、首次初始化闸门、本机访问守卫、静态托管;接口清单见 `design/api.md`

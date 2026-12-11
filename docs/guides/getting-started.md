@@ -48,6 +48,7 @@ wecho ask "上周我在登录上做了什么"   # 问工作记忆:Agent 自己�
 | `runs show <runId>` | 一次运行的逐步 trace | |
 | `demo init` | 把虚构的演示数据载入独立目录 | `--dir <路径>`(默认 `~/.wecho-demo`) |
 | `eval` | 评测检索与 Agent,写报告 | `--retrieval-only` `--dataset <路径>` `--limit <n>` `--max-cost <美元>` `--concurrency <n>` `--verbose` `--model <值>` |
+| `mcp` | MCP server(stdio),给 Claude Code / Cursor 等外部 Agent 查工作记忆;由客户端拉起 | 无(数据目录用 `WECHO_DATA_DIR`) |
 
 ## 4. 提问(ask)
 
@@ -163,7 +164,47 @@ wecho eval --dataset ~/.wecho/evals/golden.jsonl   # 用自己写的评测集评
 - 报告写到 `<数据目录>/evals/<时间>-<评测集名>.md` 与同名 `.json`,带模型、提示词版本、git 提交、评测集指纹;不含问题与答案原文。
 - 评测集怎么写、各指标怎么算、已知局限,见 [evals/README.md](../../evals/README.md)。
 
-## 9. 工作原理(一句话)
+## 9. 接入外部 Agent(MCP)
+
+`wecho mcp` 把工作记忆的只读工具通过 MCP(stdio)交给外部 Agent:在 Claude Code、Cursor、Claude Desktop 里加一条配置,
+它们就能在自己的对话里调你的工作记忆。你不需要自己运行这条命令——MCP 客户端会拉起它,客户端退出时它跟着退出。
+
+Claude Code:
+
+```bash
+claude mcp add wecho -- wecho mcp
+```
+
+Cursor、Claude Desktop 等用 JSON 配置的客户端(Cursor 是 `~/.cursor/mcp.json`,Claude Desktop 是 `claude_desktop_config.json`;位置以各客户端的文档为准):
+
+```json
+{ "mcpServers": { "wecho": { "command": "wecho", "args": ["mcp"] } } }
+```
+
+用演示数据(第 7 节 `demo init` 的目录)时,给它加上环境变量:
+
+```json
+{
+  "mcpServers": {
+    "wecho": {
+      "command": "wecho",
+      "args": ["mcp"],
+      "env": { "WECHO_DATA_DIR": "<演示数据目录的绝对路径>" }
+    }
+  }
+}
+```
+
+没有全局安装(`wecho` 不在 PATH 里)时,先 `pnpm build`,然后 `command` 写 `node`、`args` 写 `["<仓库绝对路径>/dist/index.js", "mcp"]`;
+Claude Code 对应的是 `claude mcp add wecho -- node <仓库绝对路径>/dist/index.js mcp`。
+
+- 提供 5 个只读工具,和 `ask` 的 Agent 用的是同一套:`search_activities`(关键词检索)、`list_activities`(按日期范围列出)、
+  `get_activity`(看一条活动的详情)、`read_raw`(看原始对话)、`list_projects`(有哪些项目)。活动在结果里以 `[act:<短id>]` 标识。
+- 外部 Agent 改不了你的数据:没有写操作,也不提供会调用 LLM 的按需提炼。`wecho mcp` 本身不调用任何 LLM,不花钱。
+- 它只读现有数据,不采集、不提炼。数据新不新由 `wecho serve` 负责,两者可以同时运行;数据目录里还没有活动时先 `wecho setup`。
+- 配置文件里的路径要写绝对路径(JSON 里的 `~` 不会被展开)。日志在 stderr,一般能在客户端的 MCP 日志里看到。
+
+## 10. 工作原理(一句话)
 
 采集器把 session 按"你的一次提问"切段存进 raw 层(保真、去重),
 提炼器把每段送 LLM 得到标题/摘要/类型/标签存进 refined 层,`list`/`search` 只读 refined 层。

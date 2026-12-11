@@ -11,6 +11,7 @@
 完整技术方案见 [docs/design/agent-memory-plan.html](./docs/design/agent-memory-plan.html),分期见 [roadmap](./docs/product/roadmap.md)。
 
 当前状态:**P0(M0~M6)已全部完成,下一步 P1**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))、Web 界面(`web/`,构建后由 `serve` 托管)、评测与虚构演示数据(`wecho eval` / `wecho demo init`,数据在 `evals/`,见 [evals/README.md](./evals/README.md))已就位。
+P1 已完成:MCP server(`wecho mcp`,stdio,把只读工具暴露给外部 Agent,spec 0013)。
 
 ## 开工前先读 docs（重要）
 
@@ -55,6 +56,7 @@ CLI 子命令(M6 现状;`list` / `search` 仍保留):
 | `wecho eval [--retrieval-only] [--limit] [--max-cost] [--concurrency] [--verbose] [--model]` | 评测:默认用演示集评测演示数据(临时库,用完即删);检索层 Recall@k / MRR,端到端跑真实 Agent Loop;报告写到 `<数据目录>/evals/` |
 | `wecho eval --dataset <路径>` | 用私有评测集评测本机真实数据,在库的副本上跑,不写真实库 |
 | `wecho demo init [--dir <路径>]` | 把虚构演示数据载入独立目录(默认 `~/.wecho-demo`),时间平移到最新一条在昨天;之后 `WECHO_DATA_DIR=<目录> wecho serve` |
+| `wecho mcp` | MCP server(stdio):由 Claude Code / Cursor 等客户端拉起,暴露 5 个只读工具;不采集、不提炼、不调 LLM、不拿锁,可与 `serve` 并存;stdout 只走协议,日志写 stderr;无参数,数据目录用 `WECHO_DATA_DIR` |
 
 ingest 参数在 `~/.wecho/config.json` 的 `ingest` 段(setupDays / refineDays / settleMinutes / concurrency / backfillDailyTokens),见 spec 0007。
 Agent 参数在 `agent` 段(maxSteps / maxTokens / maxCostUsd / toolTimeoutMs / historyMaxChars / runMaxChars),见 spec 0009。
@@ -92,12 +94,13 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 | `ingest/collectors/` | 采集 Claude / Codex → RawRecord(listFiles + collectFile) | 已有 |
 | `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
 | `ingest/pipeline` `scheduler` `lock` | 采集游标 / 分档 / 提炼 / 预算 / 失败退避;serve 调度;setup·serve 互斥 | 已有(M1) |
-| `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `runs` 在 `cli/agent.ts`,`serve` 的启动与退出编排在 `cli/serve.ts` | 已有 |
+| `cli/` | 参数解析与输出;ingest 编排在 pipeline,`ask` / `runs` 在 `cli/agent.ts`,`serve` 的启动与退出编排在 `cli/serve.ts`,`mcp` 的在 `cli/mcp.ts` | 已有 |
 | `retrieval/` | `Retriever` 接口;FTS5 关键词检索(CJK 二元切分);P1 向量 + RRF | 已有(M2) |
 | `agent/` | 手写 Loop(`runAgent` / `resumeRun`)、事件协议、系统提示、引用校验;`agent/tools/` 6 个工具 | 已有(M3) |
 | `memory/` | 会话历史、超阈值压缩、运行内工具结果裁剪 | 已有(M3) |
 | `evals/` | 评测集加载与校验、指标(纯函数)、检索评测、端到端评测、报告;演示数据的载入与时间平移(`demo.ts`) | 已有(M6) |
 | `server/` | Hono 应用(`createApp`)、按资源拆分的路由、本机访问守卫、RunManager(托管运行 + 快照)、SSE、静态托管 `web/dist`;路由不写业务逻辑、不写 SQL | 已有(M4) |
+| `mcp/` | MCP server 外壳(`createMcpServer`):把 `agent/tools` 的只读工具声明与执行原样接到 MCP 的 `tools/list` / `tools/call`;只做协议转换,不含检索逻辑、不写 SQL;与 `server/` 同级,不被其他层依赖 | 已有(P1) |
 
 仓库根的 `web/`(M5,已有;React + Vite + TS,依赖放在根 `package.json`):
 

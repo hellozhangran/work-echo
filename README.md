@@ -6,6 +6,7 @@
 > 当前:`setup / serve / status` 采集提炼服务化完成,`list / search` 查阅,`ask` 对话式提问(手写 Agent Loop,带引用作答;CLI 名 `wecho`)。
 > `serve` 同时提供本机 HTTP + SSE 接口([接口清单](./docs/design/api.md))和 Web 页面:对话、时间线、活动详情、trace、状态与初始化,中英双语。
 > 自带一套虚构的演示数据(`demo init`)和评测(`eval`:检索 Recall@k / MRR,端到端引用与事实指标),见 [evals/README.md](./evals/README.md)。
+> `mcp` 把同一套只读工具经 MCP(stdio)交给 Claude Code、Cursor 这类外部 Agent,见下面的「接入外部 Agent」。
 
 ## 快速开始
 
@@ -37,6 +38,35 @@ pnpm cli eval --max-cost 0.5                      # 再跑端到端(真实 Agent
 ```
 
 `wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
+
+## 接入外部 Agent(MCP)
+
+`wecho mcp` 是一个 stdio 传输的 MCP server:在 MCP 客户端里加一条配置,Claude Code、Cursor、Claude Desktop 就能在自己的对话里查你的工作记忆
+(比如写代码时问「上次这个 bug 是怎么修的」)。进程由客户端拉起、随客户端退出,不用另起服务、不用配端口。
+
+```bash
+pnpm build                                                       # 客户端拉起的是构建产物
+claude mcp add wecho -- node <仓库绝对路径>/dist/index.js mcp      # Claude Code;全局安装过就写 claude mcp add wecho -- wecho mcp
+```
+
+Cursor、Claude Desktop 等用 JSON 配置的客户端(Cursor 是 `~/.cursor/mcp.json`,Claude Desktop 是 `claude_desktop_config.json`;位置以各客户端的文档为准):
+
+```json
+{
+  "mcpServers": {
+    "wecho": {
+      "command": "node",
+      "args": ["<仓库绝对路径>/dist/index.js", "mcp"],
+      "env": { "WECHO_DATA_DIR": "<演示数据目录的绝对路径>" }
+    }
+  }
+}
+```
+
+- `env` 那一行只在想用演示数据(`demo init` 的目录)时才加;不加就读默认的 `~/.wecho`。全局安装过的话 `command` 写 `wecho`、`args` 写 `["mcp"]`。
+- 只提供 5 个只读工具:`search_activities` / `list_activities` / `get_activity` / `read_raw` / `list_projects`,
+  和 `ask` 的 Agent 用的是同一套。外部 Agent 改不了你的数据,`wecho mcp` 也不调用任何 LLM、不花钱。
+- 它只读现有数据,不采集、不提炼;数据新不新由 `wecho serve` 负责,两者可以同时运行。
 
 ## 脚本
 
