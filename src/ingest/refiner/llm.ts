@@ -155,6 +155,10 @@ export function createLlmRefiner(options: LlmRefinerOptions): Refiner {
       }
       // 强制走工具调用,否则 DeepSeek 时不时直接吐文本导致解析失败
       const reply = await model.complete(context, { forceTool: REPORT_TOOL.name })
+      // pi-ai 遇到 401 / 网络错误等不抛异常,而是返回 stopReason=error;直接把原因抛出,便于排查
+      if (reply.stopReason === 'error' || reply.stopReason === 'aborted') {
+        throw new Error(reply.errorMessage ?? `LLM 调用失败(${reply.stopReason})`)
+      }
       const parsed = parseActivities(reply)
       const now = new Date()
       // 用量记账:输入含缓存读写,费用取 pi-ai 按模型单价算好的 total

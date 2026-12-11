@@ -156,6 +156,19 @@ describe('createLlmRefiner', () => {
   })
 })
 
+describe('调用失败', () => {
+  it('stopReason=error 时抛出 errorMessage;无信息时给出 stopReason', async () => {
+    const failed = { ...reply([]), stopReason: 'error' as const, errorMessage: '401 Unauthorized' }
+    await expect(createLlmRefiner({ model: fakeModel(failed).model }).refine(raws)).rejects.toThrow(
+      '401 Unauthorized',
+    )
+    const aborted = { ...reply([]), stopReason: 'aborted' as const }
+    await expect(
+      createLlmRefiner({ model: fakeModel(aborted).model }).refine(raws),
+    ).rejects.toThrow('LLM 调用失败(aborted)')
+  })
+})
+
 describe('usage 记账', () => {
   it('返回本次用量:输入含缓存读写,费用取 cost.total', async () => {
     const response = toolResponse([
