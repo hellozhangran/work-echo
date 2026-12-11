@@ -5,6 +5,7 @@
 // v4(spec 0008)加 activities_fts 全文索引,存应用侧切分后的文本(ADR 0009)。
 // v5(spec 0009)加 activities.short_id 与 chat_sessions / runs / steps(Agent 运行与 trace)。
 // v6(spec 0014)加 activity_embeddings(活动向量):普通表,距离用 sqlite-vec 的标量函数现算,不建近似索引。
+// v7(spec 0015)加 memories(长期记忆)与 approvals(写操作的确认请求);runs.status 多一个取值 waiting_approval(列是 TEXT,不用改表)。
 // 连接开 WAL + busy_timeout:ask 与 serve 会同时写同一个库,写锁冲突时等待而不是直接 SQLITE_BUSY。
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -16,6 +17,9 @@ import { embeddingTextHash } from '../retrieval/embedding-text.js'
 import { segmentText } from '../retrieval/segment.js'
 import type {
   ActivityRangeQuery,
+  Approval,
+  ApprovalDecision,
+  ApprovalStatus,
   ChatSession,
   Citation,
   EmbeddingRow,
@@ -29,6 +33,10 @@ import type {
   JobPatch,
   JobStatus,
   ListQuery,
+  Memory,
+  MemorySource,
+  NewApproval,
+  NewMemory,
   NewRun,
   ProjectInfo,
   Run,
@@ -48,7 +56,7 @@ import type {
 } from './types.js'
 
 /** schema 版本,变更时在 migrate() 里加迁移路径 */
-const SCHEMA_VERSION = 6
+const SCHEMA_VERSION = 7
 
 /** jobs 表只保留最近的条数 */
 const MAX_JOBS = 200
@@ -58,6 +66,9 @@ export const BUSY_TIMEOUT_MS = 5000
 
 /** 短 id 的起始长度(十六进制位) */
 const SHORT_ID_LENGTH = 10
+
+/** 记忆短 id 的起始长度(十六进制位);条数少,8 位足够 */
+const MEMORY_SHORT_ID_LENGTH = 8
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS raw_records (
@@ -189,6 +200,32 @@ CREATE TABLE IF NOT EXISTS activity_embeddings (
   embedding BLOB NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS memories (
+  id TEXT PRIMARY KEY,
+  short_id TEXT NOT NULL UNIQUE,
+  content TEXT NOT NULL,
+  source TEXT NOT NULL,
+  session_id TEXT,
+  approval_id TEXT UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  tool_call_id TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  args TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  status TEXT NOT NULL,
+  final_args TEXT,
+  reason TEXT,
+  created_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  UNIQUE (run_id, tool_call_id)
+);
 `
 
 /**
@@ -199,6 +236,7 @@ CREATE TABLE IF NOT EXISTS activity_embeddings (
  * v3→v4:新增 activities_fts,为现有活动回填索引。
  * v4→v5:activities 加 short_id 并回填;新增 chat_sessions / runs / steps。
  * v5→v6:只新增 activity_embeddings 表(向量之后由索引器补),已有数据不动。
+ * v6→v7:只新增 memories / approvals 两张表,已有数据不动。
  */
 function migrate(db: Database.Database): void {
   const version = db.pragma('user_version', { simple: true }) as number
@@ -469,6 +507,74 @@ function toStep(row: StepRow): Step {
     durationMs: row.duration_ms,
     createdAt: new Date(row.created_at),
   }
+}
+
+interface MemoryRow {
+  id: string
+  short_id: string
+  content: string
+  source: string
+  session_id: string | null
+  approval_id: string | null
+  created_at: number
+  updated_at: number
+}
+
+function toMemory(row: MemoryRow): Memory {
+  return {
+    id: row.id,
+    shortId: row.short_id,
+    content: row.content,
+    source: row.source as MemorySource,
+    sessionId: row.session_id ?? undefined,
+    approvalId: row.approval_id ?? undefined,
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+  }
+}
+
+interface ApprovalRow {
+  id: string
+  run_id: string
+  tool_call_id: string
+  tool_name: string
+  args: string
+  summary: string
+  status: string
+  final_args: string | null
+  reason: string | null
+  created_at: number
+  decided_at: number | null
+}
+
+function toApproval(row: ApprovalRow): Approval {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    toolCallId: row.tool_call_id,
+    toolName: row.tool_name,
+    args: JSON.parse(row.args) as unknown,
+    summary: row.summary,
+    status: row.status as ApprovalStatus,
+    finalArgs: row.final_args !== null ? (JSON.parse(row.final_args) as unknown) : undefined,
+    reason: row.reason ?? undefined,
+    createdAt: new Date(row.created_at),
+    decidedAt: row.decided_at !== null ? new Date(row.decided_at) : undefined,
+  }
+}
+
+/**
+ * 为记忆分配短 id:sha256(记忆 id) 前 8 位;与别的记忆撞了就逐位加长到不撞为止
+ * (不直接截 uuidv7 的前 8 位:那是时间戳高位,一分钟内新增的两条会相同)。
+ */
+function allocMemoryShortId(db: Database.Database, memoryId: string): string {
+  const hash = hashContent(memoryId)
+  const taken = db.prepare('SELECT 1 FROM memories WHERE short_id = ?')
+  for (let len = MEMORY_SHORT_ID_LENGTH; len < hash.length; len += 1) {
+    const candidate = hash.slice(0, len)
+    if (taken.get(candidate) === undefined) return candidate
+  }
+  return hash
 }
 
 /** 组合 hash:按 sourceId 排序拼接 contentHash 再 hash,与 core 的 hashGroup 同口径 */
@@ -1113,11 +1219,15 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
     },
 
     async deleteChatSession(id: string): Promise<boolean> {
-      // 步骤 → 运行 → 会话,同一事务里删干净
+      // 步骤 / 确认请求 → 运行 → 会话,同一事务里删干净;这个会话写下的记忆保留,只把来源会话置空
       return db.transaction(() => {
         db.prepare(
           'DELETE FROM steps WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)',
         ).run(id)
+        db.prepare(
+          'DELETE FROM approvals WHERE run_id IN (SELECT id FROM runs WHERE session_id = ?)',
+        ).run(id)
+        db.prepare('UPDATE memories SET session_id = NULL WHERE session_id = ?').run(id)
         db.prepare('DELETE FROM runs WHERE session_id = ?').run(id)
         return db.prepare('DELETE FROM chat_sessions WHERE id = ?').run(id).changes > 0
       })()
@@ -1167,8 +1277,9 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
       }
       if (patch.status !== undefined) {
         set('status', patch.status)
-        // 离开 running 即记结束时间;恢复运行时回到 running 清掉
-        set('finished_at', patch.status === 'running' ? null : Date.now())
+        // 到终态才记结束时间;running(含恢复)与 waiting_approval(等用户确认,还没结束)清掉
+        const live = patch.status === 'running' || patch.status === 'waiting_approval'
+        set('finished_at', live ? null : Date.now())
       }
       if ('stopReason' in patch) set('stop_reason', patch.stopReason ?? null)
       if (patch.answer !== undefined) set('answer', patch.answer)
@@ -1243,6 +1354,111 @@ export function createSqliteStore(dbFile: string, options: SqliteStoreOptions = 
         `)
         .run(Date.now(), opts.startedBefore.getTime(), opts.idleBefore.getTime())
       return info.changes
+    },
+
+    async createMemory(memory: NewMemory): Promise<Memory> {
+      // 分配短 id 与写入放在同一事务里,两个连接同时新增也不会拿到同一个短 id
+      db.transaction(() => {
+        db.prepare(`
+          INSERT INTO memories
+            (id, short_id, content, source, session_id, approval_id, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          memory.id,
+          allocMemoryShortId(db, memory.id),
+          memory.content,
+          memory.source,
+          memory.sessionId ?? null,
+          memory.approvalId ?? null,
+          memory.now.getTime(),
+          memory.now.getTime(),
+        )
+      }).immediate()
+      return toMemory(db.prepare('SELECT * FROM memories WHERE id = ?').get(memory.id) as MemoryRow)
+    },
+
+    async getMemory(idOrShortId: string): Promise<Memory | undefined> {
+      const row = db
+        .prepare('SELECT * FROM memories WHERE id = ? OR short_id = ? LIMIT 1')
+        .get(idOrShortId, idOrShortId) as MemoryRow | undefined
+      return row !== undefined ? toMemory(row) : undefined
+    },
+
+    async getMemoryByApprovalId(approvalId: string): Promise<Memory | undefined> {
+      const row = db.prepare('SELECT * FROM memories WHERE approval_id = ?').get(approvalId) as
+        | MemoryRow
+        | undefined
+      return row !== undefined ? toMemory(row) : undefined
+    },
+
+    async listMemories(): Promise<Memory[]> {
+      const rows = db
+        .prepare('SELECT * FROM memories ORDER BY updated_at DESC, id DESC')
+        .all() as MemoryRow[]
+      return rows.map(toMemory)
+    },
+
+    async countMemories(): Promise<number> {
+      return (db.prepare('SELECT COUNT(*) AS n FROM memories').get() as { n: number }).n
+    },
+
+    async updateMemory(id: string, content: string, now: Date): Promise<boolean> {
+      return (
+        db
+          .prepare('UPDATE memories SET content = ?, updated_at = ? WHERE id = ?')
+          .run(content, now.getTime(), id).changes > 0
+      )
+    },
+
+    async deleteMemory(id: string): Promise<boolean> {
+      return db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0
+    },
+
+    async createApproval(approval: NewApproval): Promise<void> {
+      db.prepare(`
+        INSERT INTO approvals
+          (id, run_id, tool_call_id, tool_name, args, summary, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+      `).run(
+        approval.id,
+        approval.runId,
+        approval.toolCallId,
+        approval.toolName,
+        JSON.stringify(approval.args),
+        approval.summary,
+        approval.createdAt.getTime(),
+      )
+    },
+
+    async getApproval(id: string): Promise<Approval | undefined> {
+      const row = db.prepare('SELECT * FROM approvals WHERE id = ?').get(id) as
+        | ApprovalRow
+        | undefined
+      return row !== undefined ? toApproval(row) : undefined
+    },
+
+    async listApprovals(runId: string): Promise<Approval[]> {
+      const rows = db
+        .prepare('SELECT * FROM approvals WHERE run_id = ? ORDER BY created_at ASC, id ASC')
+        .all(runId) as ApprovalRow[]
+      return rows.map(toApproval)
+    },
+
+    async decideApproval(id: string, decision: ApprovalDecision): Promise<boolean> {
+      // 只改 pending 的:两个入口(页面 / CLI)同时做决定时只有一个生效
+      const info = db
+        .prepare(`
+          UPDATE approvals SET status = ?, final_args = ?, reason = ?, decided_at = ?
+          WHERE id = ? AND status = 'pending'
+        `)
+        .run(
+          decision.status,
+          decision.finalArgs !== undefined ? JSON.stringify(decision.finalArgs) : null,
+          decision.reason ?? null,
+          decision.decidedAt.getTime(),
+          id,
+        )
+      return info.changes > 0
     },
 
     async close(): Promise<void> {

@@ -226,7 +226,7 @@ describe('v4 → v5 迁移与并发写', () => {
     await store.createChatSession({ id: 's', title: 't', now: new Date() })
     await store.close()
     const check = new Database(file)
-    expect(check.pragma('user_version', { simple: true })).toBe(6)
+    expect(check.pragma('user_version', { simple: true })).toBe(7)
     check.close()
   })
 

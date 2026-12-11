@@ -383,7 +383,7 @@ describe('schema 迁移', () => {
     expect(await store.getMeta('k')).toBe('v')
     await store.close()
     const check = new Database(file)
-    expect(check.pragma('user_version', { simple: true })).toBe(6)
+    expect(check.pragma('user_version', { simple: true })).toBe(7)
     check.close()
   })
 
@@ -415,7 +415,7 @@ describe('schema 迁移', () => {
     expect(await store.embeddingStats('m')).toEqual({ total: 1, embedded: 1 })
     await store.close()
     const check = new Database(file)
-    expect(check.pragma('user_version', { simple: true })).toBe(6)
+    expect(check.pragma('user_version', { simple: true })).toBe(7)
     check.close()
   })
   it('backupSqliteFile:把库完整复制到新文件(含还在 WAL 里的写入),源库只读不变', async () => {

@@ -1,5 +1,6 @@
 // 存储契约。SQLite:raw_records + activities 两层,另有采集游标 / 用量 / jobs / meta(spec 0007)、
-// 活动全文索引 activities_fts(spec 0008)、Agent 的会话 / 运行 / 步骤(spec 0009)、活动向量 activity_embeddings(spec 0014)。
+// 活动全文索引 activities_fts(spec 0008)、Agent 的会话 / 运行 / 步骤(spec 0009)、活动向量 activity_embeddings(spec 0014)、
+// 长期记忆 memories 与写操作的确认请求 approvals(spec 0015)。
 // 提炼按组进行,见 ADR 0003。
 import type { Activity, RawRecord, Source, TokenUsage } from '../core/types.js'
 
@@ -155,6 +156,10 @@ export interface ChatSession {
   updatedAt: Date
 }
 
+/**
+ * waiting_approval(spec 0015):运行停在一次需要用户确认的工具调用上,进程里没有任何东西在等;
+ * 用户做了决定后从断点恢复。它不是终态,也不会被当成遗留运行标为 interrupted。
+ */
 export type RunStatus =
   | 'running'
   | 'completed'
@@ -162,6 +167,7 @@ export type RunStatus =
   | 'aborted'
   | 'budget_exceeded'
   | 'interrupted'
+  | 'waiting_approval'
 
 /** budget_exceeded 的原因 */
 export type RunStopReason = 'max_steps' | 'token_budget' | 'cost_budget' | 'loop'
@@ -208,7 +214,7 @@ export interface NewRun {
   startedAt: Date
 }
 
-/** 更新运行的字段;status 变为非 running 时自动写 finishedAt */
+/** 更新运行的字段;status 变为终态时自动写 finishedAt(running / waiting_approval 都还没结束,清掉) */
 export interface RunPatch {
   status?: RunStatus
   stopReason?: RunStopReason | undefined
@@ -245,6 +251,72 @@ export interface Step {
   costUsd: number
   durationMs: number
   createdAt: Date
+}
+
+/** 记忆来源:agent = 对话里由 Agent 提出、用户确认后写入;user = 用户自己在页面 / CLI 添加 */
+export type MemorySource = 'agent' | 'user'
+
+/** 一条长期记忆:关于用户的、跨会话有效的事实或偏好(spec 0015) */
+export interface Memory {
+  id: string
+  /** 给模型和 CLI 用的短 id(sha256(id) 前 8 位十六进制,撞了加长) */
+  shortId: string
+  content: string
+  source: MemorySource
+  /** 来自哪个会话;手动添加、或会话已删除时为 undefined */
+  sessionId: string | undefined
+  /** 幂等键:由哪次确认写入的;同一次确认只会落一条 */
+  approvalId: string | undefined
+  createdAt: Date
+  updatedAt: Date
+}
+
+export interface NewMemory {
+  id: string
+  content: string
+  source: MemorySource
+  sessionId: string | undefined
+  approvalId: string | undefined
+  now: Date
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
+
+/** 一次需要用户确认的工具调用(spec 0015):运行停在它上面,有了决定才继续 */
+export interface Approval {
+  id: string
+  runId: string
+  toolCallId: string
+  toolName: string
+  /** 模型给的参数(已通过 schema 校验) */
+  args: unknown
+  /** 给人看的一行 */
+  summary: string
+  status: ApprovalStatus
+  /** 用户改过的参数;没改为 undefined */
+  finalArgs: unknown | undefined
+  /** 拒绝原因 */
+  reason: string | undefined
+  createdAt: Date
+  decidedAt: Date | undefined
+}
+
+export interface NewApproval {
+  id: string
+  runId: string
+  toolCallId: string
+  toolName: string
+  args: unknown
+  summary: string
+  createdAt: Date
+}
+
+/** 用户对一次确认请求的决定 */
+export interface ApprovalDecision {
+  status: 'approved' | 'rejected'
+  finalArgs?: unknown | undefined
+  reason?: string | undefined
+  decidedAt: Date
 }
 
 export interface Store {
@@ -319,7 +391,7 @@ export interface Store {
   }): Promise<{ sessions: ChatSession[]; total: number }>
   /** 改会话标题(不动更新时间) */
   setChatSessionTitle(id: string, title: string): Promise<void>
-  /** 删除会话及其运行、步骤;会话不存在返回 false */
+  /** 删除会话及其运行、步骤、确认请求;该会话写下的记忆保留(来源会话置空)。会话不存在返回 false */
   deleteChatSession(id: string): Promise<boolean>
   /** 写入压缩摘要并推进 summaryUptoRun */
   updateChatSessionSummary(id: string, summary: string | undefined, uptoRun: string): Promise<void>
@@ -338,5 +410,25 @@ export interface Store {
    * 且最后一步(无步骤则开始时间)早于 idleBefore。返回条数
    */
   markInterruptedRuns(opts: { startedBefore: Date; idleBefore: Date }): Promise<number>
+  /** 新增一条记忆(分配短 id),返回落库后的记录;approvalId 已被用过时抛错(唯一约束) */
+  createMemory(memory: NewMemory): Promise<Memory>
+  /** 按 id 或短 id 取记忆 */
+  getMemory(idOrShortId: string): Promise<Memory | undefined>
+  /** 按幂等键取记忆(同一次确认重放时用) */
+  getMemoryByApprovalId(approvalId: string): Promise<Memory | undefined>
+  /** 全部记忆,按更新时间倒序 */
+  listMemories(): Promise<Memory[]>
+  countMemories(): Promise<number>
+  /** 改记忆内容并刷新更新时间;不存在返回 false */
+  updateMemory(id: string, content: string, now: Date): Promise<boolean>
+  /** 删除记忆;不存在返回 false */
+  deleteMemory(id: string): Promise<boolean>
+  /** 新建确认请求(pending);同一运行的同一个工具调用已有记录时抛错(唯一约束) */
+  createApproval(approval: NewApproval): Promise<void>
+  getApproval(id: string): Promise<Approval | undefined>
+  /** 运行的全部确认请求,按创建顺序 */
+  listApprovals(runId: string): Promise<Approval[]>
+  /** 写入决定;只对 pending 的生效(原子),已有决定或不存在返回 false */
+  decideApproval(id: string, decision: ApprovalDecision): Promise<boolean>
   close(): Promise<void>
 }
