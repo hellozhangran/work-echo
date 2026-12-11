@@ -34,6 +34,17 @@ describe('parseCliArgs', () => {
     expect(parseCliArgs(['search', 'x'])).toMatchObject({ from: undefined, to: undefined })
   })
 
+  it('ask / runs 的 --session / --resume / --json', () => {
+    expect(parseCliArgs(['ask', '上周', '做了啥', '--session', 's1', '--json'])).toMatchObject({
+      command: 'ask',
+      positionals: ['上周', '做了啥'],
+      session: 's1',
+      json: true,
+      resume: undefined,
+    })
+    expect(parseCliArgs(['ask', '--resume', 'r1'])).toMatchObject({ resume: 'r1', json: false })
+  })
+
   it('setup / serve 的 --rule 与 --model', () => {
     const r = parseCliArgs(['serve', '--rule', '--model', 'claude-sonnet-5'])
     expect(r.rule).toBe(true)

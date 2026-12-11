@@ -17,15 +17,19 @@ import type { ListQuery, Store } from '../store/types.js'
 
 export interface CommandIo {
   log(line: string): void
+  /** 不换行输出(流式打印答案);未提供时退化为 log */
+  write?(text: string): void
+  /** 提示 / 警告输出到 stderr(ask --json 时不混进事件流);未提供时退化为 log */
+  warn?(line: string): void
 }
 
 /** 千分位整数 */
-function fmtInt(n: number): string {
+export function fmtInt(n: number): string {
   return Math.round(n).toLocaleString('en-US')
 }
 
 /** 美元金额 */
-function fmtUsd(n: number): string {
+export function fmtUsd(n: number): string {
   return `$${n.toFixed(n < 1 ? 4 : 2)}`
 }
 

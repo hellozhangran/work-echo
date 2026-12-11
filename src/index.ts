@@ -2,7 +2,11 @@
 // CLI 入口:组装 config / store / collectors / 提炼器,分发子命令;编排在 ingest pipeline。
 import { createInterface } from 'node:readline/promises'
 import pkg from '../package.json' with { type: 'json' }
-import { parseCliArgs } from './cli/args.js'
+import { markStaleRuns } from './agent/loop.js'
+import type { AgentDeps } from './agent/loop.js'
+import { createGroupRefiner } from './agent/tools/index.js'
+import { runAsk, runRunShow, runRuns } from './cli/agent.js'
+import { type CliArgs, parseCliArgs } from './cli/args.js'
 import {
   type CommandIo,
   createEventPrinter,
@@ -26,7 +30,7 @@ import { createKeywordRetriever } from './retrieval/index.js'
 import { createSqliteStore } from './store/sqlite.js'
 import type { Store } from './store/types.js'
 
-const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 查阅
+const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
 
 用法:
   wecho <command> [options]
@@ -38,6 +42,15 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 查阅
     -y, --yes           跳过费用确认
   serve               常驻:监听新 session,静置后自动提炼,空闲时补历史(Ctrl-C 退出)
   status              数据新鲜度、各档待提炼组数、今日 LLM 用量与补历史预算
+  ask "<问题>"         问工作记忆:Agent 多步检索后给出带引用的答案(Ctrl-C 中断)
+    --session <id>      续接会话(追问)
+    --model <值>        指定 chat 档模型(也可用 WECHO_CHAT_MODEL 或 config.json 的 llm.chat)
+    --json              逐行输出事件 JSON
+    --resume <runId>    恢复一次被中断的运行
+  runs                列出最近的运行
+    --session <id>      只看某会话
+    --limit <n>         条数上限(默认 20)
+  runs show <runId>   打印一次运行的逐步 trace(每步类型、工具与参数、token、耗时、费用)
   list                按时间倒序列出活动
     --date YYYY-MM-DD   只看某天
     --project <路径>    只看某项目
@@ -91,6 +104,56 @@ function pipelineDeps(store: Store, config: EchoConfig, model: LlmModel | undefi
   }
 }
 
+/** 组装 Agent 依赖:chat 档答题,batch 档做会话压缩与按需提炼 */
+function agentDeps(store: Store, config: EchoConfig, model: LlmModel): AgentDeps {
+  const batch = getLlmModel('batch', { config: config.llm })
+  return {
+    store,
+    retriever: createKeywordRetriever(store),
+    model,
+    batchModel: batch,
+    refineGroup:
+      batch !== undefined
+        ? createGroupRefiner(store, createLlmRefiner({ model: batch }))
+        : undefined,
+    settings: config.agent,
+  }
+}
+
+/** ask:解析 chat 档模型、接 Ctrl-C 中断,其余交给 runAsk;退出码由它给出 */
+async function askCommand(
+  store: Store,
+  config: EchoConfig,
+  args: CliArgs,
+  io: CommandIo,
+  processStartedAt: Date,
+): Promise<void> {
+  // --json 时 stdout 只放事件 JSON,模型回退之类的提示走 stderr
+  const onNotice = args.json ? (line: string) => console.error(line) : io.log
+  const model = getLlmModel('chat', { config: config.llm, override: args.model, onNotice })
+  const controller = new AbortController()
+  const onSigint = () => controller.abort()
+  process.once('SIGINT', onSigint)
+  try {
+    const code = await runAsk(
+      store,
+      model !== undefined ? agentDeps(store, config, model) : undefined,
+      {
+        question: args.positionals.join(' ').trim(),
+        sessionId: args.session,
+        resume: args.resume,
+        json: args.json,
+        signal: controller.signal,
+        processStartedAt,
+      },
+      io,
+    )
+    if (code !== 0) process.exitCode = code
+  } finally {
+    process.off('SIGINT', onSigint)
+  }
+}
+
 /** 终端 y/N 确认 */
 async function ask(question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
@@ -129,6 +192,7 @@ async function serve(deps: PipelineDeps, io: CommandIo): Promise<void> {
 }
 
 async function main(argv: readonly string[]): Promise<void> {
+  const processStartedAt = new Date()
   const args = parseCliArgs(argv)
 
   if (args.version) {
@@ -144,7 +208,11 @@ async function main(argv: readonly string[]): Promise<void> {
   loadDotEnv()
   const config = loadConfig()
   const store = createSqliteStore(config.paths.dbFile)
-  const io = { log: (line: string) => console.log(line) }
+  const io: CommandIo = {
+    log: (line: string) => console.log(line),
+    write: (text: string) => process.stdout.write(text),
+    warn: (line: string) => console.error(line),
+  }
 
   try {
     switch (args.command) {
@@ -177,6 +245,7 @@ async function main(argv: readonly string[]): Promise<void> {
           await store.markInterruptedJobs()
           // 失败计数是进程内的,重启即重新尝试;meta 里的展示记录同步清空
           await store.deleteMeta(META_LLM_FAILED)
+          await markStaleRuns(store, processStartedAt, new Date())
           const model = resolveBatchModel(args, config, io)
           await serve(
             { ...pipelineDeps(store, config, model), failures: createFailureTracker() },
@@ -217,6 +286,24 @@ async function main(argv: readonly string[]): Promise<void> {
           { query, from: args.from, to: args.to, project: args.project, limit: args.limit },
           io,
         )
+        break
+      }
+      case 'ask': {
+        await askCommand(store, config, args, io, processStartedAt)
+        break
+      }
+      case 'runs': {
+        if (args.positionals[0] === 'show') {
+          const runId = args.positionals[1]
+          if (runId === undefined) {
+            io.log('用法: wecho runs show <runId>')
+            process.exitCode = 1
+            break
+          }
+          await runRunShow(store, runId, io)
+          break
+        }
+        await runRuns(store, { sessionId: args.session, limit: args.limit }, io)
         break
       }
       default: {

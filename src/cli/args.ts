@@ -26,8 +26,14 @@ export interface CliArgs {
   yes: boolean
   /** setup / serve:强制规则提炼(零 LLM 调用) */
   rule: boolean
-  /** setup / serve:覆盖 batch 档模型 */
+  /** setup / serve:覆盖 batch 档模型;ask:覆盖 chat 档模型 */
   model: string | undefined
+  /** ask / runs:会话 id */
+  session: string | undefined
+  /** ask:恢复中断的运行 */
+  resume: string | undefined
+  /** ask:逐行输出事件 JSON */
+  json: boolean
 }
 
 function asString(value: unknown): string | undefined {
@@ -64,6 +70,9 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       yes: { type: 'boolean', short: 'y' },
       rule: { type: 'boolean' },
       model: { type: 'string' },
+      session: { type: 'string' },
+      resume: { type: 'string' },
+      json: { type: 'boolean' },
     },
   })
 
@@ -83,5 +92,8 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     yes: values.yes === true,
     rule: values.rule === true,
     model: asString(values.model),
+    session: asString(values.session),
+    resume: asString(values.resume),
+    json: values.json === true,
   }
 }
