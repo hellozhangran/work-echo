@@ -22,6 +22,7 @@ import {
   runSetup,
   runStatus,
 } from './cli/commands.js'
+import { runCompare } from './cli/compare.js'
 import { DEMO_USAGE, runDemoInit } from './cli/demo.js'
 import { runEval } from './cli/eval.js'
 import { runJudgeCheckCommand } from './cli/judge-check.js'
@@ -109,6 +110,10 @@ const HELP = `wecho — 开发者工作记忆:采集 → LLM 提炼 → 问答
     --judge-model <值>  指定 judge 档模型
     --limit <n>         只跑前 n 条样本
     --verbose           逐条打印评审理由
+  eval compare <旧报告> <新报告>
+                      对比两份评测报告:元信息差异、汇总指标对照(含差值)、通过状态变了的用例;
+                      报告是 JSON 文件的路径,或 latest / previous(数据目录 evals/ 下同一评测集最近的两份)
+    --fail-on-regression  端到端通过数下降或检索指标明显下降时以非零码退出
   demo init           把虚构演示数据载入一个独立的数据目录(时间平移到最近),之后用它跑 serve / ask
     --dir <路径>        目标目录(默认 ~/.wecho-demo;已存在且非空时报错)
   mcp                 以 MCP server(stdio)运行,让 Claude Code / Cursor 等外部 Agent 查工作记忆;
@@ -446,6 +451,15 @@ async function main(argv: readonly string[]): Promise<void> {
       },
       io,
     )
+    return
+  }
+  if (args.command === 'eval' && args.positionals[0] === 'compare') {
+    const code = runCompare(
+      { dataDir: config.paths.dataDir },
+      { a: args.positionals[1], b: args.positionals[2], failOnRegression: args.failOnRegression },
+      io,
+    )
+    if (code !== 0) process.exitCode = code
     return
   }
   if (args.command === 'eval' && args.positionals[0] === 'judge-check') {

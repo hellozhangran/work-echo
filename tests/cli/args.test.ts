@@ -151,6 +151,17 @@ describe('parseCliArgs', () => {
     expect(parseCliArgs(['eval'])).toMatchObject({ judge: false, judgeModel: undefined })
   })
 
+  it('eval compare 的位置参数与 --fail-on-regression', () => {
+    expect(
+      parseCliArgs(['eval', 'compare', 'previous', 'latest', '--fail-on-regression']),
+    ).toMatchObject({
+      command: 'eval',
+      positionals: ['compare', 'previous', 'latest'],
+      failOnRegression: true,
+    })
+    expect(parseCliArgs(['eval', 'compare', 'a.json', 'b.json']).failOnRegression).toBe(false)
+  })
+
   it('--max-cost 必须是大于 0 的数,--concurrency 必须是 ≥ 1 的整数', () => {
     expect(() => parseCliArgs(['eval', '--max-cost', '0'])).toThrow(/--max-cost 必须是大于 0 的数/)
     expect(() => parseCliArgs(['eval', '--max-cost', 'abc'])).toThrow(/--max-cost/)

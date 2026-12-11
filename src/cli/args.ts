@@ -62,6 +62,8 @@ export interface CliArgs {
   judge: boolean
   /** eval / eval judge-check:覆盖 judge 档模型 */
   judgeModel: string | undefined
+  /** eval compare:有回退时以非零码退出 */
+  failOnRegression: boolean
 }
 
 function asString(value: unknown): string | undefined {
@@ -136,6 +138,7 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
       retriever: { type: 'string' },
       judge: { type: 'boolean' },
       'judge-model': { type: 'string' },
+      'fail-on-regression': { type: 'boolean' },
     },
   })
 
@@ -172,5 +175,6 @@ export function parseCliArgs(argv: readonly string[]): CliArgs {
     retriever: asRetriever(values.retriever),
     judge: values.judge === true,
     judgeModel: asString(values['judge-model']),
+    failOnRegression: values['fail-on-regression'] === true,
   }
 }
