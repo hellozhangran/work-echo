@@ -51,14 +51,15 @@ function section(parsed: unknown, key: string): Record<string, unknown> | undefi
     : undefined
 }
 
-/** llm 段:只保留字符串型的 chat / batch */
+/** llm 段:只保留字符串型的 chat / batch / judge */
 function pickLlm(parsed: unknown): LlmSettings {
   const llm = section(parsed, 'llm')
   if (llm === undefined) return {}
-  const { chat, batch } = llm
+  const { chat, batch, judge } = llm
   return {
     ...(typeof chat === 'string' ? { chat } : {}),
     ...(typeof batch === 'string' ? { batch } : {}),
+    ...(typeof judge === 'string' ? { judge } : {}),
   }
 }
 

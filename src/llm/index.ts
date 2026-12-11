@@ -1,6 +1,7 @@
 // LLM 配置层:按用途(role)解析出 provider + 模型,并给出可调用的模型对象。
 // 解析优先级:显式 override(如 refine --model)> 环境变量 > ~/.wecho/config.json > 注册表默认值;
 // 所选 provider 无 key 时按注册表顺序回退到有 key 的,全无 key 返回 undefined。
+// judge 档(评测里的 LLM 评审,spec 0016)没有自己的默认模型:没单独指定时跟随 chat 档当前解析出的模型。
 import {
   type Api,
   type AssistantMessage,
@@ -14,16 +15,30 @@ import {
   type LlmRole,
   PROVIDERS,
   PROVIDER_NAMES,
+  type ProviderEntry,
   type ProviderName,
+  type TierRole,
   isProviderName,
 } from './registry.js'
 
-export { type LlmRole, PROVIDERS, PROVIDER_NAMES, type ProviderName } from './registry.js'
+export {
+  type LlmRole,
+  PROVIDERS,
+  PROVIDER_NAMES,
+  type ProviderName,
+  type TierRole,
+} from './registry.js'
 
 /** 各档对应的环境变量 */
 const ROLE_ENV: Record<LlmRole, string> = {
   chat: 'WECHO_CHAT_MODEL',
   batch: 'WECHO_BATCH_MODEL',
+  judge: 'WECHO_JUDGE_MODEL',
+}
+
+/** 某档在注册表里取哪一档的默认模型:judge 用 chat 档的 */
+function tierOf(role: LlmRole): TierRole {
+  return role === 'judge' ? 'chat' : role
 }
 
 /** 解析结果:具体用哪家的哪个模型 */
@@ -39,6 +54,11 @@ export interface ResolveOptions {
   config?: LlmSettings | undefined
   /** 最高优先级的显式指定(如 CLI --model);指定的 provider 无 key 时直接报错 */
   override?: string | undefined
+  /**
+   * 只对 judge 档有意义:judge 没有单独指定(override / 环境变量 / config.json 都没有)时跟随 chat 档,
+   * 这里给 chat 档自己的显式指定(eval 的 --model),保证「跟随」的是这次实际作答的模型。
+   */
+  chatOverride?: string | undefined
   /** env / config.json 所配 provider 无 key 而回退时的提示,由调用方决定怎么输出 */
   onNotice?: ((message: string) => void) | undefined
 }
@@ -46,6 +66,8 @@ export interface ResolveOptions {
 export interface CompleteOptions {
   /** 强制模型调用该名字的工具 */
   forceTool?: string
+  /** 采样温度;不给用 provider 的默认值(评审要尽量稳定,给 0) */
+  temperature?: number
 }
 
 export interface StreamCallOptions {
@@ -159,6 +181,11 @@ export function resolveModelChoice(
 ): ModelChoice | undefined {
   const env = options.env ?? process.env
   const picked = pickSpec(role, options, env)
+  // judge 档没有单独指定:跟随 chat 档(连同 chat 档自己的显式指定与无 key 回退)
+  if (role === 'judge' && picked === undefined) {
+    return resolveModelChoice('chat', { ...options, override: options.chatOverride })
+  }
+  const tier = tierOf(role)
   const parsed = picked !== undefined ? parseModelSpec(picked.spec) : {}
   const withKey = PROVIDER_NAMES.filter((p) => hasKey(p, env))
 
@@ -167,7 +194,7 @@ export function resolveModelChoice(
     if (withKey.includes(parsed.provider)) {
       return {
         provider: parsed.provider,
-        model: parsed.model ?? PROVIDERS[parsed.provider].models[role],
+        model: parsed.model ?? PROVIDERS[parsed.provider].models[tier],
       }
     }
     if (picked?.source === 'override') {
@@ -176,7 +203,7 @@ export function resolveModelChoice(
     // env / config 指定的无 key:回退到注册表顺序第一个有 key 的,用其该档默认模型
     const fallback = withKey[0]
     if (fallback === undefined) return undefined
-    const choice = { provider: fallback, model: PROVIDERS[fallback].models[role] }
+    const choice = { provider: fallback, model: PROVIDERS[fallback].models[tier] }
     options.onNotice?.(
       `${picked?.source} 指定的 ${parsed.provider} 无 key,已回退到 ${choice.provider}/${choice.model}`,
     )
@@ -185,7 +212,21 @@ export function resolveModelChoice(
   // 未指定 provider(无配置或裸 model id):注册表顺序第一个有 key 的
   const first = withKey[0]
   if (first === undefined) return undefined
-  return { provider: first, model: parsed.model ?? PROVIDERS[first].models[role] }
+  return { provider: first, model: parsed.model ?? PROVIDERS[first].models[tier] }
+}
+
+/**
+ * 把 complete 的选项翻译成 pi-ai 的调用选项:强制工具调用的 toolChoice 形状随 provider 而异,取注册表里的构造函数。
+ * 单独导出便于单测(真实的 complete 要联网)。
+ */
+export function completeCallOptions(
+  entry: Pick<ProviderEntry, 'forceTool'>,
+  options: CompleteOptions = {},
+): Record<string, unknown> {
+  return {
+    ...(options.forceTool !== undefined ? { toolChoice: entry.forceTool(options.forceTool) } : {}),
+    ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+  }
 }
 
 /** 按解析结果装配 pi-ai 模型;模型 id 不在 pi-ai 目录里直接报错 */
@@ -209,14 +250,8 @@ export function createLlmModel(choice: ModelChoice): LlmModel {
       return streamAssistant(models, model, context, options)
     },
     complete(context, options = {}) {
-      const toolChoice =
-        options.forceTool !== undefined ? entry.forceTool(options.forceTool) : undefined
       // toolChoice 形状随 provider 的 API 而异,pi-ai 的泛型 options 无法静态收窄,这里断言
-      return models.complete(
-        model,
-        context,
-        (toolChoice !== undefined ? { toolChoice } : {}) as never,
-      )
+      return models.complete(model, context, completeCallOptions(entry, options) as never)
     },
   }
 }

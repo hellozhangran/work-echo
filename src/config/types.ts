@@ -14,6 +14,8 @@ export interface EchoPaths {
 export interface LlmSettings {
   chat?: string
   batch?: string
+  /** 评测里的 LLM 评审用的模型(spec 0016);不配则跟随 chat 档 */
+  judge?: string
 }
 
 /** config.json 的 ingest 段(spec 0007 §8),均有默认值 */

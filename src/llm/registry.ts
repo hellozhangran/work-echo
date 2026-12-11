@@ -4,8 +4,11 @@ import type { Provider } from '@earendil-works/pi-ai'
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
 import { deepseekProvider } from '@earendil-works/pi-ai/providers/deepseek'
 
-/** 模型用途分档:chat 对话(要质量),batch 提炼/压缩(要便宜快) */
-export type LlmRole = 'chat' | 'batch'
+/** 模型用途分档:chat 对话(要质量),batch 提炼/压缩(要便宜快),judge 评测里的 LLM 评审(spec 0016) */
+export type LlmRole = 'chat' | 'batch' | 'judge'
+
+/** 注册表里有各自默认模型的档;judge 没有自己的默认模型,没单独指定时跟随 chat 档 */
+export type TierRole = Exclude<LlmRole, 'judge'>
 
 export interface ProviderEntry {
   /** pi-ai provider 工厂 */
@@ -13,7 +16,7 @@ export interface ProviderEntry {
   /** API key 所在环境变量 */
   envKey: string
   /** 各档默认模型 id */
-  models: Record<LlmRole, string>
+  models: Record<TierRole, string>
   /** 构造"强制调用指定工具"的 toolChoice(各家 API 形状不同) */
   forceTool: (name: string) => unknown
 }

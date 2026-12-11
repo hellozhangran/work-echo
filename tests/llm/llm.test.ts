@@ -8,6 +8,7 @@ import {
 } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vitest'
 import {
+  completeCallOptions,
   createLlmModel,
   getLlmModel,
   parseModelSpec,
@@ -126,6 +127,99 @@ describe('resolveModelChoice', () => {
     expect(() => resolveModelChoice('batch', { env: BOTH, override: 'openai/gpt-5' })).toThrow(
       '未知 provider',
     )
+  })
+})
+
+describe('resolveModelChoice(judge 档)', () => {
+  it('没有单独指定:跟随 chat 档当前解析出的模型(默认、环境变量、config、chat 的显式指定都跟)', () => {
+    expect(resolveModelChoice('judge', { env: BOTH })).toEqual({
+      provider: 'anthropic',
+      model: PROVIDERS.anthropic.models.chat,
+    })
+    expect(resolveModelChoice('judge', { env: { ...BOTH, WECHO_CHAT_MODEL: 'deepseek' } })).toEqual(
+      { provider: 'deepseek', model: PROVIDERS.deepseek.models.chat },
+    )
+    expect(
+      resolveModelChoice('judge', { env: BOTH, config: { chat: 'deepseek/deepseek-v4-flash' } }),
+    ).toEqual({ provider: 'deepseek', model: 'deepseek-v4-flash' })
+    // eval 的 --model 指定了作答模型:judge 跟着它
+    expect(
+      resolveModelChoice('judge', { env: BOTH, chatOverride: 'deepseek/deepseek-v4-flash' }),
+    ).toEqual({ provider: 'deepseek', model: 'deepseek-v4-flash' })
+    // batch 档的配置不影响 judge
+    expect(resolveModelChoice('judge', { env: BOTH, config: { batch: 'deepseek' } })).toEqual({
+      provider: 'anthropic',
+      model: PROVIDERS.anthropic.models.chat,
+    })
+  })
+
+  it('优先级:--judge-model > WECHO_JUDGE_MODEL > config.json llm.judge > 跟随 chat', () => {
+    const config = { judge: 'deepseek/deepseek-v4-flash', chat: 'anthropic' }
+    expect(resolveModelChoice('judge', { env: BOTH, config })).toEqual({
+      provider: 'deepseek',
+      model: 'deepseek-v4-flash',
+    })
+    const env = { ...BOTH, WECHO_JUDGE_MODEL: 'anthropic/claude-haiku-4-5' }
+    expect(resolveModelChoice('judge', { env, config })).toEqual({
+      provider: 'anthropic',
+      model: 'claude-haiku-4-5',
+    })
+    expect(
+      resolveModelChoice('judge', { env, config, override: 'deepseek', chatOverride: 'anthropic' }),
+    ).toEqual({ provider: 'deepseek', model: PROVIDERS.deepseek.models.chat })
+  })
+
+  it('裸 provider / 裸 model / 无 key 回退都按 chat 档的默认模型;显式指定的无 key 报错', () => {
+    // 裸 provider:该 provider 的 chat 档默认模型
+    expect(
+      resolveModelChoice('judge', { env: { ...BOTH, WECHO_JUDGE_MODEL: 'deepseek' } }),
+    ).toEqual({ provider: 'deepseek', model: PROVIDERS.deepseek.models.chat })
+    // 裸 model id:挂到首个有 key 的 provider
+    expect(
+      resolveModelChoice('judge', {
+        env: { DEEPSEEK_API_KEY: 'd' },
+        override: 'deepseek-v4-flash',
+      }),
+    ).toEqual({ provider: 'deepseek', model: 'deepseek-v4-flash' })
+    // 环境变量指定的 provider 无 key:回退并提示
+    const notices: string[] = []
+    expect(
+      resolveModelChoice('judge', {
+        env: { DEEPSEEK_API_KEY: 'd', WECHO_JUDGE_MODEL: 'anthropic/claude-sonnet-5' },
+        onNotice: (m) => notices.push(m),
+      }),
+    ).toEqual({ provider: 'deepseek', model: PROVIDERS.deepseek.models.chat })
+    expect(notices).toEqual([
+      `WECHO_JUDGE_MODEL 指定的 anthropic 无 key,已回退到 deepseek/${PROVIDERS.deepseek.models.chat}`,
+    ])
+    expect(() =>
+      resolveModelChoice('judge', { env: { DEEPSEEK_API_KEY: 'd' }, override: 'anthropic' }),
+    ).toThrow('anthropic 未配置 ANTHROPIC_API_KEY')
+    // 跟随 chat 时,chat 的显式指定无 key 同样报错;全无 key 返回 undefined
+    expect(() =>
+      resolveModelChoice('judge', { env: { DEEPSEEK_API_KEY: 'd' }, chatOverride: 'anthropic' }),
+    ).toThrow('anthropic 未配置 ANTHROPIC_API_KEY')
+    expect(resolveModelChoice('judge', { env: {} })).toBeUndefined()
+  })
+
+  it('chatOverride 只在 judge 跟随 chat 时起作用,不影响其他档', () => {
+    expect(resolveModelChoice('chat', { env: BOTH, chatOverride: 'deepseek' })).toEqual({
+      provider: 'anthropic',
+      model: PROVIDERS.anthropic.models.chat,
+    })
+  })
+})
+
+describe('completeCallOptions', () => {
+  it('强制工具调用按 provider 的形状构造 toolChoice;温度原样带上;都不给就是空选项', () => {
+    expect(completeCallOptions(PROVIDERS.deepseek)).toEqual({})
+    expect(completeCallOptions(PROVIDERS.deepseek, { forceTool: 't', temperature: 0 })).toEqual({
+      toolChoice: { type: 'function', function: { name: 't' } },
+      temperature: 0,
+    })
+    expect(completeCallOptions(PROVIDERS.anthropic, { forceTool: 't' })).toEqual({
+      toolChoice: { type: 'tool', name: 't' },
+    })
   })
 })
 

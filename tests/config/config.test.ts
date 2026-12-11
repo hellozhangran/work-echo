@@ -73,11 +73,17 @@ describe('loadLlmSettings / config.json', () => {
     dir = mkdtempSync(join(tmpdir(), 'wecho-test-'))
     writeFileSync(
       join(dir, 'config.json'),
-      JSON.stringify({ llm: { chat: 'deepseek', batch: 'anthropic/claude-haiku-4-5', x: 1 } }),
+      JSON.stringify({
+        llm: { chat: 'deepseek', batch: 'anthropic/claude-haiku-4-5', judge: 'deepseek', x: 1 },
+      }),
     )
     const config = loadConfig({ WECHO_DATA_DIR: dir })
     expect(config.paths.configFile).toBe(join(dir, 'config.json'))
-    expect(config.llm).toEqual({ chat: 'deepseek', batch: 'anthropic/claude-haiku-4-5' })
+    expect(config.llm).toEqual({
+      chat: 'deepseek',
+      batch: 'anthropic/claude-haiku-4-5',
+      judge: 'deepseek',
+    })
 
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ llm: { chat: 42 } }))
     expect(loadLlmSettings(join(dir, 'config.json'))).toEqual({})
