@@ -37,8 +37,10 @@
 - 请求来源优先看 `Sec-Fetch-Site`(浏览器自己填、页面脚本改不了的头):
   - `same-origin` / `none`(地址栏直接打开):同源,直接放行,不看 `Origin`;
   - `same-site` / `cross-site`:必须带 `Origin`,且是服务自身地址或在 `server.allowedOrigins` 里,否则 403;
+    例外是顶层导航(`GET` + `Sec-Fetch-Mode: navigate` + `Sec-Fetch-Dest: document`,即从外站点链接打开本服务的页面):放行。
+    iframe 嵌入、fetch / XHR、跨站 `POST` 不在例外内。所以 `GET` 接口必须只读;
   - 没有这个头(curl、旧客户端):带了 `Origin` 就必须在上面的允许范围内,不带放行。
-- 只对允许的跨源 `Origin` 回显 `Access-Control-Allow-Origin`(不用通配符),同源请求不回显。允许的源发来的 `OPTIONS` 预检返回 204。
+- 只对允许的跨源 `Origin` 回显 `Access-Control-Allow-Origin`(不用通配符),同源请求与顶层导航不回显。允许的源发来的 `OPTIONS` 预检返回 204。
 - 写接口(`POST` / `DELETE`)必须带 `Content-Type: application/json`,否则 403——**没有请求体的也要带**(如 abort、resume、删除会话)。
 - 开发期两种接法:Vite 代理 `/api` 到本服务(代理要去掉或改写 `Origin`、`Host`;`pnpm dev:web` 已经这样配好,见 `web/vite.config.ts`);或把 `http://localhost:5173` 配进 `server.allowedOrigins`。
 

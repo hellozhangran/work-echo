@@ -89,8 +89,12 @@ JSON 接口统一 `{ success: true, data }` / `{ success: false, error: { code, 
   - `same-origin` / `none`(地址栏直接打开):视为同源,不再看 `Origin`;
   - `same-site` / `cross-site`(以及认不出的值):必须带 `Origin`,且等于服务自身地址或在 `server.allowedOrigins` 里
     (开发期把 Vite 的 `http://localhost:5173` 配进去),否则 403;
+    例外是顶层导航——方法是 `GET` 且 `Sec-Fetch-Mode: navigate`、`Sec-Fetch-Dest: document`(从外站点链接过来,如 README 里的本机地址):
+    放行,不要求 `Origin`。顶层导航的响应只进用户自己的标签页,发起方网站读不到;`GET` 接口都不改数据;这两个头同样是脚本改不了的。
+    嵌进 iframe(`dest=iframe`)、fetch / XHR(`mode=cors` / `no-cors`)、跨站表单 `POST` 不满足条件,照旧 403。
+    **因此 `GET` 路由必须保持只读**(2026-12-11 核对过 `src/server/routes/` 与静态托管,全部只读)。
   - 没有这个头(curl、旧客户端):回退到只看 `Origin`——带了就必须在允许列表里,不带放行。
-- 只对允许的跨源 `Origin` 回显 CORS 头,不用通配符;同源放行的请求不回显。
+- 只对允许的跨源 `Origin` 回显 CORS 头,不用通配符;同源与顶层导航放行的请求不回显。
 - 为什么信 `Sec-Fetch-Site`:它是浏览器自己填的禁止修改头,页面脚本改不了,恶意网页发来的请求一定如实带着 `cross-site`。
   而同源请求的 `Origin` 写法各浏览器不一:M5 真机验收时 Chromium 系浏览器对同源请求(连静态 JS、favicon)发的是不带端口的
   `Origin: http://127.0.0.1`,和白名单 `http://127.0.0.1:<port>` 逐字比较对不上,静态资源与 `/api` 全部 403,页面空白。
@@ -110,7 +114,7 @@ JSON 接口统一 `{ success: true, data }` / `{ success: false, error: { code, 
 ## 测试策略
 
 - 路由:`app.request()` + 内存库,逐个接口测正常、参数错误、不存在;响应格式统一。
-- 守卫:错误 Host、不允许的 Origin、允许的 Origin、无 Origin、写接口缺 Content-Type;`Sec-Fetch-Site` 的同源放行、跨站校验与无该头时的回退。
+- 守卫:错误 Host、不允许的 Origin、允许的 Origin、无 Origin、写接口缺 Content-Type;`Sec-Fetch-Site` 的同源放行、跨站校验、跨站顶层导航放行(仅 GET + navigate + document)与无该头时的回退。
 - RunManager + SSE:注入脚本化的假模型,读取响应流断言「快照 → 事件序列 → 终止后关闭」;
   运行中途新开连接的快照内容;结束后连接;中断;并发上限 429;同会话 409;订阅者断开不影响运行。
 - 初始化闸门:未初始化不提炼、estimate、setup 后恢复、重复 setup 409、已有活动视为已初始化。

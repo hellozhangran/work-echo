@@ -146,6 +146,84 @@ describe('guard', () => {
     }
   })
 
+  it('跨站的顶层导航(GET + navigate + document,如从外站点链接过来):放行,不要求 Origin,也不回显 CORS 头', async () => {
+    const app = guarded()
+    const nav = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+    for (const site of ['cross-site', 'same-site']) {
+      const res = await call(app, '/api/ping', { headers: { 'sec-fetch-site': site, ...nav } })
+      expect(res.status, site).toBe(200)
+      expect(res.headers.get('access-control-allow-origin')).toBeNull()
+    }
+    // 头的值大小写不敏感;即使带了不在允许列表的 Origin 也放行,但不回显
+    const withOrigin = await call(app, '/api/ping', {
+      headers: {
+        'sec-fetch-site': 'cross-site',
+        'sec-fetch-mode': 'Navigate',
+        'sec-fetch-dest': 'Document',
+        origin: 'https://github.com',
+      },
+    })
+    expect(withOrigin.status).toBe(200)
+    expect(withOrigin.headers.get('access-control-allow-origin')).toBeNull()
+    // Host 校验照旧
+    const badHost = await call(app, '/api/ping', {
+      headers: { 'sec-fetch-site': 'cross-site', ...nav, host: 'evil.example.com' },
+    })
+    expect(badHost.status).toBe(403)
+  })
+
+  it('跨站但不是顶层导航的 GET 仍然 403:嵌进 iframe / 其他 dest、fetch / XHR、缺 mode 或 dest', async () => {
+    const app = guarded()
+    const cases: Record<string, string>[] = [
+      { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' },
+      { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'frame' },
+      { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'embed' },
+      { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'object' },
+      { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' },
+      { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'empty' },
+      { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' },
+      { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'document' },
+      { 'sec-fetch-mode': 'navigate' },
+      { 'sec-fetch-dest': 'document' },
+    ]
+    for (const headers of cases) {
+      const res = await call(app, '/api/ping', {
+        headers: { 'sec-fetch-site': 'cross-site', ...headers },
+      })
+      expect(res.status, JSON.stringify(headers)).toBe(403)
+      expect(res.headers.get('access-control-allow-origin')).toBeNull()
+    }
+  })
+
+  it('跨站的顶层导航只放行 GET:表单 POST / DELETE 即使带 application/json 也 403', async () => {
+    const app = guarded()
+    const nav = {
+      'sec-fetch-site': 'cross-site',
+      'sec-fetch-mode': 'navigate',
+      'sec-fetch-dest': 'document',
+    }
+    const post = await call(app, '/api/echo', {
+      method: 'POST',
+      headers: { ...nav, 'content-type': 'application/json' },
+      body: '{"a":1}',
+    })
+    expect(post.status).toBe(403)
+    const form = await call(app, '/api/echo', {
+      method: 'POST',
+      headers: { ...nav, 'content-type': 'application/x-www-form-urlencoded', origin: 'null' },
+      body: 'a=1',
+    })
+    expect(form.status).toBe(403)
+    const del = await call(app, '/api/thing', {
+      method: 'DELETE',
+      headers: { ...nav, 'content-type': 'application/json' },
+    })
+    expect(del.status).toBe(403)
+    // HEAD / OPTIONS 也不算(浏览器的顶层导航只会是 GET 或 POST)
+    const options = await call(app, '/api/ping', { method: 'OPTIONS', headers: nav })
+    expect(options.status).toBe(403)
+  })
+
   it('Sec-Fetch-Site 是认不出的值:按跨站处理', async () => {
     const app = guarded(['http://localhost:5173'])
     const denied = await call(app, '/api/ping', { headers: { 'sec-fetch-site': 'whatever' } })
