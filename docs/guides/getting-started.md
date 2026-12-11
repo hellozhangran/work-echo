@@ -1,6 +1,6 @@
 # 快速开始
 
-echo 把你本机的 AI 开发痕迹(Claude Code / Codex 的 session)提炼成可查阅的活动流水。
+echo 把你本机的开发痕迹(Claude Code / Codex 的 session,以及你本人的 git 提交)提炼成可查阅的活动流水。
 
 ## 1. 安装与配置
 
@@ -43,12 +43,33 @@ wecho index                            # 为已有的活动生成向量(开发�
   | `rrfK` | 60 | RRF 融合的常数 |
   | `minSimilarity` | 0.35 | 向量结果的余弦相似度下限;调高则少带不相关的结果,也会漏掉一些相关的 |
 
+### git 提交(默认开启)
+
+除了 AI 会话,也采你本人的 git 提交:同一仓库同一天的提交归纳成 1~3 条活动,详情里列出每条提交的短哈希与标题。
+
+- 只采作者邮箱是你本人(仓库的 `git config user.email`,加上配置里的 `authors`)的非合并提交,不限分支(本机仓库里有的都算);
+  存提交说明全文和改动文件的路径、增删行数,**不存 diff**。只读本机已有的仓库,不联网、不写仓库。
+- 仓库从已采集会话的项目路径自动发现;没开过 AI 会话的仓库写进 `repos`。
+- 提炼时提交说明与文件路径会发给你配置的 LLM(和会话一样);`--rule` 下不发,活动是「<仓库名>:N 个提交」加提交清单。
+- 当天的提交在最后一次提交后静置满 30 分钟再提炼,之后又有新提交会重新提炼;`serve` 大约每 5~10 分钟看一次仓库。
+- 配置在 `~/.wecho/config.json` 的 `sources.git` 段:
+
+  | 键 | 默认 | 说明 |
+  | --- | --- | --- |
+  | `enabled` | `true` | `false`:完全不采 git |
+  | `discover` | `true` | `false`:不自动发现,只采 `repos` 里列出的 |
+  | `repos` | `[]` | 额外的仓库路径(绝对路径,可用 `~` 开头) |
+  | `authors` | `[]` | 额外的作者邮箱(换过邮箱时用) |
+
+- 没有 `git` 命令、路径不存在、不是仓库、仓库没设 `user.email`:提示一行并跳过,其余照常。
+  `wecho status` 的「原始记录」一行和状态页按来源(claude / codex / git)显示条数;时间线上 git 活动带「git」标记。
+
 ## 2. 日常用法
 
 直接敲 `wecho`(开发期 `pnpm cli`)打印帮助。首次先 `setup`,之后开着 `serve`:
 
 ```bash
-wecho setup                  # 采集近 90 天 session;近 7 天先报预估费用,确认后 LLM 提炼,更早的规则提炼
+wecho setup                  # 采集近 90 天的 session 与 git 提交;近 7 天先报预估费用,确认后 LLM 提炼,更早的规则提炼
 wecho serve                  # 常驻:新 session 静置 30 分钟后自动提炼,空闲时按预算补历史;同时提供本机 HTTP 接口
 wecho status                 # 数据新鲜度、待提炼组数、今日用量
 wecho list --date 2026-07-22 # 看某天做了什么
@@ -64,7 +85,7 @@ wecho ask "上周我在登录上做了什么"   # 问工作记忆:Agent 自己�
 | --- | --- | --- |
 | `setup` | 首次回溯采集 + 提炼 | `--days <n>` `--refine-days <n>` `--yes` `--rule` `--model <值>` |
 | `serve` | 常驻采集 + 静置后提炼 + 补历史,并提供本机 HTTP + SSE 接口 | `--port <n>` `--no-http` `--rule` `--model <值>` |
-| `status` | 数据新鲜度、各档组数、今日用量、向量索引覆盖情况 | |
+| `status` | 数据新鲜度、各来源的原始记录数、各档组数、今日用量、向量索引覆盖情况 | |
 | `index` | 为缺向量的活动生成向量(要本机 Ollama);平时由 serve / setup 自动补 | `--rebuild`(清空后全部重算) |
 | `list` | 按时间倒序列活动 | `--date YYYY-MM-DD` `--project <路径>` `--limit <n>` |
 | `search <词…>` | 检索活动(相关度排序;向量可用时是关键词 + 语义的混合检索) | `--from` / `--to` / `--project` / `--limit <n>` |
@@ -201,7 +222,7 @@ WECHO_DATA_DIR=~/.wecho-demo wecho ask "上周我在退款上做了什么"
 
 - 内容是一位虚构开发者三周的工作:4 个项目、26 个 session(中英都有),已经提炼好,载入不需要 key、不花钱。
 - 载入时所有时间整体平移,最新一条落在昨天,所以可以直接问「昨天」「上周」。
-- 演示目录自带 `config.json`,把采集源指向目录内的演示 session;用它起 `serve` 不会读本机的 `~/.claude`、`~/.codex`,和你自己的 `~/.wecho` 互不影响。
+- 演示目录自带 `config.json`,把采集源指向目录内的演示 session;并关掉了 git 采集;用它起 `serve` 不会读本机的 `~/.claude`、`~/.codex` 和本机的仓库,和你自己的 `~/.wecho` 互不影响。
 - 想重新来过,删掉整个目录再 `demo init`。
 
 ## 8. 评测(eval)
@@ -294,3 +315,4 @@ Claude Code 对应的是 `claude mcp add wecho -- node <仓库绝对路径>/dist
 采集器把 session 按"你的一次提问"切段存进 raw 层(保真、去重),
 提炼器把每段送 LLM 得到标题/摘要/类型/标签存进 refined 层,`list`/`search` 只读 refined 层。
 同样内容不会重复送 LLM(contentHash 缓存);换模型后可重新提炼,raw 还在。
+git 提交是另一种来源:一次提交一条 raw,同一仓库同一天的提交为一组送去提炼。

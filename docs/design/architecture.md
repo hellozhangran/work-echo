@@ -35,7 +35,7 @@ src/
 ├── config/         # 配置 + 数据目录 ~/.wecho/(含 config.json)
 ├── llm/            # provider 注册表 + chat/batch 分档(已实现,ADR 0007)
 ├── ingest/
-│   ├── collectors/ # Claude / Codex 采集器
+│   ├── collectors/ # Claude / Codex 采集器(文件型)+ git 提交采集器(查询型,spec 0017)
 │   ├── refiner/    # LlmRefiner(batch 档)/ RuleRefiner(兜底)
 │   └── pipeline    # M1:setup / 持续采集 / 按需提炼共用编排
 ├── retrieval/      # M2:FTS5;P1 向量 + RRF 混合检索(ADR 0006,spec 0014,已有)

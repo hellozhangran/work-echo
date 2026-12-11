@@ -11,8 +11,8 @@
 | --- | --- |
 | `id` | 主键,`source:sourceId` |
 | `source` | 来源:`claude` / `codex` / `git` |
-| `sourceId` | 来源内唯一标识(如 `session-uuid:轮次序号`、commit hash) |
-| `groupId` | 提炼分组(agent session = session uuid,git = commit hash) |
+| `sourceId` | 来源内唯一标识(会话 = `session-uuid:轮次序号`;git = `仓库标识:完整哈希`,仓库标识是仓库根路径的 sha256 前 12 位) |
+| `groupId` | 提炼分组(agent session = session uuid;git = `仓库标识:本地日期`,即同一仓库同一天的提交为一组,spec 0017) |
 | `timestamp` | 事件发生时间(原始记录里的) |
 | `project` | 关联项目(从路径/cwd 推断) |
 | `content` | 文本内容(用于提炼和兜底搜索) |
@@ -21,6 +21,9 @@
 | `collectedAt` | 采集入库时间 |
 
 去重:`(source, sourceId)` 唯一。
+
+git 的一条记录是一次提交:`timestamp` 是作者时间,`project` 是仓库根路径,`content` 是「短哈希、标题、正文、改动文件与增删行数」的文本,
+`raw` 是结构化字段;不含 diff。提交被改写后旧哈希的记录保留。
 
 ## Activity
 

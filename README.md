@@ -8,6 +8,7 @@
 > 自带一套虚构的演示数据(`demo init`)和评测(`eval`:检索 Recall@k / MRR,端到端引用与事实指标;`--judge` 加 LLM 评审,`eval compare` 对比两次运行),见 [evals/README.md](./evals/README.md)。
 > `mcp` 把同一套只读工具经 MCP(stdio)交给 Claude Code、Cursor 这类外部 Agent,见下面的「接入外部 Agent」。
 > 检索是关键词 + 本机向量的混合检索(换个说法、英文问中文记录也能找到);向量由本机 Ollama 生成,不装也能用,见下面的「语义检索」。
+> git 提交:你本人的提交也会采进来,同一仓库同一天归纳成活动(带提交哈希与改动文件);仓库从会话记录里自动发现,见下面的「git 提交」。
 > 长期记忆:对话里说到你的偏好或负责的事,Agent 会提出记下来,**你确认后才保存**,之后每次回答都带着,见下面的「长期记忆与确认」。
 
 ## 快速开始
@@ -16,7 +17,7 @@
 pnpm install          # 安装依赖（自动装好 git hooks）
 cp .env.example .env  # 填 DEEPSEEK_API_KEY 或 ANTHROPIC_API_KEY(不配则提炼退回规则兜底)
 
-pnpm cli setup               # 首次回溯:采集近 90 天 session,近 7 天预估费用后 LLM 提炼
+pnpm cli setup               # 首次回溯:采集近 90 天的 session 与 git 提交,近 7 天预估费用后 LLM 提炼
 pnpm build                   # 构建服务端与 Web 页面(web/dist);不构建也能用 CLI,只是没有页面
 pnpm cli serve               # 常驻:自动跟上新 session,静置 30 分钟后提炼;浏览器打开 http://127.0.0.1:4319 使用 Web 页面(Ctrl-C 退出)
 pnpm cli status              # 数据更新到几点、还有多少没提炼、今天花了多少
@@ -43,6 +44,42 @@ pnpm cli eval compare previous latest             # 对比最近两份报告:指
 ```
 
 `wecho` 不带参数打印帮助。全局安装后即 `wecho setup` 等。数据存 `~/.wecho/wecho.db`,详见 [docs/guides/getting-started.md](./docs/guides/getting-started.md)。
+
+## git 提交
+
+除了 AI 会话,echo 也采你本人的 git 提交:没经过 AI 会话的工作也能留下记录,回答「做过什么」时能给出提交哈希和改了哪些文件。默认开启,不用配置。
+
+- **采什么**:作者邮箱是你本人(该仓库的 `git config user.email`,可再加别的邮箱)的非合并提交,不限分支(本机仓库里有的都算)。
+  存的是提交说明全文和改动文件的路径、增删行数,**不存 diff**。只读本机已有的仓库,不联网、不对仓库做任何写操作。
+- **哪些仓库**:从已采集的会话记录里的项目路径自动找(你在哪些目录里开过 Claude Code / Codex,就看那些目录所在的仓库);
+  没开过 AI 会话的仓库要自己写进配置。
+- **变成什么**:同一仓库同一天的提交归纳成 1~3 条活动,详情里列出每条提交的短哈希与标题;没有 LLM 时是「<仓库名>:N 个提交」加提交清单。
+  时间线上这类活动带一个「git」标记。当天的提交要等最后一次提交后静置满 30 分钟才提炼(和会话一样),`serve` 大约每 5~10 分钟看一次仓库。
+- **发给谁**:和会话一样,提炼时提交说明与文件路径会发给你配置的 LLM;不想发就用 `--rule`,或者关掉 git 采集。
+
+`~/.wecho/config.json` 的 `sources.git` 段:
+
+```json
+{
+  "sources": {
+    "git": {
+      "enabled": true,
+      "discover": true,
+      "repos": ["~/code/some-repo"],
+      "authors": ["me@old-company.example"]
+    }
+  }
+}
+```
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | `false`:完全不采 git |
+| `discover` | `true` | `false`:不自动发现,只采 `repos` 里列出的 |
+| `repos` | `[]` | 额外的仓库路径(绝对路径,可用 `~` 开头) |
+| `authors` | `[]` | 额外的作者邮箱(换过邮箱时用) |
+
+机器上没有 `git`、或某个仓库读不了时只提示一行并跳过,其余照常。`wecho status` 的「原始记录」一行按来源显示条数。
 
 ## 语义检索(可选,本机 Ollama)
 

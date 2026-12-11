@@ -12,6 +12,7 @@
 
 当前状态:**P0(M0~M6)与 P1 已全部完成,下一步 P2(产品化)**。Ingest 服务化(setup / serve / status)、LLM 配置层、FTS5 关键词检索、手写 Agent Loop(`ask` / `runs`)、本地 HTTP + SSE 服务(`serve` 内置,接口见 [docs/design/api.md](./docs/design/api.md))、Web 界面(`web/`,构建后由 `serve` 托管)、评测与虚构演示数据(`wecho eval` / `wecho demo init`,数据在 `evals/`,见 [evals/README.md](./evals/README.md))已就位。
 P1 已完成:MCP server(`wecho mcp`,stdio,把只读工具暴露给外部 Agent,spec 0013);向量混合检索(本机 Ollama 向量 + sqlite-vec + RRF,Ollama 不可用时退回关键词,`wecho index`,spec 0014);长期记忆与人工确认(Agent 提出保存 / 删除记忆 → 运行停在 `waiting_approval` → 用户同意、修改或拒绝后从断点继续,`wecho memory` / `approve` / `reject`,spec 0015,ADR 0010);LLM 评审与回归对比(`eval --judge` 给端到端答案按忠实度 / 切题与完整 / 反例处理 / 语言打分,是附加指标、不影响通过;`eval judge-check` 用人工标注的校准集量评审器的一致率;`eval compare` 对比两份报告,spec 0016)。
+P2 已完成:git 提交采集(本人的非合并提交采成 raw,同仓库同一天提炼成活动;仓库从会话的项目路径自动发现,spec 0017)。
 
 ## 开工前先读 docs（重要）
 
@@ -71,6 +72,8 @@ Agent 参数在 `agent` 段(maxSteps / maxTokens / maxCostUsd / toolTimeoutMs / 
 检索参数在 `retrieval` 段(mode: `auto` / `keyword`、embedding.baseUrl / embedding.model、embedTimeoutMs / candidates / rrfK / minSimilarity),见 spec 0014。
 默认 `auto`:本机 Ollama(`qwen3-embedding:0.6b`)可用就是关键词 + 向量的混合检索,不可用自动退回关键词;测试与 CI 不依赖 Ollama(用假 Embedder)。
 采集源目录可用 `sources` 段(claude / codex)覆盖,默认 `~/.claude/projects`、`~/.codex/sessions`;演示目录靠它只读自己的演示 session,见 spec 0012。
+git 提交采集在 `sources.git` 段(enabled / discover / repos / authors,默认开启并自动发现仓库;`demo init` 的配置里是关掉的),见 spec 0017。
+**测试与验证里不要让它去扫开发机的真实仓库**:用临时数据目录,并显式写 `discover: false` 加 `repos`,或 `enabled: false`。
 
 LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wecho/config.json` 的 `llm.chat` / `llm.batch` > 默认(见 ADR 0007)。key 用 `ANTHROPIC_API_KEY` / `DEEPSEEK_API_KEY`。
 评审用的 judge 档:`--judge-model` > `WECHO_JUDGE_MODEL` > `llm.judge` > 跟随 chat 档(含 `eval --model` 的指定);它没有自己的默认模型,建议配成与作答不同的模型(spec 0016)。
@@ -97,11 +100,11 @@ LLM 模型配置:`--model` > `WECHO_CHAT_MODEL` / `WECHO_BATCH_MODEL` > `~/.wech
 
 | 层 | 职责 | 状态 |
 | --- | --- | --- |
-| `core/` | 领域模型 RawRecord / Activity + 归一化,不依赖任何层 | 已有 |
+| `core/` | 领域模型 RawRecord / Activity + 归一化,不依赖任何层;`commit.ts` 是 git 提交 content 的写法与读法(采集器、提炼器、工具共用) | 已有 |
 | `store/` | SQLite:raw_records + activities(含短 id)+ 全文索引 + 活动向量(sqlite-vec 标量距离函数,加载失败则降级)+ 会话 / 运行 / 步骤 + 长期记忆 / 确认请求(schema v7) | 已有 |
 | `config/` | 配置 + 数据目录 `~/.wecho/`(含 `config.json`) | 已有 |
 | `llm/` | provider 注册表 + chat / batch 分档,按 role 取模型(另有 judge 档,没单独指定时跟随 chat);`complete` / `stream` | 已有(M0,M3 加流式,P1 加 judge 档) |
-| `ingest/collectors/` | 采集 Claude / Codex → RawRecord(listFiles + collectFile) | 已有 |
+| `ingest/collectors/` | 采集 → RawRecord。文件型(Claude / Codex:listFiles + collectFile,有文件游标)与查询型(git:`collect({ since })` 按窗口整体查,靠 upsert 去重);调 git 只用 `execFile` + 参数数组,只读 | 已有 |
 | `ingest/refiner/` | RawRecord → Activity(LlmRefiner 走 batch 档 / RuleRefiner 兜底) | 已有 |
 | `ingest/pipeline` `scheduler` `lock` | 采集游标 / 分档 / 提炼 / 预算 / 失败退避;serve 调度;setup·serve 互斥 | 已有(M1) |
 | `cli/` | 参数解析与输出(`eval` 及其子命令在 `cli/eval.ts` / `judge-check.ts` / `compare.ts`);ingest 编排在 pipeline,`ask` / `approve` / `reject` / `runs` 在 `cli/agent.ts`,`memory` 在 `cli/memory.ts`,`serve` 的启动与退出编排在 `cli/serve.ts`,`mcp` 的在 `cli/mcp.ts` | 已有 |
