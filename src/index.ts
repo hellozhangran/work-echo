@@ -66,7 +66,7 @@ async function main(argv: readonly string[]): Promise<void> {
         // batch 档模型:--model > WECHO_BATCH_MODEL > config.json llm.batch > 默认;全无 key 退回规则
         const model = args.rule
           ? undefined
-          : getLlmModel('batch', { config: config.llm, override: args.model })
+          : getLlmModel('batch', { config: config.llm, override: args.model, onNotice: io.log })
         if (!args.rule && model === undefined) {
           const keys = Object.values(PROVIDERS).map((p) => p.envKey)
           io.log(`未配置 ${keys.join(' / ')},本次退回规则提炼(配好 key 重跑即可用 LLM 覆盖)`)

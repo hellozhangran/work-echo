@@ -30,8 +30,10 @@ export interface ResolveOptions {
   env?: NodeJS.ProcessEnv
   /** config.json 里的 llm 段 */
   config?: LlmSettings | undefined
-  /** 最高优先级的显式指定(如 CLI --model) */
+  /** 最高优先级的显式指定(如 CLI --model);指定的 provider 无 key 时直接报错 */
   override?: string | undefined
+  /** env / config.json 所配 provider 无 key 而回退时的提示,由调用方决定怎么输出 */
+  onNotice?: ((message: string) => void) | undefined
 }
 
 export interface CompleteOptions {
@@ -71,30 +73,54 @@ function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value === '' ? undefined : value
 }
 
-/** 按优先级解析某档模型;全无 key 返回 undefined(调用方退回规则提炼等) */
+/** 按优先级取第一个非空的模型描述及其来源:override > 环境变量 > config.json */
+function pickSpec(
+  role: LlmRole,
+  options: ResolveOptions,
+  env: NodeJS.ProcessEnv,
+): { spec: string; source: string } | undefined {
+  const override = nonEmpty(options.override)
+  if (override !== undefined) return { spec: override, source: 'override' }
+  const fromEnv = nonEmpty(env[ROLE_ENV[role]])
+  if (fromEnv !== undefined) return { spec: fromEnv, source: ROLE_ENV[role] }
+  const fromConfig = nonEmpty(options.config?.[role])
+  if (fromConfig !== undefined) return { spec: fromConfig, source: `config.json llm.${role}` }
+  return undefined
+}
+
+/**
+ * 按优先级解析某档模型;全无 key 返回 undefined(调用方退回规则提炼等)。
+ * override 指定的 provider 无 key 直接报错(尊重用户手动指定,不悄悄换模型/换成本);
+ * env / config.json 指定的无 key 则按注册表回退,并经 onNotice 提示。
+ */
 export function resolveModelChoice(
   role: LlmRole,
   options: ResolveOptions = {},
 ): ModelChoice | undefined {
   const env = options.env ?? process.env
-  // 取第一个非空来源:override > 环境变量 > config.json
-  const spec =
-    nonEmpty(options.override) ?? nonEmpty(env[ROLE_ENV[role]]) ?? nonEmpty(options.config?.[role])
-  const parsed = spec !== undefined ? parseModelSpec(spec) : {}
+  const picked = pickSpec(role, options, env)
+  const parsed = picked !== undefined ? parseModelSpec(picked.spec) : {}
   const withKey = PROVIDER_NAMES.filter((p) => hasKey(p, env))
 
   if (parsed.provider !== undefined) {
-    // 指定的 provider 有 key 就用;否则落到下面的回退
+    // 指定的 provider 有 key 就用
     if (withKey.includes(parsed.provider)) {
       return {
         provider: parsed.provider,
         model: parsed.model ?? PROVIDERS[parsed.provider].models[role],
       }
     }
+    if (picked?.source === 'override') {
+      throw new Error(`${parsed.provider} 未配置 ${PROVIDERS[parsed.provider].envKey}`)
+    }
+    // env / config 指定的无 key:回退到注册表顺序第一个有 key 的,用其该档默认模型
     const fallback = withKey[0]
-    return fallback !== undefined
-      ? { provider: fallback, model: PROVIDERS[fallback].models[role] }
-      : undefined
+    if (fallback === undefined) return undefined
+    const choice = { provider: fallback, model: PROVIDERS[fallback].models[role] }
+    options.onNotice?.(
+      `${picked?.source} 指定的 ${parsed.provider} 无 key,已回退到 ${choice.provider}/${choice.model}`,
+    )
+    return choice
   }
   // 未指定 provider(无配置或裸 model id):注册表顺序第一个有 key 的
   const first = withKey[0]

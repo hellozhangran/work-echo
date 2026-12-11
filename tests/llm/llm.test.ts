@@ -68,16 +68,40 @@ describe('resolveModelChoice', () => {
     ).toEqual({ provider: 'anthropic', model: PROVIDERS.anthropic.models.batch })
   })
 
-  it('所配 provider 无 key:按注册表顺序回退到有 key 的,用其该档默认模型', () => {
+  it('override 指定的 provider 无 key:直接报错,不回退', () => {
+    const env = { DEEPSEEK_API_KEY: 'd' }
+    expect(() => resolveModelChoice('batch', { env, override: 'anthropic/x' })).toThrow(
+      'anthropic 未配置 ANTHROPIC_API_KEY',
+    )
+    expect(() => resolveModelChoice('batch', { env: {}, override: 'deepseek' })).toThrow(
+      'deepseek 未配置 DEEPSEEK_API_KEY',
+    )
+  })
+
+  it('env / config 指定的 provider 无 key:回退到有 key 的,经 onNotice 提示', () => {
+    const notices: string[] = []
+    const onNotice = (m: string) => notices.push(m)
     expect(
-      resolveModelChoice('batch', { env: { DEEPSEEK_API_KEY: 'd' }, override: 'anthropic/x' }),
+      resolveModelChoice('batch', {
+        env: { DEEPSEEK_API_KEY: 'd', WECHO_BATCH_MODEL: 'anthropic/claude-sonnet-5' },
+        onNotice,
+      }),
     ).toEqual({ provider: 'deepseek', model: PROVIDERS.deepseek.models.batch })
     expect(
+      resolveModelChoice('chat', {
+        env: { ANTHROPIC_API_KEY: 'a' },
+        config: { chat: 'deepseek' },
+        onNotice,
+      }),
+    ).toEqual({ provider: 'anthropic', model: PROVIDERS.anthropic.models.chat })
+    expect(notices).toEqual([
+      `WECHO_BATCH_MODEL 指定的 anthropic 无 key,已回退到 deepseek/${PROVIDERS.deepseek.models.batch}`,
+      `config.json llm.chat 指定的 deepseek 无 key,已回退到 anthropic/${PROVIDERS.anthropic.models.chat}`,
+    ])
+    // 不传 onNotice 也能正常回退
+    expect(
       resolveModelChoice('chat', { env: { ANTHROPIC_API_KEY: 'a' }, config: { chat: 'deepseek' } }),
-    ).toEqual({
-      provider: 'anthropic',
-      model: PROVIDERS.anthropic.models.chat,
-    })
+    ).toEqual({ provider: 'anthropic', model: PROVIDERS.anthropic.models.chat })
   })
 
   it('裸 model id:挂到首个有 key 的 provider', () => {
@@ -88,7 +112,7 @@ describe('resolveModelChoice', () => {
 
   it('全无 key 返回 undefined;未知 provider 报错', () => {
     expect(resolveModelChoice('chat', { env: {} })).toBeUndefined()
-    expect(resolveModelChoice('batch', { env: {}, override: 'deepseek' })).toBeUndefined()
+    expect(resolveModelChoice('batch', { env: {}, config: { batch: 'deepseek' } })).toBeUndefined()
     expect(resolveModelChoice('batch', { env: {}, override: 'gpt-5' })).toBeUndefined()
     expect(() => resolveModelChoice('batch', { env: BOTH, override: 'openai/gpt-5' })).toThrow(
       '未知 provider',
