@@ -3,6 +3,8 @@
 import { Hono } from 'hono'
 import type { ServerSettings } from '../config/types.js'
 import type { PipelineDeps } from '../ingest/pipeline.js'
+import type { Scheduler } from '../ingest/scheduler.js'
+import type { ModelPrice } from '../llm/index.js'
 import type { Retriever } from '../retrieval/index.js'
 import type { Store } from '../store/types.js'
 import { createGuard } from './guard.js'
@@ -24,10 +26,14 @@ export interface ServerDeps {
   server: ServerSettings
   store: Store
   retriever: Retriever
-  /** 当前生效的 ingest 管道依赖(状态接口用;取函数是因为 serve 运行期间它可能变化) */
+  /** 当前生效的 ingest 管道依赖(状态与预估用;取函数是因为初始化时选了不用 LLM 后它会变) */
   pipeline: () => PipelineDeps
+  /** 首次初始化经调度器的单飞链排入 */
+  scheduler: Pick<Scheduler, 'requestSetup'>
   /** 两档当前模型 `provider/model`;没有可用模型为 undefined */
   models: { chat: string | undefined; batch: string | undefined }
+  /** batch 档模型单价,预估用;目录里没有单价为 undefined */
+  batchPrice?: ModelPrice | undefined
   /** 活跃运行的托管与事件广播 */
   runs: RunManager
   /** 全局事件(ingest 进度、初始化状态变化) */

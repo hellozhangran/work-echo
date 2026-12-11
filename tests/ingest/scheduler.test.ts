@@ -2,8 +2,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_INGEST } from '../../src/config/index.js'
 import { makeRawRecord } from '../../src/core/normalize.js'
 import type { Collector, SourceFile } from '../../src/ingest/collectors/types.js'
-import type { PipelineDeps } from '../../src/ingest/pipeline.js'
-import { type Timers, createScheduler } from '../../src/ingest/scheduler.js'
+import {
+  META_SETUP_DONE,
+  type PipelineDeps,
+  type SetupResult,
+  isInitialized,
+} from '../../src/ingest/pipeline.js'
+import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
+import type { Refiner } from '../../src/ingest/refiner/types.js'
+import { SetupConflictError, type Timers, createScheduler } from '../../src/ingest/scheduler.js'
 import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 
@@ -283,5 +290,246 @@ describe('createScheduler', () => {
 
     await s.requestCollect()
     expect(c.stats().listCalls).toBe(2)
+  })
+
+  describe('首次初始化闸门(spec 0010 §5)', () => {
+    /** 假 LLM 提炼器:记录被调用的组;可卡住 */
+    function fakeLlm() {
+      const calls: string[] = []
+      let gate: Promise<void> | undefined
+      const refiner: Refiner = {
+        id: 'llm:fake/model',
+        async refine(raws) {
+          calls.push(raws[0]?.groupId ?? '')
+          if (gate !== undefined) await gate
+          const { activities } = await createRuleRefiner().refine(raws)
+          return {
+            activities: activities.map((a) => ({ ...a, refinedBy: 'llm:fake/model' })),
+            usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.01 },
+          }
+        },
+      }
+      return {
+        refiner,
+        calls,
+        hold() {
+          let release = () => {}
+          gate = new Promise((r) => {
+            release = r
+          })
+          return () => {
+            gate = undefined
+            release()
+          }
+        },
+      }
+    }
+
+    /** 两个文件(各一组,1 小时前的轮次,已静置) */
+    const files = () => [
+      { path: '/watch/claude/a.jsonl', size: 1, mtimeMs: NOW.getTime() - 60 * 60 * 1000 },
+      { path: '/watch/claude/b.jsonl', size: 1, mtimeMs: NOW.getTime() - 60 * 60 * 1000 },
+    ]
+
+    /** 带闸门的调度器 */
+    function gated(llm: ReturnType<typeof fakeLlm> | undefined) {
+      const c = countingCollector(files())
+      const t = fakeTimers()
+      const ticks: unknown[] = []
+      const setups: SetupResult[] = []
+      const errors: unknown[] = []
+      const s = createScheduler({
+        deps: { ...deps(c.collector), llmRefiner: llm?.refiner },
+        watchDirs: [],
+        watch: fakeWatch([]).watch,
+        timers: t.timers,
+        isInitialized: () => isInitialized(store),
+        onTick: (r) => ticks.push(r),
+        onSetup: (r) => setups.push(r),
+        onError: (e) => errors.push(e),
+      })
+      return { s, c, t, ticks, setups, errors }
+    }
+
+    const request = { days: 90, refineDays: 7, useLlm: true, price: undefined }
+
+    it('未初始化:照常采集,但跳过提炼 tick,不调 LLM', async () => {
+      const llm = fakeLlm()
+      const { s, c, t, ticks } = gated(llm)
+      await s.start()
+      expect(c.stats().listCalls).toBe(1)
+      expect((await store.listGroupStates()).length).toBe(2)
+
+      t.tick(120_000)
+      t.tick(600_000)
+      await s.requestRefine()
+      await s.stop()
+      expect(c.stats().listCalls).toBe(2)
+      expect(ticks).toEqual([])
+      expect(llm.calls).toEqual([])
+      expect(await store.countActivities()).toBe(0)
+    })
+
+    it('requestSetup:经单飞链跑一次 setup,完成后写 setup_done_at、回调 onSetup,提炼 tick 恢复', async () => {
+      const llm = fakeLlm()
+      const { s, t, ticks, setups } = gated(llm)
+      await s.start()
+
+      await s.requestSetup(request)
+      await s.requestCollect()
+      expect(setups).toHaveLength(1)
+      expect(setups[0]).toMatchObject({ recent: 2, usedLlm: true })
+      expect(llm.calls.sort()).toEqual(['/watch/claude/a.jsonl', '/watch/claude/b.jsonl'])
+      expect(await store.getMeta(META_SETUP_DONE)).toBeDefined()
+      expect(
+        (await store.listJobs()).some((j) => j.kind === 'setup' && j.status === 'completed'),
+      ).toBe(true)
+
+      t.tick(120_000)
+      await s.requestRefine()
+      await s.stop()
+      expect(ticks.length).toBeGreaterThanOrEqual(1)
+    })
+
+    it('重复调用:初始化进行中 / 已初始化都抛 SetupConflictError', async () => {
+      const llm = fakeLlm()
+      const { s } = gated(llm)
+      await s.start()
+      const release = llm.hold()
+      await s.requestSetup(request)
+      await expect(s.requestSetup(request)).rejects.toBeInstanceOf(SetupConflictError)
+      await expect(s.requestSetup(request)).rejects.toThrow('初始化已在进行中')
+      release()
+      await s.requestCollect()
+      await expect(s.requestSetup(request)).rejects.toThrow('已经初始化过了')
+      await s.stop()
+      await expect(s.requestSetup(request)).rejects.toBeInstanceOf(SetupConflictError)
+    })
+
+    it('已有活动的库视为已初始化:启动即正常提炼,requestSetup 被拒', async () => {
+      const llm = fakeLlm()
+      // 先在同一个库里跑出活动(模拟 M4 之前建的库:有活动但没有 setup_done_at)
+      const first = createScheduler({
+        deps: { ...deps(countingCollector(files().slice(0, 1)).collector) },
+        watchDirs: [],
+        watch: fakeWatch([]).watch,
+        timers: fakeTimers().timers,
+      })
+      await first.start()
+      await first.stop()
+      expect(await store.countActivities()).toBe(1)
+      expect(await store.getMeta(META_SETUP_DONE)).toBeUndefined()
+
+      const { s, ticks } = gated(llm)
+      await s.start()
+      expect(ticks).toHaveLength(1)
+      expect(llm.calls.length).toBeGreaterThan(0)
+      await expect(s.requestSetup(request)).rejects.toThrow('已经初始化过了')
+      await s.stop()
+    })
+
+    it('useLlm=false 等同 --rule:初始化与此后本进程的 tick 都不调 LLM', async () => {
+      const llm = fakeLlm()
+      const { s, t, setups } = gated(llm)
+      await s.start()
+      expect(s.pipelineDeps().llmRefiner).toBeDefined()
+
+      await s.requestSetup({ ...request, useLlm: false })
+      await s.requestCollect()
+      expect(setups[0]).toMatchObject({ usedLlm: false })
+      expect(await store.countActivities()).toBe(2)
+      expect(s.pipelineDeps().llmRefiner).toBeUndefined()
+
+      t.tick(120_000)
+      await s.requestRefine()
+      await s.stop()
+      expect(llm.calls).toEqual([])
+      expect(
+        (await store.listActivities({ limit: 10 })).every((a) => a.refinedBy.startsWith('rule')),
+      ).toBe(true)
+    })
+
+    it('初始化中途 stop:等当前组完成后退出,不算初始化完成,不回调 onSetup', async () => {
+      const llm = fakeLlm()
+      const setups: SetupResult[] = []
+      // 并发 1,保证「当前组」只有一个
+      const c = countingCollector(files())
+      const single = createScheduler({
+        deps: {
+          ...deps(c.collector),
+          settings: { ...DEFAULT_INGEST, concurrency: 1 },
+          llmRefiner: llm.refiner,
+        },
+        watchDirs: [],
+        watch: fakeWatch([]).watch,
+        timers: fakeTimers().timers,
+        isInitialized: () => isInitialized(store),
+        onSetup: (r) => setups.push(r),
+      })
+      await single.start()
+      const release = llm.hold()
+      await single.requestSetup(request)
+      // 等 setup 走到第一组的 LLM 调用
+      while (llm.calls.length === 0) await new Promise((r) => setImmediate(r))
+      const stopping = single.stop()
+      release()
+      await stopping
+      expect(llm.calls).toHaveLength(1)
+      expect(setups).toEqual([])
+      expect(await store.getMeta(META_SETUP_DONE)).toBeUndefined()
+    })
+
+    it('初始化出错:交给 onError,之后可以重新发起', async () => {
+      const llm = fakeLlm()
+      let fail = true
+      const collector: Collector = {
+        source: 'claude',
+        root: '/x',
+        async listFiles() {
+          if (fail) throw new Error('磁盘抖了一下')
+          return []
+        },
+        async *collectFile() {},
+      }
+      const errors: unknown[] = []
+      const setups: SetupResult[] = []
+      const s = createScheduler({
+        deps: { ...deps(collector), llmRefiner: llm.refiner },
+        watchDirs: [],
+        watch: fakeWatch([]).watch,
+        timers: fakeTimers().timers,
+        isInitialized: () => isInitialized(store),
+        onError: (e) => errors.push(e),
+        onSetup: (r) => setups.push(r),
+      })
+      await s.start()
+      await s.requestSetup(request)
+      await s.requestCollect()
+      expect(errors.length).toBeGreaterThanOrEqual(2)
+      expect(setups).toEqual([])
+
+      fail = false
+      await s.requestSetup(request)
+      await s.requestCollect()
+      expect(setups).toHaveLength(1)
+      await s.stop()
+    })
+
+    it('不传闸门:视为已初始化(M1 行为不变),requestSetup 被拒', async () => {
+      const c = countingCollector(files())
+      const ticks: unknown[] = []
+      const s = createScheduler({
+        deps: deps(c.collector),
+        watchDirs: [],
+        watch: fakeWatch([]).watch,
+        timers: fakeTimers().timers,
+        onTick: (r) => ticks.push(r),
+      })
+      await s.start()
+      expect(ticks).toHaveLength(1)
+      expect(await store.countActivities()).toBe(2)
+      await expect(s.requestSetup(request)).rejects.toBeInstanceOf(SetupConflictError)
+      await s.stop()
+    })
   })
 })

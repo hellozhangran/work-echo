@@ -4,6 +4,7 @@ import type { Hono } from 'hono'
 import type { AgentDeps } from '../../src/agent/loop.js'
 import { DEFAULT_INGEST, DEFAULT_SERVER } from '../../src/config/index.js'
 import type { PipelineDeps } from '../../src/ingest/pipeline.js'
+import { SetupConflictError } from '../../src/ingest/scheduler.js'
 import type { LlmModel, StreamCallOptions } from '../../src/llm/index.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
 import { type ServerDeps, createApp } from '../../src/server/app.js'
@@ -64,6 +65,12 @@ export function createTestApp(
     store,
     retriever: createKeywordRetriever(store),
     pipeline: () => pipelineDeps(store),
+    // 默认没有调度器在跑:初始化请求一律当作已初始化拒绝;需要时由测试注入真的调度器
+    scheduler: {
+      requestSetup: async () => {
+        throw new SetupConflictError('已经初始化过了')
+      },
+    },
     models: { chat: 'deepseek/fake-chat', batch: undefined },
     runs: createRunManager({
       store,

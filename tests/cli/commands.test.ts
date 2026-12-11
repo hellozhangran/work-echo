@@ -15,7 +15,7 @@ import { DEFAULT_INGEST } from '../../src/config/index.js'
 import { hashGroup, makeRawRecord } from '../../src/core/normalize.js'
 import type { RawRecord } from '../../src/core/types.js'
 import type { Collector } from '../../src/ingest/collectors/types.js'
-import type { PipelineDeps } from '../../src/ingest/pipeline.js'
+import { META_SETUP_DONE, type PipelineDeps, isInitialized } from '../../src/ingest/pipeline.js'
 import { createRuleRefiner } from '../../src/ingest/refiner/rule.js'
 import type { Refiner } from '../../src/ingest/refiner/types.js'
 import { createKeywordRetriever } from '../../src/retrieval/index.js'
@@ -192,6 +192,15 @@ describe('cli commands', () => {
       expect(llm.calls()).toBe(0)
       expect(lines.some((l) => l.includes('非交互终端且未给 --yes'))).toBe(true)
       expect(lines.some((l) => l.includes('近期组规则提炼 1/1 组'))).toBe(true)
+    })
+
+    it('setup 成功后记下 setup_done_at:之后 serve 不再被初始化闸门挡住', async () => {
+      const llm = fakeLlm()
+      const { io } = collectIo()
+      expect(await isInitialized(store)).toBe(false)
+      await runSetup(deps(llm.refiner), { ...base, yes: true, ask: async () => true }, io)
+      expect(await store.getMeta(META_SETUP_DONE)).toBeDefined()
+      expect(await isInitialized(store)).toBe(true)
     })
 
     it('LLM 失败:输出兜底说明与失败原因', async () => {

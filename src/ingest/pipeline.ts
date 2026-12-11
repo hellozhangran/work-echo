@@ -567,6 +567,8 @@ export interface SetupOptions {
   confirm: (estimate: Estimate) => Promise<boolean>
   /** 模型单价,用于预估 */
   price?: ModelPrice | undefined
+  /** 外部要求停止(serve 退出):不再开始新组;此时不算初始化完成 */
+  shouldStop?: (() => boolean) | undefined
 }
 
 export interface SetupResult {
@@ -580,9 +582,47 @@ export interface SetupResult {
   refine: RefineGroupsResult | undefined
 }
 
+/** setup 的分档:recent 档天数取本次指定的 refineDays,其余同 serve */
+async function planSetup(deps: PipelineDeps, refineDays: number, now: Date): Promise<Plan> {
+  return planGroups(await deps.store.listGroupStates(), {
+    now,
+    settings: { refineDays, settleMinutes: deps.settings.settleMinutes },
+    llmAvailable: deps.llmRefiner !== undefined,
+    backfillEnabled: deps.settings.backfillDailyTokens > 0,
+  })
+}
+
+/** 首次初始化的预估:近期组的 LLM 成本 + 其余各档的组数 */
+export interface SetupEstimate extends Estimate {
+  /** 未静置、本次不处理的组数 */
+  waiting: number
+  /** 早于 refineDays、会用规则提炼的组数(零成本) */
+  historyRule: number
+  /** 是否有可用的 LLM;没有时近期组也只能走规则,token 与费用仅供参考 */
+  llmAvailable: boolean
+}
+
+/**
+ * 预估首次初始化的成本(spec 0010 §5):基于已采集的 raw 做与 setup 相同的分档与估算,不采集、不调 LLM。
+ * 供 HTTP 的 /api/ingest/estimate 在确认前展示。
+ */
+export async function estimateSetup(
+  deps: PipelineDeps,
+  opts: { refineDays: number; price?: ModelPrice | undefined },
+): Promise<SetupEstimate> {
+  const plan = await planSetup(deps, opts.refineDays, nowOf(deps))
+  return {
+    ...(await estimate(deps, plan.recent, opts.price)),
+    waiting: plan.waiting.length,
+    historyRule: plan.historyRule.length,
+    llmAvailable: deps.llmRefiner !== undefined,
+  }
+}
+
 /**
  * 首次回溯:采集 days 天 raw → 早于 refineDays 的组立即规则提炼(零成本、可搜)→
  * 近期组预估并确认后用 LLM 从新到旧提炼(拒绝或无 LLM 则规则)。未静置的组留给 serve。
+ * 成功跑完后写 setup_done_at(拒绝 LLM 确认也算完成);被 shouldStop 打断的不写。
  */
 export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<SetupResult> {
   const job = createJob(deps.store, 'setup', deps.onEvent)
@@ -592,12 +632,8 @@ export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<Set
       since: new Date(now.getTime() - opts.days * DAY_MS),
       job,
     })
-    const plan = planGroups(await deps.store.listGroupStates(), {
-      now,
-      settings: { refineDays: opts.refineDays, settleMinutes: deps.settings.settleMinutes },
-      llmAvailable: deps.llmRefiner !== undefined,
-      backfillEnabled: deps.settings.backfillDailyTokens > 0,
-    })
+    const plan = await planSetup(deps, opts.refineDays, now)
+    const shouldStop = opts.shouldStop ?? (() => false)
 
     // 1) 历史组规则提炼,保证可搜
     await refineGroups(deps, plan.historyRule, {
@@ -605,13 +641,14 @@ export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<Set
       purpose: 'recent',
       job,
       phase: 'history-rule',
+      shouldStop,
     })
 
     // 2) 近期组:有 LLM 先预估再确认
     let usedLlm = false
     let est: Estimate | undefined
     let refined: RefineGroupsResult | undefined
-    if (plan.recent.length > 0) {
+    if (plan.recent.length > 0 && !shouldStop()) {
       if (deps.llmRefiner !== undefined) {
         est = await estimate(deps, plan.recent, opts.price)
         usedLlm = await opts.confirm(est)
@@ -627,8 +664,22 @@ export async function setup(deps: PipelineDeps, opts: SetupOptions): Promise<Set
         ruleOnFailure: true,
         job,
         phase: usedLlm ? 'recent-llm' : 'recent-rule',
+        shouldStop,
       })
     }
+    // 被要求停止(serve 退出):没跑完,不记初始化完成;job 留在 running,下次启动标为 interrupted
+    if (shouldStop()) {
+      return {
+        collect: collected,
+        waiting: plan.waiting.length,
+        historyRule: plan.historyRule.length,
+        recent: plan.recent.length,
+        usedLlm,
+        estimate: est,
+        refine: refined,
+      }
+    }
+    await deps.store.setMeta(META_SETUP_DONE, nowOf(deps).toISOString())
     const progress: JobProgress = {
       phase: 'done',
       done: (refined?.done ?? 0) + plan.historyRule.length,

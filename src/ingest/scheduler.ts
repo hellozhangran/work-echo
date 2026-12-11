@@ -1,13 +1,17 @@
 // serve 调度(spec 0007 §6):目录监听(去抖)+ 定时兜底采集 + 定时提炼 tick,
 // 所有操作经单飞锁串行执行;退出时停定时器与监听,等当前操作完成。
 // 定时器与监听可注入,单测不依赖真实时钟和 fs.watch。
+// 首次初始化闸门(spec 0010 §5):未初始化时只采集不提炼,等 requestSetup(用户看过预估并确认)后才开始。
 import { existsSync, watch as fsWatch } from 'node:fs'
+import type { ModelPrice } from '../llm/index.js'
 import {
   type CollectResult,
   type PipelineDeps,
+  type SetupResult,
   type TickResult,
   collect,
   refineTick,
+  setup,
 } from './pipeline.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -42,6 +46,33 @@ export interface SchedulerOptions {
   onTick?: (result: TickResult) => void
   /** 单次操作出错(不中断 serve) */
   onError?: (error: unknown) => void
+  /**
+   * 初始化闸门:返回 false 时跳过提炼 tick(只采集),直到 requestSetup 跑完或它返回 true。
+   * 不传视为已初始化(M1 行为)。
+   */
+  isInitialized?: () => Promise<boolean>
+  /** requestSetup 排入的初始化成功跑完时回调 */
+  onSetup?: (result: SetupResult) => void
+}
+
+/** 一次首次初始化请求 */
+export interface SetupRequest {
+  /** raw 回溯天数 */
+  days: number
+  /** recent 档天数 */
+  refineDays: number
+  /** false 等同 --rule:本次初始化与此后本进程的提炼都不调 LLM、不补历史 */
+  useLlm: boolean
+  /** batch 档模型单价,用于 setup job 里的预估 */
+  price?: ModelPrice | undefined
+}
+
+/** requestSetup 被拒:已初始化、已有一次初始化在排队 / 执行,或调度器已停止 */
+export class SetupConflictError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'SetupConflictError'
+  }
 }
 
 export interface Scheduler {
@@ -51,6 +82,13 @@ export interface Scheduler {
   requestCollect(): Promise<void>
   /** 请求一次提炼 tick(同一时刻只排一个) */
   requestRefine(): Promise<void>
+  /**
+   * 经单飞链排入一次首次初始化(pipeline.setup),排上即返回,不等它跑完;进度走 job.* 事件。
+   * 已初始化或已有初始化在排队 / 执行时抛 SetupConflictError。
+   */
+  requestSetup(request: SetupRequest): Promise<void>
+  /** 当前生效的管道依赖(初始化时选了不用 LLM 之后不再带 LLM 提炼器) */
+  pipelineDeps(): PipelineDeps
   /** 停止:不再接新任务、停监听与定时器,等当前操作(当前组)完成 */
   stop(): Promise<void>
 }
@@ -87,6 +125,23 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const closers: (() => void)[] = []
   let debounce: unknown
   let retry: unknown
+  /** 是否已初始化;一旦为 true 不再回头查 */
+  let initialized = options.isInitialized === undefined
+  /** 有一次初始化在排队或执行 */
+  let setupPending = false
+  /** 初始化时选了不用 LLM:本进程此后等同 --rule */
+  let ruleOnly = false
+
+  /** 当前生效的管道依赖 */
+  const currentDeps = (): PipelineDeps => (ruleOnly ? { ...deps, llmRefiner: undefined } : deps)
+
+  /** 查初始化状态(查到 true 后缓存) */
+  const checkInitialized = async (): Promise<boolean> => {
+    if (!initialized && options.isInitialized !== undefined) {
+      initialized = await options.isInitialized()
+    }
+    return initialized
+  }
 
   /** 串行执行一个操作;同类已在排队则合并 */
   const enqueue = (kind: 'collect' | 'refine', task: () => Promise<void>): Promise<void> => {
@@ -118,8 +173,45 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   }
 
   const runRefine = async (): Promise<void> => {
-    const result = await refineTick(deps, { shouldStop: () => stopping })
+    // 闸门:未初始化只采集不提炼,不在用户确认前调 LLM
+    if (!(await checkInitialized())) return
+    const result = await refineTick(currentDeps(), { shouldStop: () => stopping })
     options.onTick?.(result)
+  }
+
+  /** 排入首次初始化:同步占位防并发,确认未初始化后挂到单飞链上 */
+  const requestSetup = async (request: SetupRequest): Promise<void> => {
+    if (stopping) throw new SetupConflictError('服务正在退出')
+    if (setupPending) throw new SetupConflictError('初始化已在进行中')
+    setupPending = true
+    try {
+      if (await checkInitialized()) throw new SetupConflictError('已经初始化过了')
+    } catch (error) {
+      setupPending = false
+      throw error
+    }
+    if (!request.useLlm) ruleOnly = true
+    chain = chain.then(async () => {
+      try {
+        if (stopping) return
+        const result = await setup(currentDeps(), {
+          days: request.days,
+          refineDays: request.refineDays,
+          price: request.price,
+          // 预估已经在页面上确认过了,这里只按请求里的选择走
+          confirm: async () => request.useLlm,
+          shouldStop: () => stopping,
+        })
+        // 退出时被打断的不算完成,下次启动再说
+        if (stopping) return
+        initialized = true
+        options.onSetup?.(result)
+      } catch (error) {
+        options.onError?.(error)
+      } finally {
+        setupPending = false
+      }
+    })
   }
 
   const requestCollect = (): Promise<void> => enqueue('collect', runCollect)
@@ -150,6 +242,8 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     },
     requestCollect,
     requestRefine,
+    requestSetup,
+    pipelineDeps: currentDeps,
     async stop() {
       stopping = true
       for (const h of handles) timers.clearInterval(h)

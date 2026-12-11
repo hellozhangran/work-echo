@@ -8,11 +8,14 @@ import {
   type IngestEvent,
   META_LAST_COLLECT,
   META_LLM_FAILED,
+  META_SETUP_DONE,
   type PipelineDeps,
   collect,
   createFailureTracker,
   estimate,
+  estimateSetup,
   getStatus,
+  isInitialized,
   localDay,
   planGroups,
   refineGroup,
@@ -410,6 +413,75 @@ describe('pipeline(内存 store + 假时钟)', () => {
       const again = await setup(d, { days: 90, refineDays: 7, confirm: async () => true })
       expect(llm.calls).toHaveLength(3)
       expect(again.recent).toBe(0)
+    })
+
+    it('成功跑完写 setup_done_at(拒绝 LLM 确认也算初始化完成);出错或被要求停止时不写', async () => {
+      const { collector } = fixtures()
+      const llm = fakeLlm()
+      const d = deps([collector], { llmRefiner: llm.refiner })
+      expect(await isInitialized(store)).toBe(false)
+
+      // 被要求停止:不再开始新组,也不算初始化完成
+      await setup(d, {
+        days: 90,
+        refineDays: 7,
+        confirm: async () => true,
+        shouldStop: () => true,
+      })
+      expect(llm.calls).toEqual([])
+      expect(await store.getMeta(META_SETUP_DONE)).toBeUndefined()
+      expect(await store.countActivities()).toBe(0)
+
+      await setup(d, { days: 90, refineDays: 7, confirm: async () => false })
+      expect(await store.getMeta(META_SETUP_DONE)).toBe(NOW.toISOString())
+      expect(await isInitialized(store)).toBe(true)
+    })
+
+    it('isInitialized:没跑过 setup 但库里已有活动(M4 之前建的库)也算已初始化', async () => {
+      const { collector } = fixtures()
+      const d = deps([collector])
+      await collect(d)
+      expect(await isInitialized(store)).toBe(false)
+      await refineTick(d)
+      expect(await store.getMeta(META_SETUP_DONE)).toBeUndefined()
+      expect(await isInitialized(store)).toBe(true)
+    })
+
+    it('estimateSetup:基于已采集的 raw 分档预估,不调 LLM,数字与 setup 的预估一致', async () => {
+      const { collector } = fixtures()
+      const llm = fakeLlm()
+      const d = deps([collector], { llmRefiner: llm.refiner })
+      await collect(d)
+      const price = { input: 1, output: 5 }
+      const est = await estimateSetup(d, { refineDays: 7, price })
+      expect(est).toMatchObject({
+        groups: 3,
+        outputTokens: 3000,
+        waiting: 1,
+        historyRule: 2,
+        llmAvailable: true,
+      })
+      expect(est.costUsd).toBeCloseTo((est.inputTokens * 1 + 3000 * 5) / 1_000_000)
+      expect(llm.calls).toEqual([])
+      expect(await store.countActivities()).toBe(0)
+
+      // refineDays 变小,近期组变少(r3 落到 2 天之外,改走规则)
+      expect(await estimateSetup(d, { refineDays: 2, price })).toMatchObject({
+        groups: 2,
+        historyRule: 3,
+      })
+      // 没有 LLM:标明不可用,费用未知
+      const none = await estimateSetup(deps([collector]), { refineDays: 7 })
+      expect(none.llmAvailable).toBe(false)
+      expect(none.costUsd).toBeUndefined()
+
+      const result = await setup(d, { days: 90, refineDays: 7, price, confirm: async () => true })
+      expect(result.estimate).toEqual({
+        groups: est.groups,
+        inputTokens: est.inputTokens,
+        outputTokens: est.outputTokens,
+        costUsd: est.costUsd,
+      })
     })
 
     it('拒绝确认:近期组落规则活动;之后 serve 的 tick 用 LLM 升级', async () => {
