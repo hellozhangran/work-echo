@@ -7,7 +7,9 @@ import { useT } from './i18n/index.js'
 import { ActivityPage } from './pages/Activity.js'
 import { Chat } from './pages/Chat.js'
 import { NotFound } from './pages/NotFound.js'
+import { StatusPage } from './pages/Status.js'
 import { Timeline } from './pages/Timeline.js'
+import { Trace } from './pages/Trace.js'
 
 /** 整体布局:顶栏 + 全局提示条 + 当前路由的页面 */
 export function App(): ReactNode {
@@ -29,6 +31,8 @@ export function App(): ReactNode {
           <Route path="/chat/:sessionId" element={<Chat />} />
           <Route path="/timeline" element={<Timeline />} />
           <Route path="/activity/:shortId" element={<ActivityPage />} />
+          <Route path="/runs/:runId" element={<Trace />} />
+          <Route path="/status" element={<StatusPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </div>
