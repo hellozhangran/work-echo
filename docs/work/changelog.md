@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed(2026-12-17,CI 在 Node 20 上失败)
+- 最低 Node 版本从 20 提到 22:`better-sqlite3@13` 要求 Node ≥ 22,在 Node 20 上测试进程一启动就崩(首次在 GitHub 上跑 CI 时发现)。
+  `package.json` 的 `engines`、tsup 的构建目标、README 的环境要求同步改成 22;CI 矩阵从 20 / 22 改成 22 / 24。
+
 ### Changed(2026-12-12,README 与架构文档)
 - `README.md` 改为英文(面向公开仓库的首页):定位、能力对照表(每项对应到代码位置与 ADR)、架构图、两分钟上手(演示数据)、
   评测的实测数字与评测发现的两个问题、隐私边界。原中文 README 移到 `README.zh-CN.md`,去掉了过时的「核心数据流」「目录」两节。

@@ -167,12 +167,12 @@ Cursor、Claude Desktop 等用 JSON 配置的客户端(Cursor 是 `~/.cursor/mcp
 
 ## 工程标准（harness）
 
-- **语言/模块**:TypeScript,ESM(NodeNext),Node ≥ 20
+- **语言/模块**:TypeScript,ESM(NodeNext),Node ≥ 22
 - **代码规范**:[Biome](https://biomejs.dev)(lint + format 合一)
 - **测试**:[Vitest](https://vitest.dev),覆盖率门槛 80%
 - **构建**:[tsup](https://tsup.egoist.dev)(开发用 tsx)
 - **Git hooks**:[Lefthook](https://lefthook.dev) —— pre-commit 跑 lint+typecheck,commit-msg 校验 Conventional Commits
-- **CI**:GitHub Actions(Node 20/22 矩阵)
+- **CI**:GitHub Actions(Node 22/24 矩阵)
 - **Agent 指令 / 文档体系**:[AGENTS.md](./AGENTS.md) · [docs/](./docs/README.md)
 
 ## 架构

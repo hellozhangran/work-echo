@@ -76,7 +76,7 @@ Layers depend strictly downward; the loop only talks to tool interfaces and neve
 
 ## Try it in two minutes (demo data, no personal data needed)
 
-Requirements: Node ≥ 20, pnpm.
+Requirements: Node ≥ 22, pnpm.
 
 ```bash
 pnpm install

@@ -5,7 +5,7 @@
   "description": "echo — 抓取开发痕迹(Claude/Codex session、git 提交),LLM 提炼成活动摘要,CLI 查阅",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "packageManager": "pnpm@9.15.4",
   "bin": {
