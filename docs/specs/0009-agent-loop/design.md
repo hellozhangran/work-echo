@@ -110,7 +110,7 @@ runAgent({ sessionId?, question, deps, signal?, onEvent? }) → RunResult
   第 3 次触发 `stop_reason = loop`,走收尾作答。
 - **重试**:先看 pi-ai 自带的重试能力(`utils/retry`、`StreamOptions`),已内置的只做配置,不重复实现。
   Loop 层保证:可重试错误(网络、超时、429、5xx)最多 3 次、指数退避(1s / 2s / 4s,`sleep` 可注入)、每次发 `model.retry`;
-  鉴权 / 参数类错误不重试。模型返回 `stopReason = error` 视同抛错(pi-ai 不抛异常,见 M1 的 697613c)。
+  鉴权 / 参数类错误不重试。模型返回 `stopReason = error` 视同抛错(pi-ai 不抛异常,见 M1 的 8a622d7)。
   输出被截断(`stopReason = length`)且没有工具调用时,当作最终答案并在答案末尾注明被截断。
 - **中断**:`signal` 传给模型流和工具;中断后落已有内容,状态 `aborted`,发 `run.aborted`。
 - **恢复**:`resumeRun(runId)` 只接受 `running` / `interrupted` 的 run。从 `steps` 重建消息:
