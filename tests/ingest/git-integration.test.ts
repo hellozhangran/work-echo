@@ -55,8 +55,15 @@ function commit(
   const env: NodeJS.ProcessEnv = {
     GIT_AUTHOR_DATE: at.toISOString(),
     GIT_COMMITTER_DATE: at.toISOString(),
+    // 换作者时提交者也用环境变量给上:全局配置已隔离,没配 user.email 的仓库里 git 只能靠系统用户名推身份,
+    // CI 的机器推不出来会直接拒绝提交。只走环境变量,不写仓库配置,「仓库没有 user.email」这个前提不变
     ...(opts.email !== undefined
-      ? { GIT_AUTHOR_EMAIL: opts.email, GIT_AUTHOR_NAME: 'Other Dev' }
+      ? {
+          GIT_AUTHOR_EMAIL: opts.email,
+          GIT_AUTHOR_NAME: 'Other Dev',
+          GIT_COMMITTER_EMAIL: opts.email,
+          GIT_COMMITTER_NAME: 'Other Dev',
+        }
       : {}),
   }
   git(cwd, ['commit', '-q', '-m', message, ...(opts.args ?? [])], env)

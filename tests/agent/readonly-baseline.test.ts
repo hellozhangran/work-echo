@@ -9,6 +9,11 @@ import { createSqliteStore } from '../../src/store/sqlite.js'
 import type { Store } from '../../src/store/types.js'
 import { agentDeps, answer, calls, failed, scriptedModel, seedActivity } from './helpers.js'
 
+// 这份快照是在 UTC+8 的机器上录的「加确认机制之前」的基线,夹具里的时刻按本地时间写(如 '2026-07-23T08:00:00')。
+// 基线不能重录,所以本文件把时区钉在录制时的 UTC+8,在任何时区(含 CI 的 UTC)都得到同样的绝对时刻。
+// 只影响本文件:vitest 默认每个测试文件一个独立进程;其他测试仍在机器自己的时区下跑,继续检验时区健壮性。
+process.env.TZ = 'Asia/Shanghai'
+
 /** 去掉每次运行都不同的部分:随机 id 换成占位符;模型消息里的生成时刻、run 的起止时刻与提示词版本不比 */
 function normalize(value: unknown, ids: Record<string, string>): unknown {
   let text = JSON.stringify(value, (key, v: unknown) =>
